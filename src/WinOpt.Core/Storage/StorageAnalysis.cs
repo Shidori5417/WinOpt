@@ -6,6 +6,7 @@ public sealed record AnalyzedFile(string FullPath, long Bytes, DateTime Modified
 {
     public string Name => Path.GetFileName(FullPath);
     public string SizeLabel => DiskCleanup.Size(Bytes);
+    public string ModifiedLabel => $"Değiştirilme • {Modified.ToLocalTime():g}";
 }
 
 public sealed record FolderShare(string FullPath, long Bytes, int Count, double Percent, bool Direct)
@@ -17,6 +18,7 @@ public sealed record FolderShare(string FullPath, long Bytes, int Count, double 
 public sealed record DuplicateSet(AnalyzedFile[] Copies)
 {
     public long ExtraBytes => Copies[0].Bytes * (Copies.Length - 1);
+    public string Title => Copies[0].Name;
     public string Paths => string.Join(Environment.NewLine, Copies.Select(x => x.FullPath));
     public string Summary => $"{Copies.Length} kopya • Her biri {Copies[0].SizeLabel} • Fazladan {DiskCleanup.Size(ExtraBytes)}";
 }
