@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WinOpt.App/WinOpt.App.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/WinOpt.Cli/WinOpt.Cli.csproj" />
+    <Project Path="src/WinOpt.Core/WinOpt.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WinOpt.Core.Tests/WinOpt.Core.Tests.csproj" />
+  </Folder>
+</Solution>

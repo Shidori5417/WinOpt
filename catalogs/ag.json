@@ -1,0 +1,175 @@
+{
+  "id": "ag",
+  "title": "Ağ",
+  "version": 1,
+  "description": "Kanıtlı ağ ayarları. Nagle/TcpAckFrequency, NetworkThrottlingIndex, \"%20 bant genişliği\", IPv6 kapatma ve offload ayarları bilerek yok (kanıtsız veya zararlı).",
+  "tweaks": [
+    {
+      "id": "nic.powersaving.off",
+      "category": "Ağ kartı",
+      "title": "Ethernet kartı güç tasarrufunu kapat",
+      "description": "Enerji Tasarruflu Ethernet (EEE), Yeşil Ethernet, Gigabit Lite ve kart güç tasarruf modları. Masaüstünde bağlantı kopması ve gecikme sıçramalarının yaygın kaynağıdır. Kartta olmayan ayarlar atlanır.",
+      "risk": "safe",
+      "default": true,
+      "refresh": "adapter",
+      "actions": [
+        { "type": "netAdapterProperty", "keyword": "*EEE", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "EnableGreenEthernet", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "GigaLite", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "PowerSavingMode", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "AutoDisableGigabit", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "AdvancedEEE", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "EEELinkAdvertisement", "value": "0" },
+        { "type": "netAdapterProperty", "keyword": "ULPMode", "value": "0" }
+      ]
+    },
+    {
+      "id": "nic.interruptmoderation.off",
+      "category": "Ağ kartı",
+      "title": "Kesme yumuşatmayı (interrupt moderation) kapat",
+      "description": "Paket başına daha düşük gecikme, karşılığında daha yüksek CPU kullanımı. Etkisi karta göre değişir; önce ölçün.",
+      "risk": "moderate",
+      "default": false,
+      "refresh": "adapter",
+      "actions": [
+        { "type": "netAdapterProperty", "keyword": "*InterruptModeration", "value": "0" }
+      ]
+    },
+    {
+      "id": "wifi.power.max",
+      "category": "Ağ kartı",
+      "title": "Wi-Fi güç tasarrufu: prizdeyken Maksimum Performans",
+      "description": "Sadece prize takılıyken geçerlidir; pil ömrünü etkilemez.",
+      "risk": "safe",
+      "default": true,
+      "conditions": [ "hasWirelessAdapter" ],
+      "actions": [
+        { "type": "powerSetting", "subgroup": "19cbb8fa-5279-450e-9fac-8a3d5fedd0c1", "setting": "12bbebe6-58d6-4636-95bb-3217ef867c1a", "ac": 0 }
+      ]
+    },
+    {
+      "id": "tcp.autotuning.normal",
+      "category": "TCP",
+      "title": "TCP pencere otomatik ayarı: Normal",
+      "description": "Varsayılan ve en iyi değer. Başka bir \"optimizasyon\" aracı bozduysa düzeltir.",
+      "risk": "safe",
+      "default": true,
+      "actions": [ { "type": "tcpGlobal", "setting": "autotuning", "value": "normal" } ]
+    },
+    {
+      "id": "tcp.rss.on",
+      "category": "TCP",
+      "title": "Receive Side Scaling: Açık",
+      "description": "Gelen paketlerin birden fazla çekirdekte işlenmesi (varsayılan).",
+      "risk": "safe",
+      "default": true,
+      "actions": [ { "type": "tcpGlobal", "setting": "rss", "value": "enabled" } ]
+    },
+    {
+      "id": "sec.llmnr.off",
+      "category": "Ağ güvenliği",
+      "title": "LLMNR'yi kapat",
+      "description": "Yerel ağda isim zehirlemesi (LLMNR poisoning) saldırılarına karşı.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient", "name": "EnableMulticast", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "sec.netbios.off",
+      "category": "Ağ güvenliği",
+      "title": "TCP/IP üzerinden NetBIOS'u kapat",
+      "risk": "moderate",
+      "default": false,
+      "breaks": "Eski NAS, yazıcı veya Windows paylaşımları isimle bulunamayabilir.",
+      "actions": [
+        { "type": "registry", "forEach": "physicalAdapter", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\NetBT\\Parameters\\Interfaces\\Tcpip_{adapter.guid}", "name": "NetbiosOptions", "kind": "DWord", "value": 2 }
+      ]
+    },
+
+    {
+      "id": "dns.cloudflare",
+      "category": "DNS",
+      "title": "DNS: Cloudflare (1.1.1.1) + şifreli DNS",
+      "description": "Bağlı fiziksel kartların DNS'ini Cloudflare yapar ve DNS-over-HTTPS'i zorunlu kılar. VPN bağlıyken sorgular VPN'in DNS'ine gider.",
+      "risk": "moderate",
+      "default": true,
+      "exclusiveGroup": "dns",
+      "breaks": "Otel/kafe gibi giriş sayfalı ağlarda DNS çalışmayabilir; geri alın.",
+      "actions": [
+        { "type": "dnsServers", "ipv4": [ "1.1.1.1", "1.0.0.1" ], "ipv6": [ "2606:4700:4700::1111", "2606:4700:4700::1001" ] },
+        { "type": "dohServer", "server": "1.1.1.1", "template": "https://cloudflare-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "1.0.0.1", "template": "https://cloudflare-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2606:4700:4700::1111", "template": "https://cloudflare-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2606:4700:4700::1001", "template": "https://cloudflare-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\1.1.1.1", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\1.0.0.1", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2606:4700:4700::1111", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2606:4700:4700::1001", "name": "DohFlags", "kind": "QWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "dns.quad9",
+      "category": "DNS",
+      "title": "DNS: Quad9 (9.9.9.9) + şifreli DNS",
+      "description": "Kötü amaçlı alan adlarını engelleyen, kâr amacı gütmeyen çözümleyici.",
+      "risk": "moderate",
+      "default": false,
+      "exclusiveGroup": "dns",
+      "breaks": "Otel/kafe gibi giriş sayfalı ağlarda DNS çalışmayabilir; geri alın.",
+      "actions": [
+        { "type": "dnsServers", "ipv4": [ "9.9.9.9", "149.112.112.112" ], "ipv6": [ "2620:fe::fe", "2620:fe::9" ] },
+        { "type": "dohServer", "server": "9.9.9.9", "template": "https://dns.quad9.net/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "149.112.112.112", "template": "https://dns.quad9.net/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2620:fe::fe", "template": "https://dns.quad9.net/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2620:fe::9", "template": "https://dns.quad9.net/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\9.9.9.9", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\149.112.112.112", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2620:fe::fe", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2620:fe::9", "name": "DohFlags", "kind": "QWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "dns.google",
+      "category": "DNS",
+      "title": "DNS: Google (8.8.8.8) + şifreli DNS",
+      "risk": "moderate",
+      "default": false,
+      "exclusiveGroup": "dns",
+      "breaks": "Otel/kafe gibi giriş sayfalı ağlarda DNS çalışmayabilir; geri alın.",
+      "actions": [
+        { "type": "dnsServers", "ipv4": [ "8.8.8.8", "8.8.4.4" ], "ipv6": [ "2001:4860:4860::8888", "2001:4860:4860::8844" ] },
+        { "type": "dohServer", "server": "8.8.8.8", "template": "https://dns.google/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "8.8.4.4", "template": "https://dns.google/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2001:4860:4860::8888", "template": "https://dns.google/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2001:4860:4860::8844", "template": "https://dns.google/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\8.8.8.8", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\8.8.4.4", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2001:4860:4860::8888", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2001:4860:4860::8844", "name": "DohFlags", "kind": "QWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "dns.adguard",
+      "category": "DNS",
+      "title": "DNS: AdGuard (94.140.14.14) + şifreli DNS",
+      "description": "Reklam ve izleyici alan adlarını DNS düzeyinde engeller.",
+      "risk": "moderate",
+      "default": false,
+      "exclusiveGroup": "dns",
+      "breaks": "Bazı reklam bağlantıları ve alışveriş yönlendirmeleri açılmayabilir; giriş sayfalı ağlarda DNS çalışmayabilir.",
+      "actions": [
+        { "type": "dnsServers", "ipv4": [ "94.140.14.14", "94.140.15.15" ], "ipv6": [ "2a10:50c0::ad1:ff", "2a10:50c0::ad2:ff" ] },
+        { "type": "dohServer", "server": "94.140.14.14", "template": "https://dns.adguard-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "94.140.15.15", "template": "https://dns.adguard-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2a10:50c0::ad1:ff", "template": "https://dns.adguard-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "dohServer", "server": "2a10:50c0::ad2:ff", "template": "https://dns.adguard-dns.com/dns-query", "autoUpgrade": true, "allowFallbackToUdp": false },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\94.140.14.14", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh\\94.140.15.15", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2a10:50c0::ad1:ff", "name": "DohFlags", "kind": "QWord", "value": 1 },
+        { "type": "registry", "forEach": "physicalAdapterUp", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\{adapter.guid}\\DohInterfaceSettings\\Doh6\\2a10:50c0::ad2:ff", "name": "DohFlags", "kind": "QWord", "value": 1 }
+      ]
+    }
+  ]
+}

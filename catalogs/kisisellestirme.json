@@ -1,0 +1,309 @@
+{
+  "id": "kisisellestirme",
+  "title": "Windows ayarları ve kişiselleştirme",
+  "version": 1,
+  "description": "Zevke bağlı ayarlar. Sadece \"default\" olanlar seçim yapılmadan uygulanır.",
+  "tweaks": [
+    {
+      "id": "numlock.on",
+      "category": "Klavye",
+      "title": "NumLock açılışta AÇIK",
+      "description": "Giriş ekranında ve oturumda NumLock açık başlar. Hızlı Başlatma açıkken de çalışan değer (2147483650) kullanılır.",
+      "risk": "safe",
+      "default": true,
+      "exclusiveGroup": "numlock",
+      "refresh": "reboot",
+      "actions": [
+        { "type": "registry", "path": "HKU\\.DEFAULT\\Control Panel\\Keyboard", "name": "InitialKeyboardIndicators", "kind": "String", "value": "2147483650" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Keyboard", "name": "InitialKeyboardIndicators", "kind": "String", "value": "2" }
+      ]
+    },
+    {
+      "id": "numlock.off",
+      "category": "Klavye",
+      "title": "NumLock açılışta KAPALI",
+      "risk": "safe",
+      "default": false,
+      "exclusiveGroup": "numlock",
+      "refresh": "reboot",
+      "actions": [
+        { "type": "registry", "path": "HKU\\.DEFAULT\\Control Panel\\Keyboard", "name": "InitialKeyboardIndicators", "kind": "String", "value": "2147483648" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Keyboard", "name": "InitialKeyboardIndicators", "kind": "String", "value": "0" }
+      ]
+    },
+    {
+      "id": "mouse.acceleration.off",
+      "category": "Fare",
+      "title": "Fare ivmesini kapat (İşaretçi hassasiyetini artır)",
+      "description": "Fare hareketi hızdan bağımsız, 1:1 olur. Oyunlarda nişan tutarlılığı için. Anında uygulanır.",
+      "risk": "safe",
+      "default": true,
+      "refresh": "mouse",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Control Panel\\Mouse", "name": "MouseSpeed", "kind": "String", "value": "0" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Mouse", "name": "MouseThreshold1", "kind": "String", "value": "0" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Mouse", "name": "MouseThreshold2", "kind": "String", "value": "0" }
+      ]
+    },
+    {
+      "id": "accessibility.shortcuts.off",
+      "category": "Klavye",
+      "title": "Yapışkan/Geçiş/Filtre Tuşları kısayollarını kapat",
+      "description": "Oyunda 5 kez Shift'e basınca çıkan pencere gibi kazara tetiklenen kısayollar. Özellikler kapanmaz, sadece kısayolları kapanır.",
+      "risk": "safe",
+      "default": true,
+      "refresh": "signout",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Control Panel\\Accessibility\\StickyKeys", "name": "Flags", "kind": "String", "value": "506" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Accessibility\\ToggleKeys", "name": "Flags", "kind": "String", "value": "58" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Accessibility\\Keyboard Response", "name": "Flags", "kind": "String", "value": "122" }
+      ]
+    },
+    {
+      "id": "theme.dark",
+      "category": "Görünüm",
+      "title": "Koyu tema (uygulamalar ve Windows)",
+      "risk": "safe",
+      "default": true,
+      "exclusiveGroup": "theme",
+      "refresh": "broadcast",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "name": "AppsUseLightTheme", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "name": "SystemUsesLightTheme", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "theme.light",
+      "category": "Görünüm",
+      "title": "Açık tema (uygulamalar ve Windows)",
+      "risk": "safe",
+      "default": false,
+      "exclusiveGroup": "theme",
+      "refresh": "broadcast",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "name": "AppsUseLightTheme", "kind": "DWord", "value": 1 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "name": "SystemUsesLightTheme", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "appearance.transparency.off",
+      "category": "Görünüm",
+      "title": "Saydamlık efektlerini kapat",
+      "risk": "safe",
+      "refresh": "broadcast",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "name": "EnableTransparency", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "appearance.accent.titlebar",
+      "category": "Görünüm",
+      "title": "Vurgu rengini başlık çubuklarında göster",
+      "risk": "safe",
+      "refresh": "broadcast",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\DWM", "name": "ColorPrevalence", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "explorer.extensions.show",
+      "category": "Dosya Gezgini",
+      "title": "Dosya uzantılarını göster",
+      "description": "\"fatura.pdf.exe\" gibi sahte dosyaları fark etmek için güvenlik açısından da önerilir.",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "HideFileExt", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "explorer.hidden.show",
+      "category": "Dosya Gezgini",
+      "title": "Gizli dosyaları göster",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Hidden", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "explorer.open.thispc",
+      "category": "Dosya Gezgini",
+      "title": "Dosya Gezgini \"Bu Bilgisayar\" ile açılsın",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "LaunchTo", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "explorer.compact",
+      "category": "Dosya Gezgini",
+      "title": "Kompakt görünüm (dar satır aralığı)",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "UseCompactMode", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "explorer.classic.contextmenu",
+      "category": "Dosya Gezgini",
+      "title": "Klasik sağ tık menüsü (Windows 10 tarzı)",
+      "description": "\"Daha fazla seçenek göster\" adımı kalkar. 26H2'de çalıştığı henüz bu makinede doğrulanmadı.",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32", "name": "", "kind": "String", "value": "",
+          "removeKeyOnRevert": "HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}" }
+      ]
+    },
+    {
+      "id": "explorer.shake.off",
+      "category": "Dosya Gezgini",
+      "title": "Pencere sallayınca diğerlerini küçültmeyi kapat",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "DisallowShaking", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "taskbar.align.left",
+      "category": "Görev çubuğu",
+      "title": "Görev çubuğu simgelerini sola hizala",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarAl", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "taskbar.endtask",
+      "category": "Görev çubuğu",
+      "title": "Sağ tıkta \"Görevi sonlandır\" seçeneği",
+      "description": "Donan uygulamayı Görev Yöneticisi açmadan kapatın.",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings", "name": "TaskbarEndTask", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "taskbar.clock.seconds",
+      "category": "Görev çubuğu",
+      "title": "Saatte saniyeleri göster",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "ShowSecondsInSystemClock", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "taskbar.taskview.hide",
+      "category": "Görev çubuğu",
+      "title": "Görev Görünümü düğmesini gizle",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "ShowTaskViewButton", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "taskbar.search.icon",
+      "category": "Görev çubuğu",
+      "title": "Arama kutusu yerine sadece simge",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "name": "SearchboxTaskbarMode", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "start.recentfiles.hide",
+      "category": "Başlat",
+      "title": "Başlat ve Gezgin'de son açılan dosyaları gösterme",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_TrackDocs", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "system.longpaths",
+      "category": "Sistem",
+      "title": "260 karakterden uzun dosya yollarına izin ver",
+      "description": "Geliştirici araçları ve derin klasör yapılarında \"yol çok uzun\" hatalarını önler.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "name": "LongPathsEnabled", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "system.bsod.details",
+      "category": "Sistem",
+      "title": "Mavi ekranda hata parametrelerini göster",
+      "risk": "safe",
+      "refresh": "reboot",
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl", "name": "DisplayParameters", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "system.verbose.status",
+      "category": "Sistem",
+      "title": "Açılış/kapanışta ayrıntılı durum mesajları",
+      "risk": "safe",
+      "refresh": "reboot",
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "name": "VerboseStatus", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "system.clipboard.history",
+      "category": "Sistem",
+      "title": "Pano geçmişini aç (Win+V)",
+      "risk": "safe",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Clipboard", "name": "EnableClipboardHistory", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "system.fastboot.off",
+      "category": "Sistem",
+      "title": "Hızlı Başlatma'yı kapat",
+      "description": "Kapat dendiğinde tam kapanır. Çift işletim sistemi, sürücü ve güncelleme sorunlarına iyi gelir; açılış birkaç saniye uzayabilir.",
+      "risk": "safe",
+      "refresh": "reboot",
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "name": "HiberbootEnabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "gaming.backgroundrecording.off",
+      "category": "Oyun",
+      "title": "Arka planda oyun kaydını (\"Olanı kaydet\") kapat",
+      "description": "Sürekli arka plan video kaydı oyunlarda performans maliyeti yaratır.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "HistoricalCaptureEnabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "gaming.gamedvr.off",
+      "category": "Oyun",
+      "title": "Game Bar ekran kaydını tamamen kapat",
+      "risk": "safe",
+      "breaks": "Win+Alt+R ile kayıt ve Game Bar yakalama çalışmaz.",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "AppCaptureEnabled", "kind": "DWord", "value": 0 }
+      ]
+    }
+  ]
+}

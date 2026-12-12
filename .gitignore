@@ -1,0 +1,27 @@
+# .NET / Visual Studio
+**/[Bb]in/
+**/[Oo]bj/
+**/TestResults/
+artifacts/
+publish/
+.vs/
+.idea/
+*.user
+*.suo
+*.pubxml
+
+# Local diagnostics, research drafts and machine-specific reports
+/SISTEM_TARAMA.md
+/research/
+*.log
+*.dmp
+*.reverted
+journals/
+
+# Local credentials
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key

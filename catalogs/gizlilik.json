@@ -1,0 +1,284 @@
+{
+  "id": "gizlilik",
+  "title": "Gizlilik",
+  "version": 1,
+  "description": "Telemetri, reklam/öneri, yapay zekâ ve veri toplama ayarları. Windows Defender'a dokunulmaz.",
+  "tweaks": [
+    {
+      "id": "telemetry.tasks.off",
+      "category": "Telemetri",
+      "title": "Telemetri ve geri bildirim görevlerini kapat",
+      "description": "SustainabilityTelemetry, geri bildirim bildirimi, enerji verimliliği tanılaması ve Haritalar bildirim görevini devre dışı bırakır.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "scheduledTask", "path": "\\Microsoft\\Windows\\Sustainability\\", "name": "SustainabilityTelemetry" },
+        { "type": "scheduledTask", "path": "\\Microsoft\\Windows\\PerformanceTrace\\", "name": "ShowFeedbackToast" },
+        { "type": "scheduledTask", "path": "\\Microsoft\\Windows\\Power Efficiency Diagnostics\\", "name": "AnalyzeSystem" },
+        { "type": "scheduledTask", "path": "\\Microsoft\\Windows\\Maps\\", "name": "MapsToastTask" }
+      ]
+    },
+    {
+      "id": "softlanding.off",
+      "category": "Reklam ve öneriler",
+      "title": "Windows ipuçları ve tanıtım içeriğini (SoftLanding) kapat",
+      "description": "Bildirim merkezinde ve sistemde gösterilen tanıtım/ipucu içeriğini üreten görevleri ve ayarları kapatır.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "scheduledTask", "path": "\\SoftLanding\\" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableSoftLanding", "kind": "DWord", "value": 1 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SoftLandingEnabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "svc.inventory.off",
+      "category": "Telemetri",
+      "title": "Uygulama envanteri servisini (InventorySvc) kapat",
+      "description": "Yüklü uygulamaların envanterini çıkarıp uyumluluk değerlendirmesine (telemetri) besleyen servis.",
+      "risk": "moderate",
+      "default": true,
+      "breaks": "Windows sürüm yükseltmesi öncesi uyumluluk uyarıları eksik kalabilir.",
+      "actions": [
+        { "type": "service", "name": "InventorySvc", "startup": "disabled" }
+      ]
+    },
+    {
+      "id": "svc.pca.manual",
+      "category": "Telemetri",
+      "title": "Program Uyumluluk Yardımcısını el ile başlat",
+      "description": "PcaSvc sürekli çalışmak yerine gerektiğinde başlar.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "service", "name": "PcaSvc", "startup": "manual" }
+      ]
+    },
+    {
+      "id": "deliveryopt.p2p.off",
+      "category": "Ağ",
+      "title": "Güncellemelerin eşler arası (P2P) paylaşımını kapat",
+      "description": "Delivery Optimization yalnızca Microsoft sunucularından indirir; bilgisayarınız başkalarına güncelleme yüklemez. Servis kapatılmaz, Windows Update ve Store çalışmaya devam eder.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization", "name": "DODownloadMode", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "copilot.off",
+      "category": "Yapay zekâ",
+      "title": "Windows Copilot'u kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot", "name": "TurnOffWindowsCopilot", "kind": "DWord", "value": 1 },
+        { "type": "registry", "path": "HKCU\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot", "name": "TurnOffWindowsCopilot", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "recall.user.off",
+      "category": "Yapay zekâ",
+      "title": "Recall / yapay zekâ veri analizini kullanıcı için kapat",
+      "description": "Makine politikası zaten varsa kullanıcı tarafını da tamamlar.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Policies\\Microsoft\\Windows\\WindowsAI", "name": "DisableAIDataAnalysis", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "tailored.off",
+      "category": "Telemetri",
+      "title": "Tanılama verisiyle kişiselleştirilmiş deneyimleri kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableTailoredExperiencesWithDiagnosticData", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "cloudcontent.off",
+      "category": "Reklam ve öneriler",
+      "title": "Bulut kaynaklı önerilen içeriği kapat",
+      "description": "Önerilen uygulamalar ve benzeri bulut tabanlı içerik.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableCloudOptimizedContent", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "search.web.off",
+      "category": "Arama",
+      "title": "Başlat aramasında web/Bing sonuçlarını kapat",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "breaks": "Başlat menüsünden doğrudan web araması yapılamaz.",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Policies\\Microsoft\\Windows\\Explorer", "name": "DisableSearchBoxSuggestions", "kind": "DWord", "value": 1 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "name": "BingSearchEnabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "widgets.off",
+      "category": "Reklam ve öneriler",
+      "title": "Widget'ları / Haberler ve İlgi Alanlarını kapat",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "breaks": "Widget paneli açılmaz.",
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Dsh", "name": "AllowNewsAndInterests", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "typing.data.off",
+      "category": "Yazma verisi",
+      "title": "Yazma ve el yazısı verisi toplamayı kapat",
+      "description": "Klavye/mürekkep öğrenme, örtük metin ve mürekkep toplama ile kişi listesinin yazma modeline alınması kapatılır.",
+      "risk": "safe",
+      "default": true,
+      "refresh": "signout",
+      "actions": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\InputPersonalization", "name": "AllowInputPersonalization", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\InputPersonalization", "name": "RestrictImplicitTextCollection", "kind": "DWord", "value": 1 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\InputPersonalization", "name": "RestrictImplicitInkCollection", "kind": "DWord", "value": 1 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore", "name": "HarvestContacts", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "speech.online.off",
+      "category": "Yazma verisi",
+      "title": "Çevrimiçi konuşma tanımayı kapat",
+      "risk": "safe",
+      "default": true,
+      "breaks": "Bulut tabanlı sesle yazma (Win+H) çalışmaz.",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy", "name": "HasAccepted", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "langlist.off",
+      "category": "Telemetri",
+      "title": "Web sitelerinin dil listenize erişimini kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Control Panel\\International\\User Profile", "name": "HttpAcceptLanguageOptOut", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "feedback.never",
+      "category": "Telemetri",
+      "title": "Geri bildirim isteme sıklığı: Asla",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Siuf\\Rules", "name": "NumberOfSIUFInPeriod", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "suggestions.settings.off",
+      "category": "Reklam ve öneriler",
+      "title": "Ayarlar uygulamasındaki önerilen içeriği kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SystemPaneSuggestionsEnabled", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-353694Enabled", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-353696Enabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "tips.off",
+      "category": "Reklam ve öneriler",
+      "title": "Windows kullanırken ipucu ve önerileri kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338389Enabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "welcome.off",
+      "category": "Reklam ve öneriler",
+      "title": "Güncelleme sonrası \"hoş geldiniz\" ve \"kurulumu bitirin\" ekranlarını kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-310093Enabled", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement", "name": "ScoobeSystemSettingEnabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "lockscreen.tips.off",
+      "category": "Reklam ve öneriler",
+      "title": "Kilit ekranındaki eğlenceli bilgi ve ipuçlarını kapat",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "RotatingLockScreenOverlayEnabled", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338387Enabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "start.promos.off",
+      "category": "Reklam ve öneriler",
+      "title": "Başlat menüsündeki tanıtım ve hesap bildirimlerini kapat",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_IrisRecommendations", "kind": "DWord", "value": 0 },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Start_AccountNotifications", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "explorer.syncads.off",
+      "category": "Reklam ve öneriler",
+      "title": "Dosya Gezgini'ndeki eşitleme sağlayıcı (OneDrive vb.) reklamlarını kapat",
+      "risk": "safe",
+      "default": true,
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "ShowSyncProviderNotifications", "kind": "DWord", "value": 0 }
+      ]
+    },
+
+    { "id": "perm.appdiag.deny",  "category": "Uygulama izinleri", "title": "Uygulamaların tanılama bilgisine erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\appDiagnostics", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.account.deny",  "category": "Uygulama izinleri", "title": "Hesap bilgisine erişimi kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\userAccountInformation", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.contacts.deny", "category": "Uygulama izinleri", "title": "Kişiler erişimini kapat", "risk": "moderate", "default": false,
+      "breaks": "Kişiler listesini kullanan Store uygulamaları (Posta, Phone Link) etkilenir.",
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\contacts", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.calendar.deny", "category": "Uygulama izinleri", "title": "Takvim erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\appointments", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.phonecall.deny", "category": "Uygulama izinleri", "title": "Telefon araması erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\phoneCall", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.email.deny",    "category": "Uygulama izinleri", "title": "E-posta erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\email", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.chat.deny",     "category": "Uygulama izinleri", "title": "Mesajlaşma (SMS) erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\chat", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.tasks.deny",    "category": "Uygulama izinleri", "title": "Görevler erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\userDataTasks", "name": "Value", "kind": "String", "value": "Deny" } ] },
+    { "id": "perm.activity.deny", "category": "Uygulama izinleri", "title": "Hareket/etkinlik verisi erişimini kapat", "risk": "moderate", "default": false,
+      "actions": [ { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\activity", "name": "Value", "kind": "String", "value": "Deny" } ] },
+
+    {
+      "id": "crossdevice.off",
+      "category": "Cihazlar arası",
+      "title": "Cihazlar arası deneyimleri kapat",
+      "description": "Connected Devices Platform servisini el ile başlatır ve politika ile kapatır.",
+      "risk": "caution",
+      "default": false,
+      "breaks": "Phone Link, telefonla devam etme ve cihazlar arası paylaşım çalışmaz.",
+      "actions": [
+        { "type": "service", "name": "CDPSvc", "startup": "manual", "stop": false },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "name": "EnableCdp", "kind": "DWord", "value": 0 }
+      ]
+    }
+  ]
+}
