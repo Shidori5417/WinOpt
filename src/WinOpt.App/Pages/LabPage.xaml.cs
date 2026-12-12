@@ -14,6 +14,7 @@ public sealed partial class LabPage : Page
     [
         new("Önce / sonra • 15 saniye", "Aynı iş yüküyle iki kez çalıştırın. Üç adet 5 saniyelik örneğin ortalaması alınır. Son 20 sonuç bu hesapta tutulur.", Baseline.Capture),
         new("Ölçüm geçmişi", "Son iki ölçüm karşılaştırılır. CPU aralığı en yüksek ve en düşük örneğin farkıdır.", _ => Task.FromResult(Baseline.History())),
+        new("Oyun • CPU ve GPU yükü", "Oyuna dönün ve aynı sahneyi en az 15 saniye açık tutun. Beş örnekte sistem genelindeki yük incelenir.", GameLoad.Measure),
         new("Oyun • ekran ve kayıt analizi", "Grafik tercihlerini ve oyun araçlarını inceler. Oyun ayarları sayfasında uygulama bazlı GPU seçebilirsiniz.", _ => Task.FromResult(GameCheck.Read())),
         new("CPU ve RAM • 30 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(30, token)),
         new("CPU ve RAM • 60 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(60, token)),
