@@ -15,6 +15,7 @@ foreach ($page in Get-ChildItem "$app\Pages" -Filter *.xaml) {
 }
 Get-Item "$folder\WinOpt.exe", "$folder\catalogs\performans.json", "$folder\Pages\OverviewPage.xbf" | Out-Null
 if (!(Test-Path "$folder\catalogs\apps\*.json")) { throw 'Missing application catalogs' }
+New-Item -ItemType File -Path "$folder\register-command" -Force | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip)
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash

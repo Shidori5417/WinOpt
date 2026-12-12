@@ -23,6 +23,12 @@ public partial class App : Application
     {
         Window = new MainWindow();
         Window.Activate();
+        try
+        {
+            if (!Services.Context.IsElevated && File.Exists(Path.Combine(AppContext.BaseDirectory, "register-command")))
+                WinOpt.Core.Platform.CommandPath.Register(true, automatic: true);
+        }
+        catch (Exception ex) { Services.Log("PATH • " + ex.Message); }
         _ = Pages.AppearancePage.CheckAsync(true);
     }
 }

@@ -9,6 +9,8 @@ public sealed partial class AppearancePage : Page
     public AppearancePage()
     {
         InitializeComponent();
+        Command.IsChecked = CommandPath.Enabled;
+        Command.IsEnabled = !Services.Context.IsElevated;
         Current.Text = $"WinOpt {Installed}";
         Automatic.IsChecked = File.Exists(Preference);
         Automatic.IsEnabled = Check.IsEnabled = Supported;
@@ -36,6 +38,16 @@ public sealed partial class AppearancePage : Page
         Check.IsEnabled = Supported && !Busy;
         if (Supported) Result.Text = Message;
         Start.Visibility = Prepared == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void Command_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            CommandPath.Register(Command.IsChecked == true);
+            Status.Text = "Komut tercihi güncellendi. Yeni bir terminal açın.";
+        }
+        catch (Exception ex) { Status.Text = ex.Message; Command.IsChecked = CommandPath.Enabled; }
     }
 
     void Automatic_Click(object sender, RoutedEventArgs e)
