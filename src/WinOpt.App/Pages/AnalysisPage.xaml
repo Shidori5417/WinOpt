@@ -37,10 +37,12 @@
             <Grid x:Name="MapArea" RowSpacing="8">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <Button Content="Üst klasör" x:Name="Up" Click="Up_Click"/>
                     <TextBlock Grid.Column="1" x:Name="CurrentFolder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button Grid.Column="2" x:Name="SwitchMap" Content="Listeyi göster" Click="SwitchMap_Click"/>
                 </Grid>
+                <Canvas Grid.Row="1" x:Name="Tiles" SizeChanged="Tiles_SizeChanged"/>
                 <ListView x:Name="FolderList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="Folder_Click" AutomationProperties.Name="Klasör boyutları">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="disk:FolderShare">
