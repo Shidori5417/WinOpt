@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
             "drivers" => (typeof(DriversPage), null),
             "traffic" => (typeof(TrafficPage), null),
             "profiles" => (typeof(ProfilesPage), null),
+            "recovery" => (typeof(RecoveryPage), null),
             "apps" => (typeof(AppsPage), null),
             "debloat" => (typeof(DebloatPage), null),
             "storage" => (typeof(StoragePage), null),
