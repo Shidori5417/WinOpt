@@ -196,7 +196,9 @@ public sealed class NetworkTests
     {
         using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         var port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
-        var task = Task.Run(() =>
+        // Avoid queuing the server behind blocking tests on a small CI thread pool.
+        server.Client.ReceiveTimeout = 10000;
+        var task = Task.Factory.StartNew(() =>
         {
             IPEndPoint? from = null;
             var q = server.Receive(ref from);
@@ -204,8 +206,8 @@ public sealed class NetworkTests
             server.Send(stray, stray.Length, from);
             var ok = (byte[])q.Clone(); ok[2] = 0x81; ok[3] = 0x80; ok[7] = 1; // QR=1, NOERROR, ANCOUNT=1
             server.Send(ok, ok.Length, from);
-        });
-        var r = DnsProbeTestHook.Query(IPAddress.Loopback, port, "example.com", TimeSpan.FromSeconds(2));
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var r = DnsProbeTestHook.Query(IPAddress.Loopback, port, "example.com", TimeSpan.FromSeconds(5));
         await task;
         Assert.True(r.Ok, r.ToString());
         Assert.Equal(1, r.Answers);

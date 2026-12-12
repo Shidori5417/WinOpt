@@ -87,7 +87,7 @@ public sealed class WingetClient
     private readonly IWingetRunner _runner;
     public WingetClient(IWingetRunner runner) => _runner = runner;
 
-    private static readonly string[] Common = { "--accept-source-agreements", "--disable-interactivity", "--output-locale", "en-US" };
+    private static readonly string[] Common = { "--accept-source-agreements", "--disable-interactivity" };
 
     public string? Version()
     {
@@ -135,7 +135,9 @@ public sealed class WingetClient
         var args = new List<string> { "list", "--upgrade-available" };
         if (includeUnknown) args.Add("--include-unknown");
         args.AddRange(Common);
-        var r = _runner.Run(args, null, ct);
+        // Older WinGet builds reject --output-locale. Only retry this read-only query.
+        var r = _runner.Run([.. args, "--output-locale", "en-US"], null, ct);
+        if (r.ExitCode == unchecked((int)0x8A150002)) r = _runner.Run(args, null, ct);
         if (r.ExitCode != 0 && r.ExitCode != WingetCodes.NoApplicationsFound)
             throw new InvalidOperationException($"winget list başarısız (kod 0x{r.ExitCode:X8}): {string.Join(" ", r.Lines.TakeLast(3))}");
         return ParseUpgradeTable(r.Lines);

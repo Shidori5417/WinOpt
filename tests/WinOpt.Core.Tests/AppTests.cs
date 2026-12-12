@@ -21,6 +21,8 @@ internal sealed class FakeWinget : IWingetRunner
         Calls.Add(args);
         switch (args[0])
         {
+            case "list":
+                return new WingetRun(Codes.TryDequeue(out var codeForList) ? codeForList : 0, []);
             case "export":
             {
                 var path = args[2];
@@ -48,6 +50,18 @@ internal sealed class FakeWinget : IWingetRunner
 
 public sealed class AppTests
 {
+    [Fact]
+    public void LegacyWingetReadsWithoutLocaleFlag()
+    {
+        var fake = new FakeWinget();
+        var client = new WingetClient(fake);
+        client.GetInstalled();
+        Assert.DoesNotContain("--output-locale", fake.Calls.Single());
+        fake.Codes.Enqueue(unchecked((int)0x8A150002));
+        client.GetUpgrades();
+        Assert.Contains("--output-locale", fake.Calls[1]);
+        Assert.DoesNotContain("--output-locale", fake.Calls[2]);
+    }
     private static readonly string CatalogDir = Path.Combine(AppContext.BaseDirectory, "catalogs", "apps");
 
     private static AppDef App(string id, string? winget = null, string? store = null, string? scope = null) =>
