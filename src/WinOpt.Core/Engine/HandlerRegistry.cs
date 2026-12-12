@@ -23,6 +23,7 @@ public sealed class HandlerRegistry
         .Register(new GpuPreferenceHandler())
         .Register(new ScheduledTaskHandler())
         .Register(new ServiceHandler())
+        .Register(new StartupEntryHandler(new StartupManager()))
         .Register(new PowerPlanHandler())
         .Register(new PowerSettingHandler())
         .Register(new NetAdapterPropertyHandler())

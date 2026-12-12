@@ -19,6 +19,8 @@ internal static class Program
           winopt journals
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
+          winopt startup    Başlangıç uygulamalarını listele
+          winopt services   Servisleri ve başlangıç türlerini listele
           winopt debloat [--only paketAdı,...]   Salt okunur tarama ve kaldırma önizlemesi
           winopt debloat --profiles | --profile profilAdı | --history
           winopt bench   [--rounds 3] [--no-ping]   DNS hiz testi + ping/jitter (salt okunur)
@@ -40,6 +42,19 @@ internal static class Program
         try
         {
             var opts = Options.Parse(args);
+            if (opts.Command is "startup" or "services")
+            {
+                try
+                {
+                    var manager = new WinOpt.Core.Handlers.StartupManager();
+                    var rows = opts.Command == "startup" ? manager.Applications() : manager.Services();
+                    foreach (var row in rows)
+                        Console.WriteLine($"{(row.Editable ? "[+]" : "[-]")} {row.Title} • {row.Detail} • {WinOpt.Core.Handlers.StartupEntry.Display(row.Mode)}");
+                    Console.WriteLine($"{rows.Length} kayıt • {rows.Count(r => r.Editable)} düzenlenebilir [+] • Salt okunur tarama");
+                    return 0;
+                }
+                catch (Exception ex) { Out.Error(ex.Message); return 3; }
+            }
             if (opts.Command == "debloat")
             {
                 try

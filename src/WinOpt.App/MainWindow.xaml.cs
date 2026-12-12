@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
             "overview" => (typeof(OverviewPage), (object?)null),
             "apps" => (typeof(AppsPage), null),
             "debloat" => (typeof(DebloatPage), null),
+            "startup" or "services" => (typeof(StartupPage), tag),
             "updates" => (typeof(UpdatesPage), null),
             "journals" => (typeof(JournalsPage), null),
             "bench" => (typeof(BenchmarkPage), null),

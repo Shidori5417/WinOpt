@@ -47,7 +47,9 @@ public sealed partial class JournalsPage : Page
 
         var titles = Services.Tweaks.AllTweaks.ToDictionary(t => t.Id, t => t.Title);
         var needsAdmin = journal.Entries.Any(x => x.Action["path"]?.ToString() is { } p && !p.StartsWith("HKCU", StringComparison.OrdinalIgnoreCase))
-                         || journal.Entries.Any(x => x.Action["type"]?.ToString() is not ("registry" or "gpuPreference"));
+                         || journal.Entries.Any(x => x.Action["type"]?.ToString() == "startupEntry"
+                             ? x.Action["source"]?.ToString() == "service"
+                             : x.Action["type"]?.ToString() is not ("registry" or "gpuPreference"));
         var warn = needsAdmin && !Services.Context.IsElevated ? " Yönetici değilsiniz: sistem genelindeki değişiklikler geri alınamayabilir." : "";
         var lines = journal.Entries.GroupBy(x => x.TweakId)
             .Select(g => $"• {titles.GetValueOrDefault(g.Key, g.First().Label)}{(g.Count() > 1 ? $"  ({g.Count()} adım)" : "")}");

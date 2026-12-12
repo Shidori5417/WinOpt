@@ -11,6 +11,9 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - Uygulama öncesinde değişiklikleri listeler ve geri alma kaydı tutar.
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
 - Debloat, mevcut hesaba kayıtlı isteğe bağlı Windows uygulamalarını tarar.
+- Başlangıç, Run kayıtlarını ve başlangıç klasörlerini listeler. Kendi hesabınızda desteklenen kayıtları etkinleştirebilir veya devre dışı bırakabilirsiniz. Komutlar ve dosyalar silinmez. Ortak kayıtlar ve bilinmeyen durumlar salt okunurdur. Diğer uygulamalar için Windows başlangıç ayarları bağlantısını kullanın.
+- Servisler, Windows servislerinin durumunu ve başlangıç türünü gösterir. Listede 13 isteğe bağlı servis için yönetici yetkisiyle otomatik, gecikmeli otomatik, elle veya devre dışı seçilebilir. Servisler anında başlatılmaz veya durdurulmaz.
+- Her iki sayfada kayıt seçip türü değiştirin. Önizle ile etkisini inceleyin ve Uygula ile onaylayın. Önceki ayar Geri Al bölümüne kaydedilir.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
 
 ## Geliştirme
@@ -34,6 +37,8 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 .\winopt.cmd audit --catalog performans,gaming,guc
 .\winopt.cmd measure
 .\winopt.cmd debloat
+.\winopt.cmd startup
+.\winopt.cmd services
 .\winopt.cmd debloat --only Microsoft.YourPhone
 .\winopt.cmd debloat --profiles
 .\winopt.cmd debloat --profile gaming
