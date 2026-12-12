@@ -17,6 +17,7 @@ internal static class Program
           winopt revert  [--journal <yol>] [--yes] [--restart-explorer]
           winopt journals
           winopt validate
+          winopt measure    5 saniyelik CPU ve RAM ortalaması
           winopt bench   [--rounds 3] [--no-ping]   DNS hiz testi + ping/jitter (salt okunur)
           winopt apps ...       uygulama yukleyici (winget) -> winopt apps help
 
@@ -36,6 +37,15 @@ internal static class Program
         try
         {
             var opts = Options.Parse(args);
+            if (opts.Command == "measure")
+            {
+                try
+                {
+                    Console.WriteLine(WinOpt.Core.Platform.PerformanceSample.MeasureAsync().GetAwaiter().GetResult().Summary);
+                    return 0;
+                }
+                catch (Exception ex) { Out.Error(ex.Message); return 3; }
+            }
             if (opts.Command is null or "help" or "-h" or "--help") { Console.WriteLine(Usage); return 0; }
 
             var handlers = HandlerRegistry.CreateDefault();

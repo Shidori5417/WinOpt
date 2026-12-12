@@ -28,7 +28,7 @@ public sealed partial class JournalsPage : Page
                     Label = j.Label,
                     Count = j.Entries.Count,
                     Build = j.WindowsBuild,
-                    Preview = string.Join(", ", tweaks.Select(id => Services.Tweaks.AllTweaks.FirstOrDefault(t => t.Id == id)?.Title ?? id)),
+                    Preview = string.Join(", ", tweaks.Select(id => Services.Tweaks.AllTweaks.FirstOrDefault(t => t.Id == id)?.Title ?? j.Entries.First(x => x.TweakId == id).Label)),
                 });
             }
             catch (Exception ex) { Services.Log($"Journal okunamadı{f.FullName}: {ex.Message}"); }
@@ -47,10 +47,10 @@ public sealed partial class JournalsPage : Page
 
         var titles = Services.Tweaks.AllTweaks.ToDictionary(t => t.Id, t => t.Title);
         var needsAdmin = journal.Entries.Any(x => x.Action["path"]?.ToString() is { } p && !p.StartsWith("HKCU", StringComparison.OrdinalIgnoreCase))
-                         || journal.Entries.Any(x => x.Action["type"]?.ToString() != "registry");
+                         || journal.Entries.Any(x => x.Action["type"]?.ToString() is not ("registry" or "gpuPreference"));
         var warn = needsAdmin && !Services.Context.IsElevated ? " Yönetici değilsiniz: sistem genelindeki değişiklikler geri alınamayabilir." : "";
         var lines = journal.Entries.GroupBy(x => x.TweakId)
-            .Select(g => $"• {titles.GetValueOrDefault(g.Key, g.Key)}{(g.Count() > 1 ? $"  ({g.Count()} adım)" : "")}");
+            .Select(g => $"• {titles.GetValueOrDefault(g.Key, g.First().Label)}{(g.Count() > 1 ? $"  ({g.Count()} adım)" : "")}");
         if (!await win.ConfirmAsync("Geri al", $"{journal.Entries.Count} değişiklik eski değerine döndürülecek.{warn}", lines, "Evet, geri al"))
             return;
         if (!await Services.Busy.WaitAsync(0)) { await win.ShowErrorAsync("İşlem sürüyor", "Başka bir işlem devam ediyor."); return; }

@@ -21,7 +21,16 @@
         <StackPanel>
             <TextBlock x:Name="PageTitle" Style="{StaticResource PageTitle}" />
             <TextBlock x:Name="PageSubtitle" Opacity="0.75" TextWrapping="Wrap" />
+            <StackPanel x:Name="Measurement" Visibility="Collapsed" Spacing="6" Margin="0,8,0,0">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button x:Name="MeasureButton" Content="CPU ve RAM ölç (5 sn)" Click="Measure_Click" />
+                    <Button x:Name="ResetSample" Content="Sıfırla" Click="ResetSample_Click" />
+                    <TextBlock Text="Aynı iş yüküyle karşılaştırın." VerticalAlignment="Center" Opacity="0.75" />
+                </StackPanel>
+                <TextBlock x:Name="Reading" TextWrapping="Wrap" />
+            </StackPanel>
             <StackPanel x:Name="GamingLinks" Visibility="Collapsed" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="ChooseGame" Content="Oyun seç (.exe)" Click="ChooseGame_Click" />
                 <HyperlinkButton Content="Grafik ayarları ve GPU zamanlaması" NavigateUri="ms-settings:display-advancedgraphics" />
                 <HyperlinkButton Content="Game Bar" NavigateUri="ms-settings:gaming-gamebar" />
                 <HyperlinkButton Content="Yakalamalar" NavigateUri="ms-settings:gaming-gamedvr" />

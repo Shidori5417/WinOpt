@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using WinOpt.Core.Catalog;
 using WinOpt.Core.Engine;
+using WinOpt.Core.Handlers;
+using WinOpt.Core.Platform;
 
 namespace WinOpt.Core.Tests;
 
@@ -34,6 +36,45 @@ public sealed class EngineRoundTripTests : IDisposable
         var o = new JsonObject { ["type"] = "registry", ["path"] = $@"HKCU\{_root}\{sub}", ["name"] = name, ["kind"] = kind, ["value"] = value };
         if (removeKey is not null) o["removeKeyOnRevert"] = $@"HKCU\{_root}\{removeKey}";
         return o;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("SwapEffectUpgradeEnable=1;GpuPreference=1;Other=7;")]
+    public void GamePreferencePreservesOtherOptionsAndReverts(string? prior)
+    {
+        var path = Environment.ProcessPath!;
+        var handlers = HandlerRegistry.CreateDefault().Register(new GpuPreferenceHandler($@"HKCU\{_root}"));
+        var engine = new TweakEngine(handlers, new SystemContext(), new JournalStore(_journalDir)) { SideEffects = false };
+        using var key = Registry.CurrentUser.OpenSubKey(_root, true)!;
+        if (prior != null) key.SetValue(path, prior);
+        var choices = GpuPreferenceHandler.ForGame(path).ToArray();
+        Assert.Equal(3, choices.Length);
+        Assert.Equal(TweakState.Applied, engine.AuditOne(choices[prior == null ? 0 : 1]).State);
+        var high = choices[2];
+        Assert.False(engine.AuditOne(high).RequiresAdmin);
+        Assert.Null(engine.Apply([high], new() { DryRun = true }).JournalPath);
+        Assert.Equal(prior, key.GetValue(path));
+        var result = engine.Apply([high], new());
+        Assert.False(result.HasFailures);
+        var expected = prior == null ? "GpuPreference=2;" : "SwapEffectUpgradeEnable=1;Other=7;GpuPreference=2;";
+        Assert.Equal(expected, key.GetValue(path));
+        key.SetValue(path, expected + "Later=1;");
+        Assert.True(engine.Revert(result.JournalPath!).HasFailures);
+        Assert.Equal(expected + "Later=1;", key.GetValue(path));
+        key.SetValue(path, expected);
+        Assert.False(engine.Revert(result.JournalPath!).HasFailures);
+        Assert.Equal(prior, key.GetValue(path));
+    }
+
+    [Fact]
+    public void PerformanceCountersUseBusyTimeAndRejectInvalidSamples()
+    {
+        Assert.Equal(75d, PerformanceSample.Usage(25, 100));
+        Assert.Equal(0d, PerformanceSample.Usage(100, 100));
+        Assert.Equal(100d, PerformanceSample.Usage(0, 100));
+        Assert.Throws<InvalidOperationException>(() => PerformanceSample.Usage(0, 0));
+        Assert.Throws<InvalidOperationException>(() => PerformanceSample.Usage(101, 100));
     }
 
     private List<TweakDef> Tweaks() => new()

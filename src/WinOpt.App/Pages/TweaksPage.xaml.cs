@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using WinOpt.Core.Catalog;
 using WinOpt.Core.Engine;
+using WinOpt.Core.Handlers;
+using WinOpt.Core.Platform;
 
 namespace WinOpt.App.Pages;
 
@@ -12,6 +14,69 @@ public sealed partial class TweaksPage : Page
     private CatalogFile? _catalog;
     private readonly List<TweakItem> _items = new();
     private bool _suppressExclusive;
+    private static PerformanceSample? _first, _last;
+    private CancellationTokenSource? _measurement;
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        _measurement?.Cancel();
+        base.OnNavigatedFrom(e);
+    }
+
+    private void ShowSamples()
+    {
+        ResetSample.IsEnabled = _first != null;
+        Reading.Text = _first == null ? "İlk ölçüm bu oturum için saklanır." : $"İlk      {_first.Summary}" +
+            (_last == null ? "" : $"\nSon    {_last.Summary}     •     {_last.Compare(_first)}");
+    }
+
+    private async void Measure_Click(object sender, RoutedEventArgs e)
+    {
+        using var cts = new CancellationTokenSource();
+        _measurement = cts;
+        MeasureButton.IsEnabled = ResetSample.IsEnabled = false;
+        Reading.Text = "Ölçülüyor…";
+        try
+        {
+            var sample = await PerformanceSample.MeasureAsync(cts.Token);
+            if (_first == null) _first = sample;
+            else _last = sample;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { ShowResult(InfoBarSeverity.Error, "Ölçüm alınamadı", ex.Message); }
+        finally { _measurement = null; MeasureButton.IsEnabled = true; ShowSamples(); }
+    }
+
+    private void ResetSample_Click(object sender, RoutedEventArgs e)
+    {
+        _first = _last = null;
+        ShowSamples();
+    }
+
+    private async void ChooseGame_Click(object sender, RoutedEventArgs e)
+    {
+        ChooseGame.IsEnabled = false;
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(App.Window!.AppWindow.Id);
+            picker.FileTypeFilter.Add(".exe");
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+            var choices = GpuPreferenceHandler.ForGame(file.Path).Select(t => new TweakItem(t)).ToList();
+            _items.RemoveAll(i => i.Def.ExclusiveGroup == "gaming.gpu");
+            foreach (var item in choices) item.PropertyChanged += Item_PropertyChanged;
+            _items.InsertRange(0, choices);
+            BindGroups();
+            await AuditAsync();
+            ItemsList.ScrollIntoView(choices[0], ScrollIntoViewAlignment.Leading);
+        }
+        catch (Exception ex) { ShowResult(InfoBarSeverity.Error, "Oyun seçilemedi", ex.Message); }
+        finally { ChooseGame.IsEnabled = true; }
+    }
+
+    private void BindGroups() =>
+        ((Microsoft.UI.Xaml.Data.CollectionViewSource)Resources["GroupedSource"]).Source =
+            _items.GroupBy(i => i.Def.Category).Select(g => new Group<TweakItem>(g.Key, g)).ToList();
 
     public TweaksPage() => InitializeComponent();
 
@@ -22,6 +87,8 @@ public sealed partial class TweaksPage : Page
         PageTitle.Text = _catalog.Title;
         PageSubtitle.Text = _catalog.Description ?? "";
         GamingLinks.Visibility = _catalog.Id == "gaming" ? Visibility.Visible : Visibility.Collapsed;
+        Measurement.Visibility = _catalog.Id == "performans" ? Visibility.Visible : Visibility.Collapsed;
+        ShowSamples();
         DefaultsButton.IsEnabled = _catalog.Tweaks.Any(t => t.Default);
         RestorePointBox.IsEnabled = Services.Context.IsElevated;
         if (!Services.Context.IsElevated) RestorePointBox.IsChecked = false;
@@ -33,7 +100,7 @@ public sealed partial class TweaksPage : Page
             item.PropertyChanged += Item_PropertyChanged;
             _items.Add(item);
         }
-        ((Microsoft.UI.Xaml.Data.CollectionViewSource)Resources["GroupedSource"]).Source =_items.GroupBy(i => i.Def.Category).Select(g => new Group<TweakItem>(g.Key, g)).ToList();
+        BindGroups();
         await AuditAsync();
 
         if (App.Window?.PendingSelection is { } pending)
@@ -81,7 +148,7 @@ public sealed partial class TweaksPage : Page
             var defs = _items.Select(i => i.Def).ToList();
             var statuses = await Task.Run(() => Services.Engine.Audit(defs));
             foreach (var s in statuses)
-                _items.First(i => i.Def.Id == s.Tweak.Id).Status = s;
+                if (_items.FirstOrDefault(i => i.Def == s.Tweak) is { } item) item.Status = s;
             foreach (var i in _items.Where(i => !i.CanSelect)) i.IsSelected = false;
         }
         catch (Exception ex) { Log($"Denetim hatası: {ex.Message}"); }
@@ -111,8 +178,8 @@ public sealed partial class TweaksPage : Page
         if (selected.Count == 0) return;
         if (selected.Any(i => i.Def.ExclusiveGroup == "power.plan") && selected.Any(i => i.Def.ExclusiveGroup != "power.plan"))
         {
-            ShowResult(InfoBarSeverity.Warning, "Plan ve süreleri ayrı uygulayın",
-                "Önce güç planını seçip uygulayın. Ardından bu planın ekran ve uyku sürelerini ayarlayın.");
+            ShowResult(InfoBarSeverity.Warning, "Planı ayrı uygulayın",
+                "Önce güç planını seçip uygulayın. Ardından işlemci sınırını ve süreleri ayarlayın.");
             return;
         }
 
@@ -150,7 +217,8 @@ public sealed partial class TweaksPage : Page
             }
 
             var warnings = selected.Where(i => i.Def.Breaks is not null).Select(i => $"! {i.Title}: {i.Def.Breaks}");
-            var titles = _items.ToDictionary(i => i.Def.Id, i => i.Title);
+            var titles = selected.ToDictionary(i => i.Def.Id, i => i.Def.ExclusiveGroup == "gaming.gpu"
+                ? $"{i.Title} • {i.Description}" : i.Title);
             var lines = planned.GroupBy(p => p.TweakId)
                 .Select(g => $"• {titles.GetValueOrDefault(g.Key, g.Key)}{(g.Count() > 1 ? $"  ({g.Count()} adım)" : "")}")
                 .Concat(warnings);

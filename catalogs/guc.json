@@ -2,7 +2,7 @@
   "id": "guc",
   "title": "Güç Yönetimi",
   "version": 1,
-  "description": "Önce planı uygulayın, ardından etkin planın ekran ve uyku sürelerini ayrı seçin.",
+  "description": "Önce planı uygulayın. Ardından etkin planın işlemci sınırını, ekran ve uyku sürelerini seçin.",
   "tweaks": [
     {
       "id": "power.plan.balanced",
@@ -129,6 +129,85 @@
       ],
       "actions": [
         { "type": "powerSetting", "subgroup": "238c9fa8-0aad-41ed-83f4-97be242c8f20", "setting": "29f6c1db-86da-48c5-9fdb-f2b67b1f44da", "dc": 1200, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.cpu.ac.100",
+      "category": "İşlemci • prizde",
+      "title": "En yüksek işlemci durumu %100",
+      "description": "Planın işlemci üst sınırını kaldırır. İşlemciyi sürekli tam hızda çalıştırmaz.",
+      "risk": "safe",
+      "exclusiveGroup": "power.cpu.ac",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "ac": 100, "unit": "percent" }
+      ]
+    },
+    {
+      "id": "power.cpu.ac.85",
+      "category": "İşlemci • prizde",
+      "title": "En yüksek işlemci durumu %85",
+      "description": "İşlemcinin kullanabileceği en yüksek performans durumunu sınırlar. Bu değer CPU kullanım yüzdesi değildir.",
+      "risk": "moderate",
+      "breaks": "Yoğun işlerde hız ve oyunlarda kare hızı düşebilir.",
+      "exclusiveGroup": "power.cpu.ac",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "ac": 85, "unit": "percent" }
+      ]
+    },
+    {
+      "id": "power.cpu.ac.70",
+      "category": "İşlemci • prizde",
+      "title": "En yüksek işlemci durumu %70",
+      "description": "İşlemcinin kullanabileceği en yüksek performans durumunu sınırlar. Bu değer CPU kullanım yüzdesi değildir.",
+      "risk": "moderate",
+      "breaks": "Yoğun işlerde hız ve oyunlarda kare hızı düşebilir.",
+      "exclusiveGroup": "power.cpu.ac",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "ac": 70, "unit": "percent" }
+      ]
+    },
+    {
+      "id": "power.cpu.dc.100",
+      "category": "İşlemci • pilde",
+      "title": "En yüksek işlemci durumu %100",
+      "description": "Planın işlemci üst sınırını kaldırır. İşlemciyi sürekli tam hızda çalıştırmaz.",
+      "risk": "safe",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.cpu.dc",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "dc": 100, "unit": "percent" }
+      ]
+    },
+    {
+      "id": "power.cpu.dc.85",
+      "category": "İşlemci • pilde",
+      "title": "En yüksek işlemci durumu %85",
+      "description": "İşlemcinin kullanabileceği en yüksek performans durumunu sınırlar. Bu değer CPU kullanım yüzdesi değildir.",
+      "risk": "moderate",
+      "breaks": "Yoğun işlerde hız ve oyunlarda kare hızı düşebilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.cpu.dc",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "dc": 85, "unit": "percent" }
+      ]
+    },
+    {
+      "id": "power.cpu.dc.70",
+      "category": "İşlemci • pilde",
+      "title": "En yüksek işlemci durumu %70",
+      "description": "İşlemcinin kullanabileceği en yüksek performans durumunu sınırlar. Bu değer CPU kullanım yüzdesi değildir.",
+      "risk": "moderate",
+      "breaks": "Yoğun işlerde hız ve oyunlarda kare hızı düşebilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.cpu.dc",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "dc": 70, "unit": "percent" }
       ]
     }
   ]

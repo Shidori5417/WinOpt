@@ -12,6 +12,7 @@ public sealed class PowerTests : IDisposable
         public Guid Active { get; set; } = Guid.NewGuid();
         public Guid? Missing { get; set; }
         public bool FailActivation { get; set; }
+        public uint? Minimum { get; set; } = 5;
         public Dictionary<(Guid, bool), uint> Values { get; } = new();
         public string? Name(Guid plan) => plan == Missing ? null : "Test";
         public void Activate(Guid plan)
@@ -20,7 +21,7 @@ public sealed class PowerTests : IDisposable
             Active = plan;
         }
         public uint? Read(Guid plan, Guid group, Guid setting, bool battery) =>
-            Values.GetValueOrDefault((plan, battery), 90u);
+            setting == new Guid("893dee8e-2bef-41e0-89c6-b55d0929964c") ? Minimum : Values.GetValueOrDefault((plan, battery), 90u);
         public void Write(Guid plan, Guid group, Guid setting, bool battery, uint value) =>
             Values[(plan, battery)] = value;
     }
@@ -43,6 +44,22 @@ public sealed class PowerTests : IDisposable
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
     private TweakDef Get(string id) => _tweaks.Single(t => t.Id == id);
+
+    [Fact]
+    public void CpuLimitRevertsAndHonorsMinimum()
+    {
+        var limit = Get("power.cpu.ac.85");
+        var result = _engine.Apply([limit], new());
+        Assert.Equal(85u, _power.Values[(_power.Active, false)]);
+        Assert.False(_engine.Revert(result.JournalPath!).HasFailures);
+        Assert.Equal(90u, _power.Values[(_power.Active, false)]);
+        _power.Minimum = 95;
+        Assert.Equal(TweakState.NotApplicable, _engine.AuditOne(limit).State);
+        _power.Minimum = null;
+        Assert.Equal(TweakState.NotApplicable, _engine.AuditOne(limit).State);
+        limit.Actions.Single()["ac"] = 101;
+        Assert.NotEmpty(new PowerSettingHandler(_power).Validate(limit.Actions.Single()));
+    }
 
     [Fact]
     public void PlanSwitchRestoresCustomPlan()
@@ -108,6 +125,7 @@ public sealed class PowerTests : IDisposable
     [Theory]
     [InlineData("power.plan.high", "power.plan.saver")]
     [InlineData("power.plan.high", "power.sleep.ac.30")]
+    [InlineData("power.cpu.ac.85", "power.cpu.ac.100")]
     [InlineData("power.sleep.ac.30", "power.sleep.ac.60")]
     [InlineData("gaming.mode.on", "gaming.mode.off")]
     public void ConflictsRejectedBeforeWrite(string left, string right)

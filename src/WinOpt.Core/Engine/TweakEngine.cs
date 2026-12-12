@@ -56,7 +56,9 @@ public sealed class TweakEngine
             return new TweakStatus { Tweak = tweak, State = TweakState.Error, Actions = actions, Reason = ex.Message };
         }
 
-        return new TweakStatus { Tweak = tweak, State = Aggregate(actions), Actions = actions, Reason = actions.Count == 0 ? "Bu sistemde uygulanacak hedef yok" : null };
+        var state = Aggregate(actions);
+        return new TweakStatus { Tweak = tweak, State = state, Actions = actions,
+            Reason = state == TweakState.NotApplicable ? actions.FirstOrDefault()?.Result?.Note ?? "Bu sistemde uygulanacak hedef yok" : null };
     }
 
     private static TweakState Aggregate(List<ActionStatus> actions)

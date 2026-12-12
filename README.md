@@ -5,9 +5,9 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 ## Özellikler
 
 - Gizlilik, ağ ve kişiselleştirme ayarlarının mevcut durumunu gösterir.
-- Performans bölümünde pencere efektlerini ve klasik menülerin açılma süresini yönetir.
+- Performans bölümünde pencere efektlerini yönetir ve beş saniyelik CPU ve RAM ölçümlerini karşılaştırır.
 - Gaming bölümünde Oyun Modu ve Game Bar kaydını yönetir. Önceden kişiselleştirmede bulunan iki kayıt ayarı aynı kimliklerle Gaming bölümüne taşındı.
-- Güç Yönetimi, cihazda bulunan standart planları ve etkin planın ekran ve uyku sürelerini gösterir. Pil seçenekleri yalnızca pil algılandığında kullanılabilir.
+- Güç Yönetimi, standart planları, ekran ve uyku sürelerini ve en yüksek işlemci durumunu yönetir. Pil seçenekleri yalnızca pil algılandığında kullanılabilir.
 - Uygulama öncesinde değişiklikleri listeler ve geri alma kaydı tutar.
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
@@ -31,9 +31,14 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 
 ```powershell
 .\winopt.cmd audit --catalog performans,gaming,guc
+.\winopt.cmd measure
 .\winopt.cmd apply --catalog guc --only power.sleep.ac.30 --dry-run
 ```
 
-Güç planını ve süreleri ayrı işlemlerde uygulayın. Süreler etkin plana kaydedilir. Geri alma, o sırada başka bir plan etkin olsa bile ilk planın sürelerini geri yükler.
+Performans sayfasında ilk ölçüm oturum boyunca bellekte tutulur. Aynı iş yükü altında tekrar ölçün. CPU farkı yüzde puan, RAM farkı GiB cinsindendir. Bu ölçüm FPS veya oyun performansını doğrudan göstermez.
+
+Gaming sayfasında **Oyun seç (.exe)** ile oyunun çalıştırılabilir dosyasını seçin. Dosya çalıştırılmaz. Bir GPU tercihi seçip onaylayın ve oyunu yeniden açın. Windows ve sürücü desteğine göre sonuç değişebilir. Diğer grafik seçenekleri sonradan değiştirilirse geri alma bunların üzerine yazmaz.
+
+Güç planını önce uygulayın. Ardından etkin planda süreleri ve işlemci üst sınırını seçin. İşlemci sınırı CPU kullanım yüzdesi değildir. Geri alma, başka bir plan etkin olsa bile ilk planın ayarlarını geri yükler.
 
 `audit` mevcut ayarları okur. Değişiklik yapmadan önce `apply --dry-run` ile planı inceleyin. Bazı işlemler yönetici yetkisi gerektirir. Geri alma kayıtları ayar değişikliklerini kapsar. Uygulama kurulumları ve güncellemeleri ayrı yönetilir.

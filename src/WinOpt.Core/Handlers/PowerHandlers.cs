@@ -80,6 +80,8 @@ internal sealed class PowerPlanHandler(IPowerStore store) : ActionHandlerBase
 
 public sealed class PowerSettingHandler : ActionHandlerBase
 {
+    private static readonly Guid CpuMaximum = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
+    private static readonly Guid CpuMinimum = new("893dee8e-2bef-41e0-89c6-b55d0929964c");
     private readonly IPowerStore _store;
     public PowerSettingHandler() : this(new WindowsPowerStore()) { }
     internal PowerSettingHandler(IPowerStore store) => _store = store;
@@ -94,12 +96,21 @@ public sealed class PowerSettingHandler : ActionHandlerBase
     {
         foreach (var key in new[] { "subgroup", "setting" })
             if (!Guid.TryParse(J.Str(a, key), out _)) yield return $"{key} GUID değil";
-        if (a.ContainsKey("ac") == a.ContainsKey("dc") || !uint.TryParse(a[Source(a)]?.ToJsonString(), out _))
+        if (a.ContainsKey("ac") == a.ContainsKey("dc") || !uint.TryParse(a[Source(a)]?.ToJsonString(), out var value))
             yield return "Tek bir geçerli ac veya dc değeri gerekli";
+        else if (Guid.TryParse(J.Str(a, "setting"), out var setting) && setting == CpuMaximum && value > 100)
+            yield return "İşlemci sınırı %100 değerini aşamaz.";
     }
 
-    private static string Format(JsonObject a, uint value) => J.Str(a, "unit") != "seconds"
-        ? value.ToString() : value == 0 ? "Hiçbir zaman" : value % 60 == 0 ? $"{value / 60} dk" : $"{value} sn";
+    private static string Format(JsonObject a, uint value) => J.Str(a, "unit") switch
+    {
+        "seconds" => value == 0 ? "Hiçbir zaman" : value % 60 == 0 ? $"{value / 60} dk" : $"{value} sn",
+        "percent" => $"%{value}",
+        _ => value.ToString()
+    };
+
+    private bool LimitAllowed(Guid plan, Guid group, Guid setting, bool battery, uint value) =>
+        setting != CpuMaximum || (value <= 100 && _store.Read(plan, group, CpuMinimum, battery) is uint minimum && minimum <= value);
 
     protected override string Describe(JsonObject a) =>
         $"{(Source(a) == "dc" ? "Pilde" : "Prizde")} • {Format(a, Value(a, Source(a)))}";
@@ -118,7 +129,11 @@ public sealed class PowerSettingHandler : ActionHandlerBase
         var a = inst.Action;
         var source = Source(a);
         var plan = Guid.Parse(J.Req(a, "resolvedPlan"));
-        var current = _store.Read(plan, Guid.Parse(J.Req(a, "subgroup")), Guid.Parse(J.Req(a, "setting")), source == "dc");
+        var group = Guid.Parse(J.Req(a, "subgroup"));
+        var setting = Guid.Parse(J.Req(a, "setting"));
+        if (!LimitAllowed(plan, group, setting, source == "dc", Value(a, source)))
+            return DetectResult.NotApplicable("İşlemci alt sınırı okunamadı veya bu tercihten yüksek.");
+        var current = _store.Read(plan, group, setting, source == "dc");
         if (current is not uint value) return DetectResult.NotApplicable("Güç ayarı okunamadı.");
         return new(value == Value(a, source) ? DetectState.Applied : DetectState.NotApplied,
             $"{_store.Name(plan) ?? plan.ToString()} • {Format(a, value)}",
@@ -142,6 +157,8 @@ public sealed class PowerSettingHandler : ActionHandlerBase
         var group = Guid.Parse(J.Req(a, "subgroup"));
         var setting = Guid.Parse(J.Req(a, "setting"));
         var battery = Source(a) == "dc";
+        if (!LimitAllowed(plan, group, setting, battery, value))
+            throw new InvalidOperationException("İşlemci sınırı etkin planla uyumlu değil.");
         var previous = _store.Read(plan, group, setting, battery) ?? throw new InvalidOperationException("Plan okunamadı.");
         _store.Write(plan, group, setting, battery, value);
         try

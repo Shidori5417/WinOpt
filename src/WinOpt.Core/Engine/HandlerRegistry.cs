@@ -20,6 +20,7 @@ public sealed class HandlerRegistry
 
     public static HandlerRegistry CreateDefault() => new HandlerRegistry()
         .Register(new RegistryHandler())
+        .Register(new GpuPreferenceHandler())
         .Register(new ScheduledTaskHandler())
         .Register(new ServiceHandler())
         .Register(new PowerPlanHandler())
