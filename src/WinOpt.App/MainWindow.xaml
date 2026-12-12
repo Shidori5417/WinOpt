@@ -46,6 +46,9 @@
                 <NavigationViewItem Content="Güvenlik merkezi" Tag="security">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xEA18;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Uygulama kaldır" Tag="uninstall">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE74D;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader Content="Ayarlar" />
                 <NavigationViewItem Content="Gizlilik" Tag="tweaks:gizlilik">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE72E;" /></NavigationViewItem.Icon>

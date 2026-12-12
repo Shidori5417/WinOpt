@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
             "monitor" => (typeof(MonitorPage), null),
             "health" => (typeof(HealthPage), null),
             "security" => (typeof(SecurityPage), null),
+            "uninstall" => (typeof(UninstallPage), null),
             "apps" => (typeof(AppsPage), null),
             "debloat" => (typeof(DebloatPage), null),
             "storage" => (typeof(StoragePage), null),
