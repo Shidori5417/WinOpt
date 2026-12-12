@@ -31,6 +31,8 @@ public sealed partial class MainWindow : Window
         TitleInfo.Text = $"Windows build {ctx.BuildString}{(ctx.IsElevated ? "  ·  Yönetici" : "")}";
         AdminBar.IsOpen = !ctx.IsElevated;
 
+        Nav.DisplayModeChanged += (_, _) => UpdatePageInset();
+        Nav.Loaded += (_, _) => UpdatePageInset();
         LoadNavigation();
         Nav.SelectedItem = Nav.MenuItems[0];
         AppWindow.Closing += (sender, args) =>
@@ -73,6 +75,10 @@ public sealed partial class MainWindow : Window
     private readonly List<string> _favorites = new();
     private static readonly string FavoritesPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt", "favorite-pages.txt");
+
+    // In minimal mode the hamburger button floats over the frame.
+    private void UpdatePageInset() =>
+        ContentFrame.Margin = new Thickness(0, Nav.DisplayMode == NavigationViewDisplayMode.Minimal ? 44 : 0, 0, 0);
 
     private void LoadNavigation()
     {
