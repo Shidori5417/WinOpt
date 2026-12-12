@@ -32,20 +32,22 @@ public sealed record PerformanceSample(double Cpu, double UsedGiB, double TotalG
         return 100d * (total - idle) / total;
     }
 
-    public static async Task<PerformanceSample> MeasureAsync(CancellationToken token = default)
+    public static Task<PerformanceSample> MeasureAsync(CancellationToken token = default) => SampleAsync(5, token);
+
+    internal static async Task<PerformanceSample> SampleAsync(int seconds, CancellationToken token)
     {
         var start = ReadTimes();
         double used = 0;
         var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         const double gib = 1024d * 1024 * 1024;
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < seconds; i++)
         {
             await Task.Delay(1000, token).ConfigureAwait(false);
             if (!GlobalMemoryStatusEx(ref memory)) throw new Win32Exception();
             used += (memory.Total - memory.Available) / gib;
         }
         var end = ReadTimes();
-        return new(Usage(end.Idle - start.Idle, end.Total - start.Total), used / 5, memory.Total / gib, DateTime.Now);
+        return new(Usage(end.Idle - start.Idle, end.Total - start.Total), used / seconds, memory.Total / gib, DateTime.Now);
     }
 
     public string Summary => $"{TakenAt:HH:mm:ss}   CPU %{Cpu:F1}   RAM {UsedGiB:F2} / {TotalGiB:F2} GiB";
