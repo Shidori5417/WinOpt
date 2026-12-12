@@ -10,7 +10,7 @@ internal static class Program
         winopt - Windows optimizasyon motoru (prototip)
 
         Kullanim:
-          winopt list    [--catalog gizlilik,ag,kisisellestirme]
+          winopt list    [--catalog gizlilik,ag,kisisellestirme,performans,gaming,guc]
           winopt audit   [--catalog ...] [--only id1,id2] [--details]
           winopt apply   [--catalog ...] [--only id1,id2] [--dry-run] [--yes]
                          [--no-restore-point] [--restart-explorer]
@@ -220,6 +220,7 @@ internal static class Commands
         var label = o.Catalogs.Count == 1 ? o.Catalogs.First() : string.Join("+", selected.Select(t => t.CatalogId).Distinct());
         var result = engine.Apply(selected, new ApplyOptions
         {
+            ExpectedPowerScheme = plan.PowerScheme,
             CreateRestorePoint = !o.NoRestorePoint && engine.Context.IsElevated,
             RestartExplorer = o.RestartExplorer,
             Label = label,

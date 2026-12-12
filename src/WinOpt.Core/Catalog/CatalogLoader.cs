@@ -16,7 +16,7 @@ public static class CatalogLoader
 {
     private static readonly string[] Risks = { "safe", "moderate", "caution" };
     private static readonly string[] Refreshes = { "none", "broadcast", "explorer", "signout", "reboot", "mouse", "adapter" };
-    private static readonly string[] Conditions = { "hasWirelessAdapter", "hasPhysicalAdapter" };
+    private static readonly string[] Conditions = { "hasWirelessAdapter", "hasPhysicalAdapter", "hasBattery" };
 
     public static CatalogLoadResult LoadDirectory(string directory, HandlerRegistry handlers)
     {

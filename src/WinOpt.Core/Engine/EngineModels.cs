@@ -51,6 +51,7 @@ public sealed record ApplyItemResult(string TweakId, string Label, ApplyOutcome 
 
 public sealed class ApplyResult
 {
+    public Guid? PowerScheme { get; set; }
     public string? JournalPath { get; set; }
     public List<ApplyItemResult> Items { get; } = new();
     public HashSet<string> RefreshKinds { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -70,6 +71,7 @@ public sealed class RevertResult
 
 public sealed class ApplyOptions
 {
+    public Guid? ExpectedPowerScheme { get; set; }
     public bool CreateRestorePoint { get; set; } = true;
     public bool RestartExplorer { get; set; }
     public bool DryRun { get; set; }

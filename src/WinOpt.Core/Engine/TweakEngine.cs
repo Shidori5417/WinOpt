@@ -35,7 +35,8 @@ public sealed class TweakEngine
             return new TweakStatus { Tweak = tweak, State = TweakState.NotApplicable, Reason = $"Windows build {mb}+ gerekli" };
         foreach (var c in tweak.Conditions ?? new())
             if (!_ctx.CheckCondition(c))
-                return new TweakStatus { Tweak = tweak, State = TweakState.NotApplicable, Reason = $"Koşul sağlanmıyor: {c}" };
+                return new TweakStatus { Tweak = tweak, State = TweakState.NotApplicable,
+                    Reason = c == "hasBattery" ? "Pil algılanmadı" : $"Koşul sağlanmıyor: {c}" };
 
         var actions = new List<ActionStatus>();
         try
@@ -71,7 +72,20 @@ public sealed class TweakEngine
     public ApplyResult Apply(IEnumerable<TweakDef> tweaks, ApplyOptions options)
     {
         var result = new ApplyResult();
-        var statuses = Audit(tweaks);
+        var selected = tweaks.ToList();
+        var types = selected.SelectMany(t => t.Actions).Select(a => J.Str(a, "type")).ToHashSet();
+        if (types.Contains("powerPlan") && types.Contains("powerSetting"))
+            throw new ArgumentException("Önce güç planını uygulayın. Ardından etkin planın ayarlarını ayrı seçin.");
+        if (selected.Where(t => t.ExclusiveGroup != null).GroupBy(t => t.ExclusiveGroup).Any(g => g.Count() > 1))
+            throw new ArgumentException("Aynı gruptan yalnızca bir seçenek uygulanabilir.");
+        var statuses = Audit(selected);
+        var schemes = statuses.SelectMany(s => s.Actions)
+            .Where(a => a.Instance.Type == "powerSetting")
+            .Select(a => J.Str(a.Result?.Before, "scheme"))
+            .OfType<string>().Select(Guid.Parse).Distinct().ToList();
+        if (schemes.Count > 1 || (schemes.Count == 1 && options.ExpectedPowerScheme is Guid expected && schemes[0] != expected))
+            throw new InvalidOperationException("Etkin güç planı değişti. Yeniden denetleyin.");
+        if (schemes.Count == 1) result.PowerScheme = schemes[0];
         var todo = statuses.Where(s => s.State is TweakState.NotApplied or TweakState.Partial).ToList();
 
         foreach (var s in statuses.Where(s => s.State is TweakState.Applied))

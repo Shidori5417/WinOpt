@@ -34,6 +34,26 @@ internal static class Native
     [DllImport("powrprof.dll")]
     public static extern uint PowerSetActiveScheme(IntPtr rootPowerKey, ref Guid scheme);
 
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid scheme, ref Guid subgroup, ref Guid setting, out uint value);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid scheme, ref Guid subgroup, ref Guid setting, uint value);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerReadFriendlyName(IntPtr root, ref Guid scheme, IntPtr subgroup, IntPtr setting,
+        [Out] byte[]? buffer, ref uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PowerStatus
+    {
+        public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+        public uint BatteryLifeTime, BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll")]
+    public static extern bool GetSystemPowerStatus(out PowerStatus status);
+
     [DllImport("kernel32.dll")]
     public static extern IntPtr LocalFree(IntPtr mem);
 

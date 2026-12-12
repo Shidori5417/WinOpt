@@ -53,6 +53,7 @@ public sealed class SystemContext
     {
         "hasWirelessAdapter" => PhysicalAdapters.Any(a => a.IsWireless),
         "hasPhysicalAdapter" => PhysicalAdapters.Count > 0,
+        "hasBattery" => Platform.Native.GetSystemPowerStatus(out var status) && (status.BatteryFlag & 128) == 0,
         _ => throw new InvalidOperationException($"Bilinmeyen koşul: {condition}"),
     };
 

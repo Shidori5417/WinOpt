@@ -282,28 +282,6 @@
       "actions": [
         { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "name": "HiberbootEnabled", "kind": "DWord", "value": 0 }
       ]
-    },
-    {
-      "id": "gaming.backgroundrecording.off",
-      "category": "Oyun",
-      "title": "Arka planda oyun kaydını (\"Olanı kaydet\") kapat",
-      "description": "Sürekli arka plan video kaydı oyunlarda performans maliyeti yaratır.",
-      "risk": "safe",
-      "default": true,
-      "actions": [
-        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "HistoricalCaptureEnabled", "kind": "DWord", "value": 0 }
-      ]
-    },
-    {
-      "id": "gaming.gamedvr.off",
-      "category": "Oyun",
-      "title": "Game Bar ekran kaydını tamamen kapat",
-      "risk": "safe",
-      "breaks": "Win+Alt+R ile kayıt ve Game Bar yakalama çalışmaz.",
-      "actions": [
-        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": 0 },
-        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "AppCaptureEnabled", "kind": "DWord", "value": 0 }
-      ]
     }
   ]
 }

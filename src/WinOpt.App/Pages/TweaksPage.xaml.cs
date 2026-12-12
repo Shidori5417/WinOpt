@@ -21,6 +21,8 @@ public sealed partial class TweaksPage : Page
         if (_catalog is null) { PageTitle.Text = "Katalog bulunamadı"; return; }
         PageTitle.Text = _catalog.Title;
         PageSubtitle.Text = _catalog.Description ?? "";
+        GamingLinks.Visibility = _catalog.Id == "gaming" ? Visibility.Visible : Visibility.Collapsed;
+        DefaultsButton.IsEnabled = _catalog.Tweaks.Any(t => t.Default);
         RestorePointBox.IsEnabled = Services.Context.IsElevated;
         if (!Services.Context.IsElevated) RestorePointBox.IsChecked = false;
 
@@ -107,6 +109,12 @@ public sealed partial class TweaksPage : Page
         var win = App.Window!;
         var selected = _items.Where(i => i.IsSelected).ToList();
         if (selected.Count == 0) return;
+        if (selected.Any(i => i.Def.ExclusiveGroup == "power.plan") && selected.Any(i => i.Def.ExclusiveGroup != "power.plan"))
+        {
+            ShowResult(InfoBarSeverity.Warning, "Plan ve süreleri ayrı uygulayın",
+                "Önce güç planını seçip uygulayın. Ardından bu planın ekran ve uyku sürelerini ayarlayın.");
+            return;
+        }
 
         // Yonetici gerektirenler: ya yukselt, ya da sadece digerlerini uygula
         var needAdmin = selected.Where(i => i.Status is { RequiresAdmin: true, State: TweakState.NotApplied or TweakState.Partial }).ToList();
@@ -158,6 +166,7 @@ public sealed partial class TweaksPage : Page
             var dq = DispatcherQueue;
             var result = await Task.Run(() => Services.Engine.Apply(defs, new ApplyOptions
             {
+                ExpectedPowerScheme = plan.PowerScheme,
                 CreateRestorePoint = rp && Services.Context.IsElevated,
                 RestartExplorer = explorer,
                 Label = _catalog!.Id,

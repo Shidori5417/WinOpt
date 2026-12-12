@@ -1,0 +1,54 @@
+{
+  "id": "performans",
+  "title": "Performans",
+  "version": 1,
+  "description": "Masaüstü efektlerini ve menü tepkisini ayarlayın. Bu tercihler FPS artışı garantisi vermez.",
+  "tweaks": [
+    {
+      "id": "perf.minimize.off",
+      "category": "Animasyonlar",
+      "title": "Küçültme ve büyütme animasyonlarını kapat",
+      "description": "Pencereler durum değiştirirken geçiş animasyonu gösterilmez.",
+      "risk": "safe",
+      "refresh": "signout",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Control Panel\\Desktop\\WindowMetrics", "name": "MinAnimate", "kind": "String", "value": "0" }
+      ]
+    },
+    {
+      "id": "perf.taskbar.off",
+      "category": "Animasyonlar",
+      "title": "Görev çubuğu animasyonlarını azalt",
+      "description": "Görev çubuğundaki desteklenen geçiş efektlerini kapatır.",
+      "risk": "safe",
+      "refresh": "explorer",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarAnimations", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "perf.drag.outline",
+      "category": "Pencereler",
+      "title": "Sürüklerken yalnızca pencere çerçevesini göster",
+      "description": "Özellikle uzak masaüstünde sürükleme sırasında yeniden çizilen alanı azaltır.",
+      "risk": "safe",
+      "refresh": "signout",
+      "breaks": "Pencere içeriği sürükleme bitince görünür.",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Control Panel\\Desktop", "name": "DragFullWindows", "kind": "String", "value": "0" }
+      ]
+    },
+    {
+      "id": "perf.menu.fast",
+      "category": "Menüler",
+      "title": "Alt menü bekleme süresini 150 ms yap",
+      "description": "Klasik menülerde imleç bir öğenin üzerinde durduğunda alt menünün açılma süresini ayarlar.",
+      "risk": "safe",
+      "refresh": "signout",
+      "breaks": "İmleç geçerken alt menüler istemeden açılabilir.",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Control Panel\\Desktop", "name": "MenuShowDelay", "kind": "String", "value": "150" }
+      ]
+    }
+  ]
+}

@@ -135,7 +135,7 @@ public sealed class CatalogTests
     {
         var r = CatalogLoader.LoadDirectory(CatalogDir, HandlerRegistry.CreateDefault());
         Assert.True(r.Ok, string.Join("\n", r.Errors));
-        Assert.Equal(new[] { "ag", "gizlilik", "kisisellestirme" }, r.Catalogs.Select(c => c.Id).OrderBy(x => x));
+        Assert.Equal(new[] { "ag", "gaming", "gizlilik", "guc", "kisisellestirme", "performans" }, r.Catalogs.Select(c => c.Id).OrderBy(x => x));
         Assert.True(r.AllTweaks.Count() > 50);
     }
 

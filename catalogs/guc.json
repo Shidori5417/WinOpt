@@ -1,0 +1,135 @@
+{
+  "id": "guc",
+  "title": "Güç Yönetimi",
+  "version": 1,
+  "description": "Önce planı uygulayın, ardından etkin planın ekran ve uyku sürelerini ayrı seçin.",
+  "tweaks": [
+    {
+      "id": "power.plan.balanced",
+      "category": "Güç planı",
+      "title": "Dengeli",
+      "description": "Günlük kullanımda enerji tüketimi ve performansı dengeler.",
+      "risk": "safe",
+      "exclusiveGroup": "power.plan",
+      "actions": [
+        { "type": "powerPlan", "scheme": "381b4222-f694-41f0-9685-ff5bb260df2e" }
+      ]
+    },
+    {
+      "id": "power.plan.high",
+      "category": "Güç planı",
+      "title": "Yüksek performans",
+      "description": "Güç tasarrufu yerine performansa öncelik verir.",
+      "breaks": "Isı, fan sesi ve pil tüketimi artabilir.",
+      "risk": "moderate",
+      "exclusiveGroup": "power.plan",
+      "actions": [
+        { "type": "powerPlan", "scheme": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" }
+      ]
+    },
+    {
+      "id": "power.plan.saver",
+      "category": "Güç planı",
+      "title": "Güç tasarrufu",
+      "description": "Enerji tüketimini azaltmaya öncelik verir.",
+      "breaks": "Yoğun işlerde performans düşebilir.",
+      "risk": "moderate",
+      "exclusiveGroup": "power.plan",
+      "actions": [
+        { "type": "powerPlan", "scheme": "a1841308-3541-4fab-bc81-f71556f20b4a" }
+      ]
+    },
+    {
+      "id": "power.display.ac.5",
+      "category": "Prizde • etkin plan",
+      "title": "5 dakika işlem yapılmazsa ekranı kapat",
+      "exclusiveGroup": "power.display.ac",
+      "risk": "safe",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "7516b95f-f776-4464-8c53-06167f40cc99", "setting": "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e", "ac": 300, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.display.ac.15",
+      "category": "Prizde • etkin plan",
+      "title": "15 dakika işlem yapılmazsa ekranı kapat",
+      "exclusiveGroup": "power.display.ac",
+      "risk": "safe",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "7516b95f-f776-4464-8c53-06167f40cc99", "setting": "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e", "ac": 900, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.sleep.ac.30",
+      "category": "Prizde • etkin plan",
+      "title": "30 dakika işlem yapılmazsa uykuya geç",
+      "exclusiveGroup": "power.sleep.ac",
+      "risk": "safe",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "238c9fa8-0aad-41ed-83f4-97be242c8f20", "setting": "29f6c1db-86da-48c5-9fdb-f2b67b1f44da", "ac": 1800, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.sleep.ac.60",
+      "category": "Prizde • etkin plan",
+      "title": "60 dakika işlem yapılmazsa uykuya geç",
+      "exclusiveGroup": "power.sleep.ac",
+      "risk": "safe",
+      "actions": [
+        { "type": "powerSetting", "subgroup": "238c9fa8-0aad-41ed-83f4-97be242c8f20", "setting": "29f6c1db-86da-48c5-9fdb-f2b67b1f44da", "ac": 3600, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.display.dc.2",
+      "category": "Pilde • etkin plan",
+      "title": "2 dakika işlem yapılmazsa ekranı kapat",
+      "exclusiveGroup": "power.display.dc",
+      "risk": "safe",
+      "conditions": [
+        "hasBattery"
+      ],
+      "actions": [
+        { "type": "powerSetting", "subgroup": "7516b95f-f776-4464-8c53-06167f40cc99", "setting": "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e", "dc": 120, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.display.dc.5",
+      "category": "Pilde • etkin plan",
+      "title": "5 dakika işlem yapılmazsa ekranı kapat",
+      "exclusiveGroup": "power.display.dc",
+      "risk": "safe",
+      "conditions": [
+        "hasBattery"
+      ],
+      "actions": [
+        { "type": "powerSetting", "subgroup": "7516b95f-f776-4464-8c53-06167f40cc99", "setting": "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e", "dc": 300, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.sleep.dc.10",
+      "category": "Pilde • etkin plan",
+      "title": "10 dakika işlem yapılmazsa uykuya geç",
+      "exclusiveGroup": "power.sleep.dc",
+      "risk": "safe",
+      "conditions": [
+        "hasBattery"
+      ],
+      "actions": [
+        { "type": "powerSetting", "subgroup": "238c9fa8-0aad-41ed-83f4-97be242c8f20", "setting": "29f6c1db-86da-48c5-9fdb-f2b67b1f44da", "dc": 600, "unit": "seconds" }
+      ]
+    },
+    {
+      "id": "power.sleep.dc.20",
+      "category": "Pilde • etkin plan",
+      "title": "20 dakika işlem yapılmazsa uykuya geç",
+      "exclusiveGroup": "power.sleep.dc",
+      "risk": "safe",
+      "conditions": [
+        "hasBattery"
+      ],
+      "actions": [
+        { "type": "powerSetting", "subgroup": "238c9fa8-0aad-41ed-83f4-97be242c8f20", "setting": "29f6c1db-86da-48c5-9fdb-f2b67b1f44da", "dc": 1200, "unit": "seconds" }
+      ]
+    }
+  ]
+}

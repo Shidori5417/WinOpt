@@ -22,6 +22,7 @@ public sealed class HandlerRegistry
         .Register(new RegistryHandler())
         .Register(new ScheduledTaskHandler())
         .Register(new ServiceHandler())
+        .Register(new PowerPlanHandler())
         .Register(new PowerSettingHandler())
         .Register(new NetAdapterPropertyHandler())
         .Register(new DnsServersHandler())

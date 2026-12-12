@@ -1,0 +1,52 @@
+{
+  "id": "gaming",
+  "title": "Gaming",
+  "version": 1,
+  "description": "Oyun Modu ve arka plan kaydını yönetin. Değişikliklerden sonra oyunu yeniden açın.",
+  "tweaks": [
+    {
+      "id": "gaming.mode.on",
+      "category": "Oyun Modu",
+      "title": "Windows Oyun Modu’nu aç",
+      "description": "Windows’un oyunlara öncelik vermesini sağlar. Etki oyuna ve donanıma göre değişir.",
+      "risk": "safe",
+      "exclusiveGroup": "gaming.mode",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\GameBar", "name": "AutoGameModeEnabled", "kind": "DWord", "value": 1 }
+      ]
+    },
+    {
+      "id": "gaming.mode.off",
+      "category": "Oyun Modu",
+      "title": "Windows Oyun Modu’nu kapat",
+      "description": "Uyumluluk sorunlarını karşılaştırmak için Oyun Modu’nu devre dışı bırakır.",
+      "risk": "safe",
+      "exclusiveGroup": "gaming.mode",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\GameBar", "name": "AutoGameModeEnabled", "kind": "DWord", "value": 0 }
+      ]
+    },
+    {
+      "id": "gaming.backgroundrecording.off",
+      "category": "Game Bar ve kayıt",
+      "title": "Arka planda oyun kaydını (\"Olanı kaydet\") kapat",
+      "description": "Sürekli arka plan video kaydı oyunlarda performans maliyeti yaratır.",
+      "risk": "safe",
+      "default": true,
+      "actions": [
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "HistoricalCaptureEnabled", "kind": "DWord", "value": 0 }
+      ],
+      "breaks": "Son anları geriye dönük kaydedemezsiniz."
+    },
+    {
+      "id": "gaming.gamedvr.off",
+      "category": "Game Bar ve kayıt",
+      "title": "Game Bar ekran kaydını tamamen kapat",
+      "risk": "safe",
+      "breaks": "Win+Alt+R ile kayıt ve Game Bar yakalama çalışmaz.",
+      "actions": [
+        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": 0 }, { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "AppCaptureEnabled", "kind": "DWord", "value": 0 }
+      ]
+    }
+  ]
+}
