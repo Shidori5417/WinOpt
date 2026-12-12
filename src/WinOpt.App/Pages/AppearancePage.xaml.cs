@@ -58,6 +58,12 @@ public sealed partial class AppearancePage : Page
         Start.Visibility = Prepared == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    void ClearRecent_Click(object sender, RoutedEventArgs e)
+    {
+        NavigationHistory.Clear();
+        Status.Text = "Son kullanılan sayfalar temizlendi.";
+    }
+
     void Command_Click(object sender, RoutedEventArgs e)
     {
         try

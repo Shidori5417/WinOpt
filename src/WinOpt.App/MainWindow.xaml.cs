@@ -1,5 +1,6 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -30,6 +31,7 @@ public sealed partial class MainWindow : Window
         TitleInfo.Text = $"Windows build {ctx.BuildString}{(ctx.IsElevated ? "  ·  Yönetici" : "")}";
         AdminBar.IsOpen = !ctx.IsElevated;
 
+        LoadNavigation();
         Nav.SelectedItem = Nav.MenuItems[0];
         AppWindow.Closing += (sender, args) =>
         {
@@ -67,12 +69,78 @@ public sealed partial class MainWindow : Window
     /// <summary>Bir sonraki ayar sayfasinda secili gelecek ayar (ornegin Ag Testi onerisi).</summary>
     public string? PendingSelection { get; set; }
 
+    private readonly Dictionary<string, (NavigationViewItem Item, NavigationViewItem? Group)> _destinations = new();
+    private readonly List<string> _favorites = new();
+    private static readonly string FavoritesPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt", "favorite-pages.txt");
+
+    private void LoadNavigation()
+    {
+        foreach (var item in Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>())
+        {
+            if (item.Tag is string tag) _destinations.Add(tag, (item, null));
+            foreach (var child in item.MenuItems.OfType<NavigationViewItem>())
+                if (child.Tag is string key) _destinations.Add(key, (child, item));
+        }
+        try
+        {
+            if (File.Exists(FavoritesPath))
+                _favorites.AddRange(File.ReadLines(FavoritesPath).Where(_destinations.ContainsKey).Distinct());
+        }
+        catch (Exception ex) { Services.Log(ex.Message); }
+        RefreshFavorites();
+    }
+
+    private void RefreshFavorites()
+    {
+        FavoriteMenu.Items.Clear();
+        if (_favorites.Count == 0)
+            FavoriteMenu.Items.Add(new MenuFlyoutItem { Text = "Yıldızla bir sayfa ekleyin", IsEnabled = false });
+        foreach (var tag in _favorites)
+        {
+            var entry = new MenuFlyoutItem { Text = _destinations[tag].Item.Content.ToString() };
+            entry.Click += (_, _) => NavigateTo(tag);
+            FavoriteMenu.Items.Add(entry);
+        }
+        UpdateFavoriteButton();
+    }
+
+    private void UpdateFavoriteButton()
+    {
+        var selected = Nav.SelectedItem as NavigationViewItem;
+        var favorite = selected?.Tag is string tag && _favorites.Contains(tag);
+        var label = $"{selected?.Content} • {(favorite ? "Favorilerden çıkar" : "Favorilere ekle")}";
+        FavoriteIcon.Glyph = favorite ? "\uE735" : "\uE734";
+        AutomationProperties.SetName(FavoriteButton, label);
+        ToolTipService.SetToolTip(FavoriteButton, label);
+    }
+
+    private async void Favorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (Nav.SelectedItem is not NavigationViewItem { Tag: string tag }) return;
+        var updated = _favorites.ToList();
+        if (!updated.Remove(tag)) updated.Add(tag);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FavoritesPath)!);
+            File.WriteAllLines(FavoritesPath, updated);
+            _favorites.Clear();
+            _favorites.AddRange(updated);
+            RefreshFavorites();
+        }
+        catch (Exception ex) { await ShowErrorAsync("Favoriler kaydedilemedi", ex.Message); }
+    }
+
     public void NavigateTo(string tag, string? select = null)
     {
+        if (!_destinations.TryGetValue(tag, out var destination)) return;
         PendingSelection = select;
-        var item = Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);
-        if (item != null && ReferenceEquals(item, Nav.SelectedItem) && select != null) OpenPage(tag);
-        else if (item is not null) Nav.SelectedItem = item;
+        if (destination.Group != null && Nav.IsPaneOpen) destination.Group.IsExpanded = true;
+        if (ReferenceEquals(destination.Item, Nav.SelectedItem))
+        {
+            if (select != null) OpenPage(tag);
+        }
+        else Nav.SelectedItem = destination.Item;
     }
 
     private static readonly string ThemePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt", "theme.txt");
@@ -97,8 +165,7 @@ public sealed partial class MainWindow : Window
         if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
         var q = sender.Text.Trim();
         if (q.Length == 0) { sender.ItemsSource = null; return; }
-        var pages = Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>()
-            .Select(i => new Destination(i.Content.ToString()!, (string)i.Tag));
+        var pages = _destinations.Select(pair => new Destination(pair.Value.Item.Content.ToString()!, pair.Key));
         var tweaks = Services.Tweaks.AllTweaks.Select(t => new Destination(t.Title, "tweaks:" + t.CatalogId, t.Id));
         sender.ItemsSource = pages.Concat(tweaks).Where(x => x.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
             || x.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || (x.Selection ?? x.Tag).Contains(q, StringComparison.OrdinalIgnoreCase))
@@ -118,6 +185,7 @@ public sealed partial class MainWindow : Window
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (args.SelectedItem is not NavigationViewItem { Tag: string tag }) return;
+        UpdateFavoriteButton();
         OpenPage(tag);
     }
 
@@ -150,6 +218,8 @@ public sealed partial class MainWindow : Window
             _ when tag.StartsWith("tweaks:") => (typeof(TweaksPage), tag["tweaks:".Length..]),
             _ => (typeof(OverviewPage), null),
         };
+        if (tag != "overview" && _destinations.TryGetValue(tag, out var destination))
+            NavigationHistory.Record(tag, destination.Item.Content.ToString()!);
         ContentFrame.Navigate(page, param, new EntranceNavigationTransitionInfo());
     }
 

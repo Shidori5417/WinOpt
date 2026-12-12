@@ -11,6 +11,8 @@
                     </ComboBox>
                     <CheckBox x:Name="Command" Content="Kullanıcı PATH’ine winopt komutunu ekle" Click="Command_Click"/>
                     <TextBlock Text="Yeni terminalde veya Win + R ile winopt yazın. Klasörü silmeden önce bu seçimi kaldırın." TextWrapping="Wrap"/>
+                    <Button Content="Son kullanılanları temizle" Click="ClearRecent_Click"/>
+                    <TextBlock Text="Son dört sayfa yalnızca bu oturumda tutulur. Favorileriniz korunur." TextWrapping="Wrap" Opacity=".75"/>
                     <TextBlock x:Name="Status" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
