@@ -13,9 +13,9 @@ public sealed partial class UpdatesPage : Page
 
     public UpdatesPage() => InitializeComponent();
 
-    protected override async void OnNavigatedTo(NavigationEventArgs e) => await LoadAsync();
+    protected override async void OnNavigatedTo(NavigationEventArgs e) => await LoadAsync(false);
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool refresh = true)
     {
         var winget = Services.Winget;
         if (winget is null) { SummaryText.Text = "winget bulunamadı."; return; }
@@ -24,7 +24,7 @@ public sealed partial class UpdatesPage : Page
         SummaryText.Text = "Güncellemeler denetleniyor...";
         try
         {
-            var ups = await Task.Run(() => winget.GetUpgrades());
+            var ups = await Services.Upgrades.Get(refresh);
             _items = ups.Select(u => new UpgradeItem(u, Services.Apps.FindByPackage(u.Id))).ToList();
             foreach (var i in _items) i.PropertyChanged += Item_PropertyChanged;
             ItemsList.ItemsSource = _items;
@@ -117,7 +117,7 @@ public sealed partial class UpdatesPage : Page
             _cts = null;
             CancelButton.IsEnabled = false;
             Services.Busy.Release();
-            Services.InstalledCache = null;
+            Services.ClearPackages();
             await LoadAsync();
         }
     }

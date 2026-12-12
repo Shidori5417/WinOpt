@@ -205,7 +205,7 @@ public sealed partial class DebloatPage : Page
                     Services.Log($"Debloat hatası: {item.App.Name} {ex.Message}");
                 }
             }
-            Services.InstalledCache = null;
+            Services.ClearPackages();
             var skipped = selected.Length - completed - failures.Count;
             Result.Severity = failures.Count == 0 && skipped == 0 ? InfoBarSeverity.Success : InfoBarSeverity.Warning;
             Result.Title = $"{completed} kaldırıldı • {failures.Count} hata • {skipped} atlandı";

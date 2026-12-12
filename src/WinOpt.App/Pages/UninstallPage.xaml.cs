@@ -64,7 +64,7 @@ public sealed partial class UninstallPage : Page
                 [row.Details, row.Key, "Uygulama verileri silinebilir. Bu işlem Geri Al ile geri döndürülemez."], "Kaldır")) return;
             IsEnabled = false;
             Status.Text = "Kaldırma ve doğrulama sürüyor…";
-            Services.InstalledCache = null;
+            Services.ClearPackages();
             await Task.Run(() => _apps.RemoveAsync(row));
             await ScanAsync($"{row.Name} kaldırıldı. ");
         }

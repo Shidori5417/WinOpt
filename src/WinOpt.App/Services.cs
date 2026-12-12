@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using WinOpt.Core.Platform;
 using WinOpt.Core.Apps;
 using WinOpt.Core.Catalog;
 using WinOpt.Core.Engine;
@@ -24,14 +25,24 @@ public static class Services
     public static SemaphoreSlim Busy { get; } = new(1, 1);
 
     /// <summary>Kurulu paket listesinin onbellegi (winget export ~5 sn surer).</summary>
-    public static Dictionary<string, InstalledPackage>? InstalledCache { get; set; }
+    private static readonly SharedQuery<Dictionary<string, InstalledPackage>> Installed =
+        new(() => Winget!.GetInstalled(), TimeSpan.FromMinutes(2));
+    public static readonly SharedQuery<List<UpgradeInfo>> Upgrades =
+        new(() => Winget!.GetUpgrades(), TimeSpan.FromMinutes(2));
+    public static readonly SharedQuery<string?> WingetVersion =
+        new(() => Winget!.Version(), TimeSpan.FromHours(1));
 
-    public static async Task<Dictionary<string, InstalledPackage>> GetInstalledAsync(bool refresh = false)
+    public static void ClearPackages()
     {
-        if (!refresh && InstalledCache is not null) return InstalledCache;
-        var w = Winget ?? throw new InvalidOperationException("winget bulunamadı. Microsoft Store'dan 'Uygulama Yükleyicisi'ni kurun.");
-        InstalledCache = await Task.Run(() => w.GetInstalled());
-        return InstalledCache;
+        Installed.Clear();
+        Upgrades.Clear();
+    }
+
+    public static Task<Dictionary<string, InstalledPackage>> GetInstalledAsync(bool refresh = false)
+    {
+        if (Winget == null) throw new InvalidOperationException("WinGet bulunamadı.");
+        if (refresh) ClearPackages();
+        return Installed.Get();
     }
 
     public static CatalogFile? Catalog(string id) =>

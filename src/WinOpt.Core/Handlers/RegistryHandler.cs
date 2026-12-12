@@ -98,18 +98,18 @@ public sealed class RegistryHandler : ActionHandlerBase
 
         // Anahtari biz olusturduk: temizle
         var removeKey = J.Str(a, "removeKeyOnRevert");
-        if (!string.IsNullOrEmpty(removeKey))
-        {
-            var (rh, rs) = RegistryPath.Parse(removeKey);
-            using var rroot = RegistryPath.OpenBase(rh);
-            rroot.DeleteSubKeyTree(rs, false);
-            return;
-        }
         using (var key = root.OpenSubKey(sub, false))
         {
             if (key is null || key.ValueCount > 0 || key.SubKeyCount > 0) return;
         }
         root.DeleteSubKey(sub, false);
+        if (!string.IsNullOrEmpty(removeKey))
+        {
+            var (rh, rs) = RegistryPath.Parse(removeKey);
+            if (rh != hive || !string.Equals(Path.GetDirectoryName(sub), rs, StringComparison.OrdinalIgnoreCase)) return;
+            using var parent = root.OpenSubKey(rs, false);
+            if (parent is { ValueCount: 0, SubKeyCount: 0 }) root.DeleteSubKey(rs, false);
+        }
     }
 
     // ---------------------------------------------------------------- donusumler

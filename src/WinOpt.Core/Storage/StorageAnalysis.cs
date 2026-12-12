@@ -83,18 +83,25 @@ public sealed partial class DiskCleanup
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { skipped++; }
         }
 
+        files.Sort((x, y) => y.Bytes.CompareTo(x.Bytes));
         var duplicates = new List<DuplicateSet>();
         if (findDuplicates)
         {
             progress?.Report("Eşit boyutlu dosyalar karşılaştırılıyor…");
             var buffer = new byte[128 * 1024];
             int processed = 0;
-            foreach (var sameSize in files.Where(f => f.Bytes > 0 && f.Bytes >= duplicateMinimum)
-                .GroupBy(f => f.Bytes).Where(g => g.Count() > 1))
+            for (int start = 0, end; start < files.Count; start = end)
             {
+                token.ThrowIfCancellationRequested();
+                var bytes = files[start].Bytes;
+                if (bytes == 0 || bytes < duplicateMinimum) break;
+                end = start + 1;
+                while (end < files.Count && files[end].Bytes == bytes) end++;
+                if (end == start + 1) continue;
                 var hashes = new Dictionary<string, List<AnalyzedFile>>();
-                foreach (var file in sameSize)
+                for (int index = start; index < end; index++)
                 {
+                    var file = files[index];
                     token.ThrowIfCancellationRequested();
                     if (++processed % 100 == 0) progress?.Report($"{processed:N0} dosya karşılaştırıldı…");
                     try
@@ -122,7 +129,7 @@ public sealed partial class DiskCleanup
             }
         }
         token.ThrowIfCancellationRequested();
-        return new(root, files.OrderByDescending(x => x.Bytes).ToArray(),
+        return new(root, files.ToArray(),
             duplicates.OrderByDescending(x => x.ExtraBytes).ToArray(), skipped, hashSkipped);
     }
 }

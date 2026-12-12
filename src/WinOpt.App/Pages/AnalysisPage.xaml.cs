@@ -66,7 +66,7 @@ public sealed partial class AnalysisPage : Page
         {
             _analysis = await Task.Run(() => DiskCleanup.Analyze(path, limit, compare, source.Token, progress));
             _folder = _analysis.Root;
-            LargeFiles.ItemsSource = _analysis.Files.Where(x => x.Bytes >= limit).ToArray();
+            LargeFiles.ItemsSource = limit == 0 ? _analysis.Files : _analysis.Files.TakeWhile(x => x.Bytes >= limit).ToArray();
             Copies.ItemsSource = _analysis.Duplicates;
             ContentArea.Visibility = Visibility.Visible;
             Render();

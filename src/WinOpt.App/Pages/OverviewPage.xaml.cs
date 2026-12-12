@@ -111,10 +111,12 @@ public sealed partial class OverviewPage : Page
         {
             var winget = Services.Winget;
             if (winget is null) { WingetText.Text = "bulunamadı - Microsoft Store'dan 'Uygulama Yükleyicisi'ni kurun"; return; }
-            WingetText.Text = "WinGet " + (await Task.Run(() => winget.Version()) ?? "sürüm okunamadı");
+            WingetText.Text = "WinGet " + (await Services.WingetVersion.Get() ?? "sürüm okunamadı");
+            if (_cancel.IsCancellationRequested) return;
             var installed = await Services.GetInstalledAsync();
             InstalledText.Text = Services.Apps.Apps.Count(a => a.Package is { } p && installed.ContainsKey(p.Id)).ToString();
-            var ups = await Task.Run(() => winget.GetUpgrades());
+            if (_cancel.IsCancellationRequested) return;
+            var ups = await Services.Upgrades.Get();
             UpgradesText.Text = ups.Count.ToString();
         }
         catch (Exception ex)

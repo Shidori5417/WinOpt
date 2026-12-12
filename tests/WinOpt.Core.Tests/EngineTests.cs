@@ -62,6 +62,16 @@ public sealed class EngineRoundTripTests : IDisposable
         Assert.Empty(_engine.Journals.ListActive());
     }
 
+    [Fact]
+    public void RevertLeavesUnrelatedSiblingKeysAlone()
+    {
+        var op = _engine.Apply([Tweaks()[2]], new());
+        using var sibling = Registry.CurrentUser.CreateSubKey(_root + @"\CLSID\{x}\Later");
+        Assert.False(_engine.Revert(op.JournalPath!).HasFailures);
+        using var check = Registry.CurrentUser.OpenSubKey(_root + @"\CLSID\{x}\Later");
+        Assert.NotNull(check);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("SwapEffectUpgradeEnable=1;GpuPreference=1;Other=7;")]
