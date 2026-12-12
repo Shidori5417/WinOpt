@@ -20,6 +20,8 @@ ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasö
 
 ## Kaynak kodundaki yenilikler
 
+- **0.6.0** ile **Optimizasyon → Oyun kütüphanesi** üzerinden yerel oyunları bulun ve her oyun için bir profil kaydedin. **Oyun ölçümü** ekranında son 30 ölçümü inceleyin, aynı uygulamanın sonuçlarını karşılaştırın ve raporu metin dosyasına aktarın.
+
 - **0.5.0** ana sayfasında işlemci ve bellek kullanımını canlı izleyin. Başlık çubuğundaki yıldızla sayfaları favorilere ekleyin. Son dört sayfa yalnızca geçerli oturumda gösterilir.
 
 - **0.4.0** için Genel bakış → **Bilgisayarımı analiz et** ile kullanım amacınıza göre henüz uygulanmamış ayarları inceleyin. Başlangıç kayıtlarını ve iki saniyelik süreç örneğini görün. Yalnızca seçip onayladığınız ayarlar uygulanır.

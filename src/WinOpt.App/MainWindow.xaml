@@ -90,6 +90,9 @@
                         <NavigationViewItem Content="Performans" Tag="tweaks:performans">
                             <NavigationViewItem.Icon><FontIcon Glyph="&#xEC4A;" /></NavigationViewItem.Icon>
                         </NavigationViewItem>
+                        <NavigationViewItem Content="Oyun kütüphanesi" Tag="library">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8F1;" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
                         <NavigationViewItem Content="Oyun ayarları" Tag="tweaks:gaming">
                             <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;" /></NavigationViewItem.Icon>
                         </NavigationViewItem>

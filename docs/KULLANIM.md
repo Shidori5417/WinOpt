@@ -64,6 +64,15 @@ WinOpt SHA-256 özetini GitHub ile karşılaştırır ve yeni paketi `%LOCALAPPD
 - **Önizle** ile etkileri ve servis bağımlılıklarını inceleyin. **Uygula** ile onaylayın. İşlemler tek tek uygulanır. Bir işlem başarısız olursa başarılı değişiklikler tek bir **Geri Al** kaydından geri döndürülebilir.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
 
+## Oyun kütüphanesi ve ölçüm geçmişi (0.6.0)
+
+1. **Optimizasyon → Oyun kütüphanesi** ekranını açın. WinOpt yerel Steam kütüphanelerini, Epic Games kurulum kayıtlarını ve sabit disklerin kökündeki `XboxGames` klasörlerini okur. Özel konumlar ve birden çok çalıştırılabilir dosyası olan oyunlar için **Oyun ekle** veya **.exe seç** ile asıl oyun dosyasını gösterin.
+2. **Oyun** veya **Rekabetçi oyun** profilini seçip **Profili kaydet** düğmesine basın. Kayıt yalnızca oyun adı, dosya yolu ve profil seçimini saklar. **Kaydı kaldır** oyun dosyalarına dokunmaz.
+3. Her oturum için **İzlemeyi başlat** ile ayarları inceleyip onaylayın, ardından oyunu normal şekilde açın. WinOpt açıkken ilk eşleşen işlem izlenir. Oyun kapanınca veya **Durdur** seçilince değişiklikler geri alınmaya çalışılır. Kesinti olursa **Geri Al** kayıtlarını kontrol edin.
+4. **FPS ve geçmiş** üzerinden açık oyunu seçerek 30 saniye ölçün veya PresentMon CSV dosyasını açın. İzleme tek başına FPS kaydı başlatmaz. Son 30 ölçümün özeti bu Windows hesabında saklanır. Aynı dosya adına sahip uygulamaların sonuçları karşılaştırılabilir. Farklı oyunlar aynı dosya adını kullanabiliyorsa referansı dikkatle seçin.
+5. Grafik, kare sırasına göre 60 bölümün her birindeki en uzun aralığı gösterir. 50 ms ve medyanın iki katından da uzun aralıklar olası takılma olarak sayılır. **Raporu kaydet** seçili ölçümü ve varsa karşılaştırmayı TXT dosyasına yazar.
+6. **Yük analizi** ile Ölçüm merkezinde testi başlatın ve oyuna dönün. Beş örneğin en az dördünde CPU veya bellek %90’a, en yoğun GPU motoru %95’e ulaşırsa ilgili yük belirtilir. Ölçüm sistem geneline aittir. Tek başına darboğaz teşhisi sağlamaz.
+
 ## Genel bakış ve gezinme (0.5.0)
 
 İşlemci ve bellek grafikleri sayfa açıkken en fazla 60 ölçüm gösterir. Disk doluluğu ve boş alan sayfa açıldığında okunur. **Canlı izleme** ekranında GPU grafiğine yalnızca yeni bir sayaç değeri geldiğinde örnek eklenir.

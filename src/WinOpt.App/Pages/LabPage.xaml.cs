@@ -37,6 +37,14 @@ public sealed partial class LabPage : Page
         Options.SelectedIndex = 0;
         Unloaded += (_, _) => _running?.Cancel();
     }
+    protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        if (e.Parameter as string == "game-load")
+        {
+            App.Window!.PendingSelection = null;
+            Options.SelectedItem = _tests.First(t => t.Read == GameLoad.Measure);
+        }
+    }
     private void Selected(object sender, SelectionChangedEventArgs e)
     {
         if (Options.SelectedItem is Test test) { Hint.Text = test.Hint; Output.Text = ""; }
