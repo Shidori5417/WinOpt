@@ -46,7 +46,7 @@ ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasö
 
 ## Güncellemeler
 
-**Görünüm ve sürüm** bölümünde otomatik indirmeyi açabilirsiniz. Bu seçenek varsayılan olarak kapalıdır ve GitHub CLI oturumu gerektirir. Yeni sürüm ayrı klasöre çıkarılır.
+**Görünüm ve sürüm** bölümünde otomatik indirmeyi açabilirsiniz. Bu seçenek varsayılan olarak kapalıdır. GitHub hesabı gerekmez. Yeni sürüm ayrı klasöre çıkarılır.
 
 <details>
 <summary>Kaynak koddan çalıştırma</summary>

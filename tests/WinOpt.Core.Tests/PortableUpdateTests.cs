@@ -24,4 +24,32 @@ public class PortableUpdateTests
     [InlineData("e3b0","XXXX")]
     public void RejectMalformedRelease(string field, string value) =>
         Assert.Throws<InvalidDataException>(() => PortableUpdate.Parse(Data.Replace(field,value)));
+
+    [Fact]
+    public async Task EnforceLimitEvenWithoutContentLength()
+    {
+        using var output = new MemoryStream();
+        await PortableUpdate.CopyLimited(new MemoryStream([1,2]), output, 2, default);
+        Assert.Equal(2, output.Length);
+        await Assert.ThrowsAsync<InvalidDataException>(() => PortableUpdate.CopyLimited(new MemoryStream([1,2]), output, 1, default));
+    }
+
+    [Theory]
+    [InlineData("draft")]
+    [InlineData("prerelease")]
+    public void IgnoreUnstable(string field) =>
+        Assert.Throws<InvalidDataException>(() => PortableUpdate.Parse(Data.Insert(1, $"\"{field}\":true,")));
+
+    [Fact]
+    public void RejectTraversalBeforeExtraction()
+    {
+        using var data = new MemoryStream();
+        using var zip = new System.IO.Compression.ZipArchive(data, System.IO.Compression.ZipArchiveMode.Update);
+        Assert.Throws<InvalidDataException>(() => PortableUpdate.Validate(zip));
+        foreach (var name in new[] { "WinOpt.exe", "WinOpt.dll", "WinOpt.Core.dll", "WinOpt.pri", "register-command" })
+            zip.CreateEntry(name);
+        PortableUpdate.Validate(zip);
+        zip.CreateEntry("../outside");
+        Assert.Throws<InvalidDataException>(() => PortableUpdate.Validate(zip));
+    }
 }

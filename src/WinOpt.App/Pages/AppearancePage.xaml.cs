@@ -11,6 +11,18 @@ public sealed partial class AppearancePage : Page
         InitializeComponent();
         Command.IsChecked = CommandPath.Enabled;
         Command.IsEnabled = !Services.Context.IsElevated;
+        var previous = Path.Combine(AppContext.BaseDirectory, "previous-version");
+        try
+        {
+            if (Supported && File.Exists(previous) && Version.TryParse(File.ReadAllText(previous), out var version)
+                && version < Installed && version.Build >= 0 && version.Revision == -1)
+            {
+                Previous = version;
+                BackVersion.Content = $"Önceki sürüme dön ({version})";
+                BackVersion.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex) { Services.Log(ex.Message); }
         Current.Text = $"WinOpt {Installed}";
         Automatic.IsChecked = File.Exists(Preference);
         Automatic.IsEnabled = Check.IsEnabled = Supported;
@@ -28,13 +40,19 @@ public sealed partial class AppearancePage : Page
     static readonly string Preference = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt", "auto-update");
     static readonly Version Installed = new(typeof(App).Assembly.GetName().Version!.ToString(3));
     static bool Supported => !Services.Context.IsElevated && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
+    readonly Version? Previous;
     static string? Prepared;
+    async void BackVersion_Click(object sender, RoutedEventArgs e)
+    {
+        if (Previous != null) await CheckAsync(false, Previous);
+    }
     static string Message = "";
     static bool Busy;
     static event Action? Changed;
 
     void Refresh()
     {
+        BackVersion.IsEnabled = Start.IsEnabled = !Busy;
         Check.IsEnabled = Supported && !Busy;
         if (Supported) Result.Text = Message;
         Start.Visibility = Prepared == null ? Visibility.Collapsed : Visibility.Visible;
@@ -70,7 +88,7 @@ public sealed partial class AppearancePage : Page
 
     async void Check_Click(object sender, RoutedEventArgs e) => await CheckAsync(false);
 
-    public static async Task CheckAsync(bool automatic)
+    public static async Task CheckAsync(bool automatic, Version? target = null)
     {
         if (!Supported || Busy || (automatic && !File.Exists(Preference))) return;
         Busy = true;
@@ -78,21 +96,23 @@ public sealed partial class AppearancePage : Page
         Changed?.Invoke();
         try
         {
-            var release = await PortableUpdate.Latest();
-            if (release.Version <= Installed) { Message = "WinOpt güncel."; return; }
+            var release = await PortableUpdate.Latest(target);
+            if (target == null && release.Version <= Installed) { Message = "WinOpt güncel."; return; }
             Message = $"WinOpt {release.Version} kullanılabilir.";
             var marker = Path.Combine(Path.GetDirectoryName(Preference)!, $"prepared-{release.Digest}");
-            if (automatic && File.Exists(marker) && File.Exists(File.ReadAllText(marker)))
+            if (automatic && target == null && File.Exists(marker) && File.Exists(File.ReadAllText(marker)))
             {
-                Message = $"WinOpt {release.Version} daha önce indirildi.\n{File.ReadAllText(marker)}";
+                Message = $"WinOpt {release.Version} daha önce indirildi. Yeniden doğrulayıp açmak için güncellemeleri denetleyin.";
                 return;
             }
             if (automatic ? !File.Exists(Preference) : !await App.Window!.ConfirmAsync(Message, "Paketi indirip ayrı bir klasöre çıkarmak ister misiniz?", null, "İndir")) return;
             Message = "Paket indiriliyor ve doğrulanıyor…";
             Changed?.Invoke();
-            Prepared = await Task.Run(release.Prepare);
+            Prepared = await Task.Run(() => release.Prepare(Installed));
             File.WriteAllText(marker, Prepared);
             Message = $"WinOpt {release.Version} hazır. Yeni konum\n{Prepared}";
+            if (!automatic && await App.Window!.ConfirmAsync("Sürüm hazır", $"WinOpt {release.Version} açılsın mı? Bu pencere açık kalır.", null, "Aç"))
+                Process.Start(new ProcessStartInfo(Prepared) { WorkingDirectory = Path.GetDirectoryName(Prepared)!, UseShellExecute = false });
             if (automatic) await App.Window!.ChooseAsync("Yeni sürüm hazır", "Görünüm ve sürüm sayfasından açabilirsiniz.", "Tamam", null);
         }
         catch (Exception ex) { Message = ex.Message; }

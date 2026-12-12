@@ -36,7 +36,7 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 
 ## Taşınabilir sürüm
 
-**Görünüm ve sürüm** ekranında güncellemeyi elle denetleyebilir veya açılışta otomatik indirmeyi etkinleştirebilirsiniz. Bu işlem için x64 sürümünü normal kullanıcı olarak çalıştırın. GitHub CLI standart Program Files konumunda kurulu olmalı ve oturumunuz özel depoya erişebilmelidir. Aksi halde [sürümlerden](https://github.com/Shidori5417/WinOpt/releases/latest) elle indirin.
+**Görünüm ve sürüm** ekranında güncellemeyi elle denetleyebilir veya açılışta otomatik indirmeyi etkinleştirebilirsiniz. Bu işlem için x64 sürümünü normal kullanıcı olarak çalıştırın. GitHub hesabı gerekmez. Paket SHA-256 ile doğrulanır. Uygulama içinden yükseltme yaptıysanız önceki sürümü aynı sayfadan tekrar indirip açabilirsiniz. Bu işlem Windows ayarlarını değiştirmez. İsterseniz [sürümlerden](https://github.com/Shidori5417/WinOpt/releases/latest) elle indirin.
 
 WinOpt SHA-256 özetini GitHub ile karşılaştırır ve yeni paketi `%LOCALAPPDATA%\WinOpt\Versions` altında ayrı bir klasöre çıkarır. Açık uygulama kapanmaz. Yeni sürümü açtıktan sonra varsa kısayolunuzu yeni konuma yönlendirin.
 

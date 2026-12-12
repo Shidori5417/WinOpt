@@ -17,11 +17,12 @@
             <Border Style="{StaticResource Card}">
                 <StackPanel Spacing="10">
                     <TextBlock x:Name="Current" Style="{ThemeResource SubtitleTextBlockStyle}"/>
-                    <TextBlock TextWrapping="Wrap" Text="Özel depoya erişmek için GitHub CLI oturumunuz kullanılır. Yeni sürüm ayrı bir klasöre çıkarılır. Bu kopya korunur."/>
+                    <TextBlock TextWrapping="Wrap" Text="GitHub hesabı gerekmez. İndirilen paketin SHA-256 özeti denetlenir. Yeni sürüm ayrı bir klasöre çıkarılır. Bu kopya korunur."/>
                     <CheckBox x:Name="Automatic" Click="Automatic_Click" Content="Açılışta denetle ve yeni sürümü otomatik indir"/>
                     <Button x:Name="Check" Click="Check_Click" Content="Güncellemeleri denetle"/>
                     <TextBlock x:Name="Result" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                     <Button x:Name="Start" Content="Yeni sürümü aç" Click="Start_Click" Visibility="Collapsed"/>
+                    <Button x:Name="BackVersion" Click="BackVersion_Click" Visibility="Collapsed"/>
                     <HyperlinkButton NavigateUri="https://github.com/Shidori5417/WinOpt/releases/latest" Content="GitHub sürümleri"/>
                 </StackPanel>
             </Border>

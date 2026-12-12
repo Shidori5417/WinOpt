@@ -13,6 +13,9 @@ public sealed record PortableUpdate(Version Version, string Digest)
     public static PortableUpdate Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("prerelease", out var pre) && pre.GetBoolean() ||
+            doc.RootElement.TryGetProperty("draft", out var draft) && draft.GetBoolean())
+            throw new InvalidDataException("Yalnızca kararlı sürümler desteklenir.");
         var tag = doc.RootElement.GetProperty("tag_name").GetString();
         if (tag is not ['v', ..] || !Version.TryParse(tag[1..], out var version)
             || version.Build < 0 || version.Revision != -1 || tag != $"v{version}")
@@ -25,28 +28,34 @@ public sealed record PortableUpdate(Version Version, string Digest)
         return new(version, digest[7..]);
     }
 
-    static async Task<string> GitHub(params string[] args)
+    static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(4) };
+    const int MaxBytes = 256 * 1024 * 1024;
+
+    static PortableUpdate()
     {
-        var gh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI", "gh.exe");
-        if (!File.Exists(gh)) throw new FileNotFoundException("GitHub CLI bulunamadı. Sürümler bağlantısından elle indirebilirsiniz.");
-        var info = new ProcessStartInfo(gh) { UseShellExecute = false, RedirectStandardOutput = true,
-            RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory };
-        info.Environment["GH_PROMPT_DISABLED"] = "1";
-        info.Environment["GH_HOST"] = "github.com";
-        foreach (var arg in args) info.ArgumentList.Add(arg);
-        using var p = Process.Start(info)!;
-        var output = p.StandardOutput.ReadToEndAsync();
-        var errors = p.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-        try { await p.WaitForExitAsync(timeout.Token); }
-        catch (OperationCanceledException) { p.Kill(true); throw new TimeoutException("GitHub zaman aşımı."); }
-        await errors;
-        if (p.ExitCode != 0) throw new IOException("GitHub sürümüne erişilemedi. Bağlantıyı, gh oturumunu ve depo iznini kontrol edin.");
-        return await output;
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd("WinOpt-Updater/1.0");
+        Client.MaxResponseContentBufferSize = 1024 * 1024;
     }
 
-    public static async Task<PortableUpdate> Latest() =>
-        Parse(await GitHub("api", $"repos/{Repo}/releases/latest"));
+    public static async Task<PortableUpdate> Latest(Version? target = null)
+    {
+        var endpoint = target == null ? "latest" : $"tags/v{target}";
+        var release = Parse(await Client.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/{endpoint}"));
+        if (target != null && release.Version != target) throw new InvalidDataException("Sürüm etiketi eşleşmedi.");
+        return release;
+    }
+
+    internal static async Task CopyLimited(Stream source, Stream output, long limit, CancellationToken token)
+    {
+        var buffer = new byte[81920];
+        int count;
+        while ((count = await source.ReadAsync(buffer, token)) > 0)
+        {
+            limit -= count;
+            if (limit < 0) throw new InvalidDataException("Paket boyut sınırını aştı.");
+            await output.WriteAsync(buffer.AsMemory(0, count), token);
+        }
+    }
 
     public void Verify(Stream stream)
     {
@@ -54,27 +63,60 @@ public sealed record PortableUpdate(Version Version, string Digest)
             throw new InvalidDataException("İndirilen paketin SHA-256 özeti eşleşmedi.");
     }
 
-    public async Task<string> Prepare()
+    public async Task<string> Prepare(Version current)
     {
-        var temp = Directory.CreateTempSubdirectory("WinOpt-");
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt");
+        var folder = Path.Combine(root, "Versions", $"{Version}-{Guid.NewGuid():N}");
+        var cache = Path.Combine(root, "Updates");
+        Directory.CreateDirectory(cache);
+        var package = Path.Combine(cache, Digest + ".zip");
+        var temp = package + "." + Guid.NewGuid().ToString("N");
         try
         {
-            await GitHub("release", "download", $"v{Version}", "--repo", Repo, "--pattern", Asset, "--dir", temp.FullName);
-            using var stream = File.OpenRead(Path.Combine(temp.FullName, Asset));
+            if (!File.Exists(package))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                using var response = await Client.GetAsync($"https://github.com/{Repo}/releases/download/v{Version}/{Asset}",
+                    HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength > MaxBytes) throw new InvalidDataException("Paket çok büyük.");
+                await using (var output = File.Open(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                {
+                    await CopyLimited(await response.Content.ReadAsStreamAsync(timeout.Token), output, MaxBytes, timeout.Token);
+                    output.Position = 0;
+                    Verify(output);
+                }
+                File.Move(temp, package, true);
+            }
+            using var stream = File.OpenRead(package);
             Verify(stream);
             stream.Position = 0;
             using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-            if (zip.GetEntry("WinOpt.exe") == null || zip.GetEntry("WinOpt.dll") == null)
-                throw new InvalidDataException("Paket eksik.");
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "WinOpt", "Versions", $"{Version}-{Guid.NewGuid():N}");
+            Validate(zip);
             zip.ExtractToDirectory(folder);
             var exe = Path.Combine(folder, "WinOpt.exe");
             var v = FileVersionInfo.GetVersionInfo(exe);
             if (new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart) != Version)
                 throw new InvalidDataException("Paket sürümü eşleşmedi.");
+            if (current < Version) File.WriteAllText(Path.Combine(folder, "previous-version"), current.ToString());
             return exe;
         }
-        finally { temp.Delete(true); }
+        catch (InvalidDataException)
+        {
+            File.Delete(package);
+            throw;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    internal static void Validate(ZipArchive zip)
+    {
+        if (zip.Entries.Count > 4096 || zip.Entries.Sum(e => e.Length) > 1024L * 1024 * 1024)
+            throw new InvalidDataException("Arşiv çok büyük.");
+        foreach (var entry in zip.Entries)
+            if (entry.FullName.Contains(':') || entry.FullName.Split('/', '\\').Contains("..") || Path.IsPathRooted(entry.FullName))
+                throw new InvalidDataException("Geçersiz paket yolu.");
+        foreach (var name in new[] { "WinOpt.exe", "WinOpt.dll", "WinOpt.Core.dll", "WinOpt.pri", "register-command" })
+            if (zip.GetEntry(name) == null) throw new InvalidDataException($"Paket eksik • {name}");
     }
 }
