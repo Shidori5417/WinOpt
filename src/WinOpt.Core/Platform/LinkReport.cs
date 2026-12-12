@@ -15,7 +15,7 @@ public static class LinkReport
         return $"Yanıt {samples.Length}/{sent}   •   Kayıp %{100d*(sent-samples.Length)/sent:N1}   •   Jitter {jitter}\nMedyan {Stats.Percentile(samples,50):N1} ms   •   P95 {Stats.Percentile(samples,95):N1} ms";
     }
 
-    private static NetworkInterface? Route(IPAddress target)
+    internal static NetworkInterface? Route(IPAddress target)
     {
         using var socket = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
         socket.Connect(target, 53);

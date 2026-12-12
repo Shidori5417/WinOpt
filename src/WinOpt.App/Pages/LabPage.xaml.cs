@@ -23,6 +23,9 @@ public sealed partial class LabPage : Page
         new("SSD • sağlık ve TRIM", "Disklerin bildirdiği sayaçları okur. TRIM ilkesi fiziksel işlemin tamamlandığını doğrulamaz.", token => Task.FromResult(DriveReport.Read(token))),
         new("Güç • uyku ve uyandırma", "Güç planlarını, uyku engellerini ve son uyandırmayı sorgular. Bazı raporlar yönetici izni ister.", token => Task.FromResult(PowerReport.Read(token))),
         new("Isıl kısıtlama • CPU ve Intel GPU", "10 örnek alınır. Karşılaştırma için oyunu veya iş yükünü açık tutun. Donanım desteği gereklidir.", token => ThermalReport.Read(token)),
+        new("Bufferbloat • Boşta", "Büyük aktarımları duraklatıp ölçün. WinOpt dosya aktarmaz. 1.1.1.1 adresine 20 ping gönderir.", token => Bufferbloat.Measure(null, token)),
+        new("Bufferbloat • İndirme", "Hat hızına yakın bir indirme başlatın ve sürerken ölçün. WinOpt dosya aktarmaz. 1.1.1.1 adresine 20 ping gönderir.", token => Bufferbloat.Measure(false, token)),
+        new("Bufferbloat • Yükleme", "Hat hızına yakın bir yükleme başlatın ve sürerken ölçün. WinOpt dosya aktarmaz. 1.1.1.1 adresine 20 ping gönderir.", token => Bufferbloat.Measure(true, token)),
     ];
 
     private CancellationTokenSource? _running;
