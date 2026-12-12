@@ -2,8 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
-using Microsoft.UI.Xaml.Shapes;
-using Windows.Foundation;
+using WinOpt.App.Controls;
 using Windows.UI;
 using WinOpt.Core.Platform;
 
@@ -13,19 +12,16 @@ public sealed partial class MonitorPage : Page
 {
     private sealed class Chart
     {
-        private readonly Queue<double> _points = new();
         private readonly TextBlock _title = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-        private readonly Canvas _area = new() { Height = 86 };
-        private readonly Polyline _line = new() { StrokeThickness = 2 };
+        private readonly Sparkline _area = new() { Height = 86 };
         private readonly string _label;
 
         public Chart(StackPanel stack, string label, Color color)
         {
             _label = label;
             _title.Text = label + " • Ölçülüyor…";
-            _line.Stroke = new SolidColorBrush(color);
-            _area.Children.Add(_line);
-            _area.SizeChanged += (_, _) => Draw();
+            _area.Foreground = new SolidColorBrush(color);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_area, label);
             var content = new StackPanel { Spacing = 6 };
             content.Children.Add(_title);
             content.Children.Add(_area);
@@ -35,19 +31,8 @@ public sealed partial class MonitorPage : Page
         public void Add(double? value, string suffix = "")
         {
             _title.Text = value is double n ? $"{_label}   %{n:N1}   {suffix}" : _label + " • Sayaç kullanılamıyor";
-            if (value == null) _points.Clear();
-            else _points.Enqueue(value.Value);
-            if (_points.Count > 60) _points.Dequeue();
-            Draw();
-        }
-
-        private void Draw()
-        {
-            var points = new PointCollection();
-            int i = 60 - _points.Count;
-            foreach (var v in _points)
-                points.Add(new Point(i++ * _area.ActualWidth / 59, 84 - Math.Clamp(v, 0, 100) * .82));
-            _line.Points = points;
+            if (value == null) _area.Clear();
+            else _area.Add(value.Value);
         }
     }
 
@@ -86,7 +71,6 @@ public sealed partial class MonitorPage : Page
         _source = source;
         Toggle.Content = "Duraklat";
         Summary.Text = "İlk ölçüm bekleniyor…";
-        SensorSample? sensors = null;
         int tick = 0;
         try
         {
@@ -96,14 +80,14 @@ public sealed partial class MonitorPage : Page
                 if (source.IsCancellationRequested) return;
                 if (_sensors?.IsCompleted == true)
                 {
-                    sensors = _sensors.IsCompletedSuccessfully ? _sensors.Result : null;
+                    var sensors = _sensors.IsCompletedSuccessfully ? _sensors.Result : null;
+                    _gpu.Add(sensors?.Gpu);
                     _sensors = null;
                     Temperatures.Text = $"En yüksek sensör sıcaklığı     CPU  {Temperature(sensors?.CpuTemperature)}     GPU  {Temperature(sensors?.GpuTemperature)}";
                 }
                 if (++tick % 3 == 0) _sensors ??= Task.Run(LiveMonitor.Sensors);
                 _cpu.Add(sample.Cpu);
                 _ram.Add(100 * sample.UsedGiB / sample.TotalGiB, $"{sample.UsedGiB:N1} / {sample.TotalGiB:N1} GiB");
-                if (sensors != null || _sensors == null) _gpu.Add(sensors?.Gpu);
                 Summary.Text = $"{sample.TakenAt:T} • Son 60 ölçüm • CPU ve RAM yaklaşık 1 saniyede, GPU yaklaşık 3 saniyede yenilenir.";
             }
         }
