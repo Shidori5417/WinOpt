@@ -20,9 +20,31 @@ public sealed partial class ProfilesPage : Page
     }
 
     private Advice? _advice;
+    private bool _smart;
+    private readonly CancellationTokenSource _cancel = new();
+    protected override void OnNavigatedFrom(NavigationEventArgs e) => _cancel.Cancel();
+    private void Shortcut_Click(object sender, RoutedEventArgs e) =>
+        App.Window!.NavigateTo((string)((Button)sender).Tag);
+
+    private void ResetScan()
+    {
+        Rows.SelectedItems.Clear();
+        Rows.ItemsSource = null;
+        Preview.IsEnabled = false;
+        Status.Text = "";
+        Tip.Text = "Kullanım amacını seçin ve Analiz et’e basın.";
+    }
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
-        Purpose.SelectionChanged += (_, _) => Inspect.IsEnabled = false;
+        _smart = e.Parameter as string == "smart";
+        if (_smart)
+        {
+            Heading.Text = "Akıllı optimizasyon";
+            Links.Visibility = Visibility.Visible;
+            Manual.Visibility = Inspect.Visibility = Visibility.Collapsed;
+            Purpose.SelectionChanged += (_, _) => ResetScan();
+        }
+        else Purpose.SelectionChanged += (_, _) => Inspect.IsEnabled = false;
         Analyze_Click(Analyze, new RoutedEventArgs());
     }
 
@@ -31,11 +53,24 @@ public sealed partial class ProfilesPage : Page
     private async void Analyze_Click(object sender, RoutedEventArgs e)
     {
         Analyze.IsEnabled = Purpose.IsEnabled = Inspect.IsEnabled = false;
+        if (_smart) ResetScan();
         Tip.Text = "Donanım inceleniyor…";
         try
         {
             var purpose = (string)Purpose.SelectedItem;
             _advice = await Task.Run(() => Advice.Read(Services.Context.CheckCondition("hasBattery"), purpose));
+            if (_cancel.IsCancellationRequested) return;
+            if (_smart)
+            {
+                Tip.Text = "Ayarlar, başlangıç kayıtları ve kaynak kullanımı inceleniyor…";
+                var scan = await Task.Run(() => OptimizationScan.Read(_advice, _catalog, Services.Engine, Services.Context.IsElevated, _cancel.Token));
+                if (_cancel.IsCancellationRequested) return;
+                Tip.Text = $"{_advice.Summary}\n{scan.Summary}";
+                Rows.ItemsSource = scan.Pending;
+                Preview.IsEnabled = scan.Pending.Length > 0;
+                Status.Text = Preview.IsEnabled ? "Uygulamak istediğiniz önerileri seçin. Henüz hiçbir ayar değişmedi." : "Bu profil için uygulanabilir yeni öneri yok.";
+                return;
+            }
             Tip.Text = _advice.Summary;
             Inspect.IsEnabled = true;
         }
@@ -115,11 +150,18 @@ public sealed partial class ProfilesPage : Page
             var apply = pending.Select(x => x.Tweak).ToArray();
             var preview = await Task.Run(() => Services.Engine.Apply(apply, new() { DryRun = true }));
             if (preview.Items.Any(i => i.Outcome != ApplyOutcome.Planned)) throw new InvalidOperationException("Durum değişti. Yeniden denetleyin.");
-            var label = $"Profil • {Choices.SelectedItem}";
+            var label = _smart ? $"Akıllı optimizasyon • {_advice?.Profile.Title}" : $"Profil • {Choices.SelectedItem}";
             if (!await App.Window!.ConfirmAsync(label, Status.Text + " Değiştirilen ayarlar Geri Al bölümüne kaydedilir." +
                 (admin ? " Sistem geri yükleme noktası oluşturulmaya çalışılır." : ""), details, "Uygula")) return;
             var result = await Task.Run(() => Services.Engine.Apply(apply, new() { Label = label,
                 CreateRestorePoint = admin, ExpectedPowerScheme = preview.PowerScheme }));
+            if (_smart)
+            {
+                Rows.SelectedItems.Clear();
+                Rows.ItemsSource = null;
+                Preview.IsEnabled = false;
+                Tip.Text = "Güncel önerileri görmek için tekrar analiz edin.";
+            }
             Status.Text = $"{result.Items.Count(x => x.Outcome == ApplyOutcome.Applied)} adım doğrulandı. " +
                 string.Join(" ", result.Notes.Concat(result.Items.Where(x => x.Outcome is ApplyOutcome.Failed or ApplyOutcome.Unverified)
                     .Select(x => x.Label + " • " + x.Message)));

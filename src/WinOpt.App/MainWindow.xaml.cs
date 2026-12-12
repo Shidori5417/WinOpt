@@ -136,6 +136,7 @@ public sealed partial class MainWindow : Window
             "drivers" => (typeof(DriversPage), null),
             "traffic" => (typeof(TrafficPage), null),
             "lab" => (typeof(LabPage), null),
+            "smart" => (typeof(ProfilesPage), tag),
             "profiles" => (typeof(ProfilesPage), null),
             "recovery" => (typeof(RecoveryPage), null),
             "apps" => (typeof(AppsPage), null),

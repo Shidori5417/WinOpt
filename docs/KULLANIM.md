@@ -36,7 +36,7 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 
 ## Taşınabilir sürüm
 
-**Görünüm ve sürüm** ekranında güncellemeyi elle denetleyebilir veya açılışta otomatik indirmeyi etkinleştirebilirsiniz. Bu işlem için x64 sürümünü normal kullanıcı olarak çalıştırın. GitHub hesabı gerekmez. Paket SHA-256 ile doğrulanır. Uygulama içinden yükseltme yaptıysanız önceki sürümü aynı sayfadan tekrar indirip açabilirsiniz. Bu işlem Windows ayarlarını değiştirmez. İsterseniz [sürümlerden](https://github.com/Shidori5417/WinOpt/releases/latest) elle indirin.
+**Görünüm ve sürüm** ekranında güncellemeyi elle denetleyebilir veya açılışta otomatik indirmeyi etkinleştirebilirsiniz. Bu işlem için x64 sürümünü normal kullanıcı olarak çalıştırın. 0.3.1 paketindeki güncelleyici GitHub CLI kullanır. 0.3.2 ve sonrasında GitHub hesabı gerekmez. Paket SHA-256 ile doğrulanır. Uygulama içinden yükseltme yaptıysanız önceki sürümü aynı sayfadan tekrar indirip açabilirsiniz. Bu işlem Windows ayarlarını değiştirmez. İsterseniz [sürümlerden](https://github.com/Shidori5417/WinOpt/releases/latest) elle indirin.
 
 WinOpt SHA-256 özetini GitHub ile karşılaştırır ve yeni paketi `%LOCALAPPDATA%\WinOpt\Versions` altında ayrı bir klasöre çıkarır. Açık uygulama kapanmaz. Yeni sürümü açtıktan sonra varsa kısayolunuzu yeni konuma yönlendirin.
 
@@ -63,6 +63,12 @@ WinOpt SHA-256 özetini GitHub ile karşılaştırır ve yeni paketi `%LOCALAPPD
 - Her iki sayfada grup ve duruma göre filtreleyin. Birkaç satırı işaretleyin veya **Düzenlenebilirleri seç** ile görünen düzenlenebilir kayıtları seçin. Filtre değiştiğinde seçim temizlenir. Zaten hedef durumda olanlar atlanır.
 - **Önizle** ile etkileri ve servis bağımlılıklarını inceleyin. **Uygula** ile onaylayın. İşlemler tek tek uygulanır. Bir işlem başarısız olursa başarılı değişiklikler tek bir **Geri Al** kaydından geri döndürülebilir.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
+
+## Akıllı optimizasyon (0.4.0)
+
+**Genel bakış → Bilgisayarımı analiz et** ile yerel taramayı açın. Kullanım amacını değiştirdiğinizde önceki seçimler temizlenir. **Analiz et** ile tekrar tarayın. İki saniyelik süreç örneği anlık yükü gösterir. Uzun ölçüm için **Süreçleri ölç** bağlantısından Ölçüm merkezini açın. Başlangıç kayıtlarını ayrıca inceleyebilirsiniz. Tarama hiçbir süreci kapatmaz.
+
+Profilin zaten etkin, uyumsuz veya okunamayan ayarları önerilmez. Dikkat gerektiren seçenekler ve geçerli yetkiyle uygulanamayan ayarlar atlanır. Listede istediğiniz satırları seçip **Denetle ve önizle** ile etkilerini kontrol edin. **Vazgeç** işlemi iptal eder. Onaylanan değişiklikler **Geri Al** bölümünden incelenebilir.
 
 ## Geliştirme
 

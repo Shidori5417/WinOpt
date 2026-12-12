@@ -26,6 +26,27 @@ public static class ResourceReport
     public static double Usage(double seconds, double elapsed, int processors) =>
         elapsed <= 0 || processors <= 0 ? 0 : Math.Clamp(seconds / elapsed * 100 / processors, 0, 100);
 
+    public static async Task<string> QuickSample(CancellationToken token)
+    {
+        var before = Snapshot();
+        var timer = Stopwatch.StartNew();
+        await Task.Delay(2000, token);
+        var after = Snapshot();
+        var elapsed = timer.Elapsed.TotalSeconds;
+        var samples = after.Where(p => before.ContainsKey(p.Key))
+            .GroupBy(p => p.Value.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new
+            {
+                Name = g.Key,
+                Cpu = Usage(g.Sum(p => p.Value.Cpu - before[p.Key].Cpu), elapsed, Environment.ProcessorCount),
+                Memory = g.Sum(p => p.Value.Private) / 1048576d
+            }).ToArray();
+        if (samples.Length == 0) return "Süreç örneği alınamadı.";
+        var cpu = samples.MaxBy(s => s.Cpu)!;
+        var memory = samples.MaxBy(s => s.Memory)!;
+        return $"2 sn örnek • En yüksek CPU {cpu.Name} %{cpu.Cpu:N1} • En fazla özel bellek {memory.Name} {memory.Memory:N0} MiB";
+    }
+
     public static async Task<string> Measure(int seconds, CancellationToken token)
     {
         var before = Snapshot();

@@ -29,6 +29,10 @@ public sealed class TweakDef
     /// <summary>safe | moderate | caution</summary>
     public string Risk { get; set; } = "safe";
 
+    [JsonIgnore]
+    public string ReviewLabel => (Risk switch { "safe" => "Düşük risk", "moderate" => "Orta risk", _ => "Dikkat" }) +
+        " • Değişiklik Geri Al’a kaydedilir" + (string.IsNullOrWhiteSpace(Breaks) ? "" : $" • {Breaks}");
+
     /// <summary>Secim yapilmadan "apply" calistirildiginda uygulanir mi?</summary>
     public bool Default { get; set; }
 

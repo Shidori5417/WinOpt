@@ -18,6 +18,11 @@
 
 ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasörü kullanıcı PATH’ine eklenir. Yeni bir terminalde veya **Win + R** penceresinde `winopt` yazın. Kaydı **Görünüm ve sürüm** bölümünden kaldırabilirsiniz.
 
+## Geliştirme dalında
+
+- **0.4.0** için Genel bakış → **Bilgisayarımı analiz et** ile kullanım amacınıza göre henüz uygulanmamış ayarları inceleyin. Başlangıç kayıtlarını ve iki saniyelik süreç örneğini görün. Yalnızca seçip onayladığınız ayarlar uygulanır.
+- **0.3.2** ile güncelleme denetimi GitHub CLI gerektirmez. Uygulama içinden yükselttikten sonra önceki sürümü tekrar indirebilirsiniz.
+
 ## 0.3 sürümünde yeni
 
 - **Oyun analizi** desteklenen Intel sürücülerinden Resizable BAR durumunu okur.
@@ -46,7 +51,7 @@ ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasö
 
 ## Güncellemeler
 
-**Görünüm ve sürüm** bölümünde otomatik indirmeyi açabilirsiniz. Bu seçenek varsayılan olarak kapalıdır. GitHub hesabı gerekmez. Yeni sürüm ayrı klasöre çıkarılır.
+**Görünüm ve sürüm** bölümünde otomatik indirmeyi açabilirsiniz. Bu seçenek varsayılan olarak kapalıdır. 0.3.1 paketinde GitHub CLI oturumu gerekir. 0.3.2 ve sonrasında GitHub hesabı gerekmez. Yeni sürüm ayrı klasöre çıkarılır.
 
 <details>
 <summary>Kaynak koddan çalıştırma</summary>

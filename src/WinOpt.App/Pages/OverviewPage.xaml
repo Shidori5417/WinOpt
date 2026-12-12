@@ -39,7 +39,7 @@
             <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Button Grid.Column="0" HorizontalAlignment="Stretch" Content="Ölçüm merkezi" Tag="lab" Click="Shortcut_Click"/>
-                <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Profiller" Tag="profiles" Click="Shortcut_Click"/>
+                <Button Grid.Column="1" HorizontalAlignment="Stretch" Content="Bilgisayarımı analiz et" Style="{StaticResource AccentButtonStyle}" Tag="smart" Click="Shortcut_Click"/>
                 <Button Grid.Column="2" HorizontalAlignment="Stretch" Content="Kurtarma merkezi" Tag="recovery" Click="Shortcut_Click"/>
             </Grid>
 
