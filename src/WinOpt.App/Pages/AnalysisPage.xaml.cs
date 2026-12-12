@@ -34,7 +34,9 @@ public sealed partial class AnalysisPage : Page
         _shares = [];
         Tiles.Children.Clear();
         ContentArea.Visibility = Visibility.Collapsed;
-        FolderList.ItemsSource = LargeFiles.ItemsSource = Copies.ItemsSource = null;
+        FolderList.ItemsSource = null;
+        LargeFiles.SetFiles([]);
+        Copies.SetGroups([]);
         StatusText.Text = "Boyut sınırı büyük dosyalara ve kopyalara uygulanır. Harita tüm taranan dosyaları kapsar.";
     }
 
@@ -74,8 +76,8 @@ public sealed partial class AnalysisPage : Page
             _folder = _analysis.Root;
             _total = _analysis.Files.Sum(f => f.Bytes);
             _list = false;
-            LargeFiles.ItemsSource = limit == 0 ? _analysis.Files : _analysis.Files.TakeWhile(x => x.Bytes >= limit).ToArray();
-            Copies.ItemsSource = _analysis.Duplicates;
+            LargeFiles.SetFiles(limit == 0 ? _analysis.Files : _analysis.Files.TakeWhile(x => x.Bytes >= limit).ToArray());
+            Copies.SetGroups(_analysis.Duplicates);
             ContentArea.Visibility = Visibility.Visible;
             Render();
         }
@@ -99,7 +101,7 @@ public sealed partial class AnalysisPage : Page
         var summary = $"{a.Files.Length:N0} dosya • {DiskCleanup.Size(_total)} • {a.Skipped} öğe atlandı";
         StatusText.Text = summary + "\n" + (view switch
         {
-            1 => $"{LargeFiles.Items.Count:N0} dosya boyut sınırını karşılıyor.",
+            1 => "Arama ve tür filtresi seçtiğiniz boyut sınırını karşılayan dosyalara uygulanır.",
             2 when Compare.IsChecked != true => "Yinelenenleri bul seçeneğini işaretleyip tekrar analiz edin.",
             2 => $"{a.Duplicates.Length:N0} grup • Fazladan {DiskCleanup.Size(a.Duplicates.Sum(x => x.ExtraBytes))} • {a.HashSkipped} dosya karşılaştırılamadı.",
             _ => "Alt klasörleri açmak için bir klasör seçin. Küçük öğelerin tamamını listede görebilirsiniz."
