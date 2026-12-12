@@ -119,7 +119,10 @@
                         <NavigationViewItem Content="Ağ trafiği" Tag="traffic">
                             <NavigationViewItem.Icon><FontIcon Glyph="&#xE839;" /></NavigationViewItem.Icon>
                         </NavigationViewItem>
-                        <NavigationViewItem Content="Ağ testi" Tag="bench">
+                        <NavigationViewItem Content="Bağlantı kalitesi" Tag="quality">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem Content="DNS ve ağ testi" Tag="bench">
                             <NavigationViewItem.Icon><FontIcon Glyph="&#xEC4A;" /></NavigationViewItem.Icon>
                         </NavigationViewItem>
                     </NavigationViewItem.MenuItems>

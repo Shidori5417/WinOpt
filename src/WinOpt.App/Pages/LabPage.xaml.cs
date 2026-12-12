@@ -19,11 +19,17 @@ public sealed partial class LabPage : Page
         new("CPU ve RAM • 30 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(30, token)),
         new("CPU ve RAM • 60 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(60, token)),
         new("Açılış ve zamanlanmış görevler", "Windows olay günlüğünü ve görünür görevleri okur. Gecikmeler farklı açılışlardan gelebilir.", token => Task.FromResult(BootReport.Read(token))),
-        new("Ağ • IPv4 çıkış ve gecikme", "Cloudflare 1.1.1.1 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(false, token)),
-        new("Ağ • IPv6 çıkış ve gecikme", "Cloudflare 2606:4700:4700::1111 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(true, token)),
         new("SSD • sağlık ve TRIM", "Disklerin bildirdiği sayaçları okur. TRIM ilkesi fiziksel işlemin tamamlandığını doğrulamaz.", token => Task.FromResult(DriveReport.Read(token))),
         new("Güç • uyku ve uyandırma", "Güç planlarını, uyku engellerini ve son uyandırmayı sorgular. Bazı raporlar yönetici izni ister.", token => Task.FromResult(PowerReport.Read(token))),
         new("Isıl kısıtlama • CPU ve Intel GPU", "10 örnek alınır. Karşılaştırma için oyunu veya iş yükünü açık tutun. Donanım desteği gereklidir.", token => ThermalReport.Read(token)),
+        .. NetworkTests,
+    ];
+
+    private static readonly Test[] NetworkTests =
+    [
+        new("Ağ • Yerel ağ ve internet", "Yerel ağ geçidine ve 1.1.1.1 adresine eş zamanlı 20 ping gönderir. Tek bir yerel geçit doğrulanamazsa yalnızca internet hedefi ölçülür. Yaklaşık 7–16 saniye sürer.", ConnectionQuality.Measure),
+        new("Ağ • IPv4 çıkış ve gecikme", "Cloudflare 1.1.1.1 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(false, token)),
+        new("Ağ • IPv6 çıkış ve gecikme", "Cloudflare 2606:4700:4700::1111 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(true, token)),
         new("Bufferbloat • Boşta", "Büyük aktarımları duraklatıp ölçün. WinOpt dosya aktarmaz. 1.1.1.1 adresine 20 ping gönderir.", token => Bufferbloat.Measure(null, token)),
         new("Bufferbloat • İndirme", "Hat hızına yakın bir indirme başlatın ve sürerken ölçün. WinOpt dosya aktarmaz. 1.1.1.1 adresine 20 ping gönderir.", token => Bufferbloat.Measure(false, token)),
         new("Bufferbloat • Yükleme", "Hat hızına yakın bir yükleme başlatın ve sürerken ölçün. WinOpt dosya aktarmaz. 1.1.1.1 adresine 20 ping gönderir.", token => Bufferbloat.Measure(true, token)),
@@ -39,7 +45,13 @@ public sealed partial class LabPage : Page
     }
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
     {
-        if (e.Parameter as string == "game-load")
+        if (e.Parameter as string == "quality")
+        {
+            Heading.Text = "Bağlantı kalitesi";
+            Options.ItemsSource = NetworkTests;
+            Options.SelectedIndex = 0;
+        }
+        else if (e.Parameter as string == "game-load")
         {
             App.Window!.PendingSelection = null;
             Options.SelectedItem = _tests.First(t => t.Read == GameLoad.Measure);
