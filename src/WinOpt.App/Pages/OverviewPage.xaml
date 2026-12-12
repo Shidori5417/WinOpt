@@ -5,24 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:WinOpt.App.Controls">
     <Page.Resources>
-            <ResourceDictionary>
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="ProcessorBrush" Color="#66CFFF"/>
-                    <SolidColorBrush x:Key="MemoryBrush" Color="#C0A2FF"/>
-                    <SolidColorBrush x:Key="DriveBrush" Color="#53DFC1"/>
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="ProcessorBrush" Color="#006EA3"/>
-                    <SolidColorBrush x:Key="MemoryBrush" Color="#7544B8"/>
-                    <SolidColorBrush x:Key="DriveBrush" Color="#007762"/>
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="HighContrast">
-                    <SolidColorBrush x:Key="ProcessorBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                    <SolidColorBrush x:Key="MemoryBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                    <SolidColorBrush x:Key="DriveBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary>
             <Style x:Key="QuickLink" TargetType="Button">
                 <Setter Property="HorizontalAlignment" Value="Stretch"/>
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>

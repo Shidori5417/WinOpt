@@ -1,9 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using WinOpt.App.Controls;
-using Windows.UI;
 using WinOpt.Core.Platform;
 
 namespace WinOpt.App.Pages;
@@ -16,11 +14,11 @@ public sealed partial class MonitorPage : Page
         private readonly Sparkline _area = new() { Height = 86 };
         private readonly string _label;
 
-        public Chart(StackPanel stack, string label, Color color)
+        public Chart(StackPanel stack, string label, Style style)
         {
             _label = label;
             _title.Text = label + " • Ölçülüyor…";
-            _area.Foreground = new SolidColorBrush(color);
+            _area.Style = style;
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_area, label);
             var content = new StackPanel { Spacing = 6 };
             content.Children.Add(_title);
@@ -43,9 +41,9 @@ public sealed partial class MonitorPage : Page
     public MonitorPage()
     {
         InitializeComponent();
-        _cpu = new(Charts, "İşlemci", Color.FromArgb(255, 48, 150, 245));
-        _ram = new(Charts, "Bellek", Color.FromArgb(255, 17, 167, 131));
-        _gpu = new(Charts, "Ekran kartı", Color.FromArgb(255, 168, 109, 232));
+        _cpu = new(Charts, "İşlemci", (Style)Resources["CpuTrend"]);
+        _ram = new(Charts, "Bellek", (Style)Resources["MemoryTrend"]);
+        _gpu = new(Charts, "Ekran kartı", (Style)Resources["GpuTrend"]);
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e) => Start();
