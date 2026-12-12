@@ -23,5 +23,6 @@ public partial class App : Application
     {
         Window = new MainWindow();
         Window.Activate();
+        _ = Pages.AppearancePage.CheckAsync(true);
     }
 }

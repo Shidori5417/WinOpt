@@ -116,7 +116,7 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem Content="Görünüm" Tag="appearance"><NavigationViewItem.Icon><FontIcon Glyph="&#xE790;"/></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="Görünüm ve sürüm" Tag="appearance"><NavigationViewItem.Icon><FontIcon Glyph="&#xE790;"/></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="Geri Al" Tag="journals">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7A7;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
