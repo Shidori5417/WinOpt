@@ -1,12 +1,16 @@
-# WinOpt
+# <img src="src/WinOpt.App/Assets/WinOpt.png" width="40" alt=""> WinOpt
 
 **Windows için Türkçe sistem izleme ve ayar aracı.** Bilgisayarınızın durumunu görün, değiştirmek istediğiniz ayarları seçin ve uygulamadan önce etkilerini inceleyin.
 
 [**Windows x64 için indir**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-win-x64.zip) · [Sürüm notları](https://github.com/Shidori5417/WinOpt/releases/latest) · [Kullanım rehberi](docs/KULLANIM.md) · [Derleme ve testler](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml)
 
+![WinOpt 0.3.1 Genel bakış ekranında işlemci, bellek, disk kullanımı ve ayarların durumu](docs/genel-bakis.jpg)
+
+*v0.3.1 ile WinOpt’a yeni bir uygulama simgesi eklendi. Yukarıda yeni simgeyi ve Genel bakış ekranını görebilirsiniz.*
+
 ## Hızlı başlangıç
 
-1. Depoya erişimi olan GitHub hesabınızla ZIP dosyasını indirin.
+1. [Windows x64 paketini indirin](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-win-x64.zip).
 2. Arşivin **tamamını** bir klasöre çıkarın ve `WinOpt.exe` dosyasını açın. Kurulum gerekmez.
 3. **Genel bakış** ekranından başlayın. İlk değişiklikten önce **Kurtarma merkezi** üzerinden desteklenen ayarları yedekleyin.
 
@@ -42,7 +46,7 @@ ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasö
 
 ## Güncellemeler
 
-**Görünüm ve sürüm** bölümünde otomatik indirmeyi açabilirsiniz. Bu seçenek varsayılan olarak kapalıdır ve özel depo erişimi olan bir GitHub CLI oturumu gerektirir. Yeni sürüm ayrı klasöre çıkarılır.
+**Görünüm ve sürüm** bölümünde otomatik indirmeyi açabilirsiniz. Bu seçenek varsayılan olarak kapalıdır ve GitHub CLI oturumu gerektirir. Yeni sürüm ayrı klasöre çıkarılır.
 
 <details>
 <summary>Kaynak koddan çalıştırma</summary>
