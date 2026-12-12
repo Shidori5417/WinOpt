@@ -14,6 +14,14 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 
 ## Ölçüm
 
+**Ölçüm merkezi** menüsünden bir rapor seçin. Ağ testleri yalnızca Başlat düğmesiyle Cloudflare hedefine 12 ping gönderir. UDP çıkışı ICMP rotasının kanıtı değildir. Sistem günlüğü, disk sayaçları ve güç istekleri izin veya donanım desteği gerektirebilir.
+
+**Önce / sonra** testi 15 saniye sürer. Aynı iş yükü ve güç planıyla tekrarlayın. En yeni iki ölçüm karşılaştırılır. Son 20 kayıt `%LOCALAPPDATA%\WinOpt\measurements.json` içinde tutulur. Örnek aralığı basit bir değişkenlik göstergesidir. FPS ölçümü için Oyun ölçümü sayfasını kullanın.
+
+**Otomatik oyun profili** için Oyun ölçümü sayfasında Oyun veya Rekabetçi oyun seçin. Çalıştırılabilir dosyayı seçip kapsamı onaylayın. WinOpt dosyayı başlatmaz. Tam yoluyla eşleşen ilk erişilebilir işlemi izler. Başlatıcı yerine oyunun kendi dosyasını seçin. Ayarlar kullanıcı genelinde değişir ve oyunu yeniden başlatmayı gerektirebilir. Oyun kapandığında veya izlemeyi durdurduğunuzda geri alma denenir. Kesinti olursa sonraki açılışta Geri Al kayıtlarını kontrol edin. Sonradan değiştirilmiş değerler atlanabilir.
+
+**Güç yönetimi** altında etkin planın işlemci Boost, PCI Express ve USB tercihlerini ayrı ayrı karşılaştırabilirsiniz. Desteklenmeyen değerler atlanabilir. Priz ve pil ayarları farklıdır.
+
 **Canlı izleme** grafikleri donanımın sunduğu verilere göre değişir. Sıcaklık için LibreHardwareMonitor sensörlerine erişim gerekir.
 
 **Oyun ölçümü** ekranında [PresentMon](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1) ile kayıt alın veya CSV açın. Canlı kayıt için ek izin gerekebilir. İki kaydı karşılaştırırken aynı sahneyi, çözünürlüğü ve grafik ayarlarını kullanın.

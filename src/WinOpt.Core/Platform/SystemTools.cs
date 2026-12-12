@@ -8,6 +8,15 @@ namespace WinOpt.Core.Platform;
 /// <summary>System32 araclarini (netsh vb.) kabuk olmadan, argumanlari ayri ayri vererek calistirir.</summary>
 public static class ProcessRunner
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
+
+    internal static Encoding ConsoleEncoding(int codePage)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(codePage);
+    }
+
     public static string Run(string exe, params string[] args)
     {
         var path = Path.IsPathRooted(exe) ? exe : Path.Combine(Environment.SystemDirectory, exe);
@@ -17,13 +26,17 @@ public static class ProcessRunner
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
+            StandardOutputEncoding = ConsoleEncoding((int)GetOEMCP()),
+            StandardErrorEncoding = ConsoleEncoding((int)GetOEMCP()),
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException($"{exe} başlatılamadı");
-        var stdout = p.StandardOutput.ReadToEnd();
-        var stderr = p.StandardError.ReadToEnd();
+        var output = p.StandardOutput.ReadToEndAsync();
+        var errors = p.StandardError.ReadToEndAsync();
         if (!p.WaitForExit(60_000)) { p.Kill(true); throw new TimeoutException($"{exe} zaman aşımı"); }
+        var stdout = output.GetAwaiter().GetResult();
+        var stderr = errors.GetAwaiter().GetResult();
+        if (p.ExitCode == 5) throw new UnauthorizedAccessException("Erişim engellendi. Yönetici izni gerekebilir.");
         if (p.ExitCode != 0)
             throw new InvalidOperationException($"{exe} {string.Join(' ', args)} -> çıkış kodu {p.ExitCode}: {(stderr + stdout).Trim()}");
         return stdout;

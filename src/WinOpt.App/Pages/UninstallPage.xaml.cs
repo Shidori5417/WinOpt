@@ -61,7 +61,7 @@ public sealed partial class UninstallPage : Page
         try
         {
             if (!await App.Window!.ConfirmAsync("Uygulamayı kaldır", row.Name,
-                [row.Details, row.Key, "Uygulama verileri silinebilir. Bu işlem Geri Al ile geri döndürülemez."], "Kaldır")) return;
+                new[] { row.Details, row.Key, "Uygulama verileri silinebilir. Bu işlem Geri Al ile geri döndürülemez." }, "Kaldır")) return;
             IsEnabled = false;
             Status.Text = "Kaldırma ve doğrulama sürüyor…";
             Services.ClearPackages();

@@ -44,7 +44,7 @@ public sealed partial class HealthPage : Page
                 await App.Window!.ShowErrorAsync("Yönetici izni gerekiyor", $"{message}\n{line}\nWindows bakım araçlarını kullanmak için WinOpt’u yönetici olarak başlatın.");
                 return;
             }
-            if (!await App.Window!.ConfirmAsync(command.Title, message, [line, "İşlem uzun sürebilir. Tamamlanana kadar uygulamayı kapatmayın."],
+            if (!await App.Window!.ConfirmAsync(command.Title, message, new[] { line, "İşlem uzun sürebilir. Tamamlanana kadar uygulamayı kapatmayın." },
                 command.Repairs ? "Onarımı başlat" : "Kontrol et")) return;
             Tools.IsEnabled = Run.IsEnabled = false;
             Progress.IsActive = true;

@@ -10,6 +10,12 @@
 2. Arşivin **tamamını** bir klasöre çıkarın ve `WinOpt.exe` dosyasını açın. Kurulum gerekmez.
 3. **Genel bakış** ekranından başlayın. İlk değişiklikten önce **Kurtarma merkezi** üzerinden desteklenen ayarları yedekleyin.
 
+## 0.2 sürümünde yeni
+
+- **Ölçüm merkezi** ile aynı iş yükünü değişiklikten önce ve sonra ölçün. CPU, bellek, SSD, açılış, ağ ve uyku raporlarını inceleyin.
+- **Profiller** bölümünde amacınıza ve donanımınıza göre öneri alın.
+- **Oyun ölçümü** bölümünde tek oturumluk otomatik profil seçin. WinOpt açık kaldığı sürece oyunu takip eder ve çıkışta değişiklikleri geri almayı dener.
+
 ## Neler yapabilirsiniz?
 
 | Amaç | Araçlar |
