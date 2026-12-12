@@ -49,6 +49,9 @@
                 <NavigationViewItem Content="Uygulama kaldır" Tag="uninstall">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE74D;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Oyun ölçümü" Tag="frames">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader Content="Ayarlar" />
                 <NavigationViewItem Content="Gizlilik" Tag="tweaks:gizlilik">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE72E;" /></NavigationViewItem.Icon>
