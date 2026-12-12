@@ -52,7 +52,7 @@ public sealed class RegistryHandler : ActionHandlerBase
         using var key = root.OpenSubKey(sub, false);
         var before = new JsonObject { ["keyExisted"] = key is not null, ["exists"] = false };
         if (key is null || !key.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase))
-            return new DetectResult(DetectState.NotApplied, "<yok>", before);
+            return new DetectResult(DetectState.NotApplied, "Tanımlı değil (Windows varsayılanı)", before);
 
         var curKind = key.GetValueKind(name);
         var cur = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);

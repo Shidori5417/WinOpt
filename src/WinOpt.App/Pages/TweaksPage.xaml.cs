@@ -136,7 +136,7 @@ public sealed partial class TweaksPage : Page
         var applied = _items.Count(i => i.Status?.State == TweakState.Applied);
         var open = _items.Count(i => i.Status?.State is TweakState.NotApplied or TweakState.Partial);
         var sel = _items.Count(i => i.IsSelected);
-        SummaryText.Text = $"{_items.Count} ayar · {applied} uygulanmış · {open} açık · {sel} seçili";
+        SummaryText.Text = $"{_items.Count} ayar · {applied} uygulanmış · {open} farklı veya kısmi · {sel} seçili";
         ApplyButton.IsEnabled = sel > 0;
     }
 

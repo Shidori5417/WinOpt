@@ -123,16 +123,18 @@ public sealed class TweakEngine
             foreach (var a in s.Actions.Where(a => a.Result?.State == DetectState.NotApplied))
             {
                 var h = _handlers.Get(a.Instance.Type);
+                var entry = new JournalEntry
+                {
+                    TweakId = s.Tweak.Id, Key = a.Instance.Key, Label = a.Instance.Label, Refresh = s.Tweak.Refresh,
+                    Action = (JsonObject)a.Instance.Action.DeepClone(), Before = a.Result!.Before?.DeepClone()
+                };
+                journal.Entries.Add(entry);
+                _journals.Save(path, journal);
                 try
                 {
                     h.Apply(a.Instance, _ctx);
                     var after = h.Detect(a.Instance, _ctx);
-                    var verified = after.State == DetectState.Applied;
-                    journal.Entries.Add(new JournalEntry
-                    {
-                        TweakId = s.Tweak.Id, Key = a.Instance.Key, Label = a.Instance.Label, Refresh = s.Tweak.Refresh,
-                        Action = (JsonObject)a.Instance.Action.DeepClone(), Before = a.Result!.Before?.DeepClone(), Verified = verified,
-                    });
+                    var verified = entry.Verified = after.State == DetectState.Applied;
                     result.RefreshKinds.Add(s.Tweak.Refresh);
                     result.Items.Add(new ApplyItemResult(s.Tweak.Id, a.Instance.Label,
                         verified ? ApplyOutcome.Applied : ApplyOutcome.Unverified, $"şimdi: {after.Current}"));
@@ -165,7 +167,20 @@ public sealed class TweakEngine
         {
             try
             {
-                _handlers.Get(J.Req(e.Action, "type")).Revert(e.Action, e.Before, _ctx);
+                var type = J.Req(e.Action, "type");
+                var handler = _handlers.Get(type);
+                var current = handler.Detect(new ActionInstance
+                {
+                    Action = e.Action, Key = e.Key, Label = e.Label, ActionIndex = 0, Type = type, TweakId = e.TweakId
+                }, _ctx);
+                if (current.State != DetectState.NotApplicable && JsonNode.DeepEquals(current.Before, e.Before))
+                {
+                    result.Items.Add(new RevertItemResult(e.TweakId, e.Label, true));
+                    continue;
+                }
+                if (current.State != DetectState.Applied)
+                    throw new InvalidOperationException("Değer değişti veya okunamıyor. Üzerine yazılmadı.");
+                handler.Revert(e.Action, e.Before, _ctx);
                 result.RefreshKinds.Add(e.Refresh);
                 result.Items.Add(new RevertItemResult(e.TweakId, e.Label, true));
             }

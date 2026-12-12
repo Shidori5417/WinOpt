@@ -71,15 +71,16 @@ public sealed partial class OverviewPage : Page
             CatalogCards.Children.Clear();
             foreach (var (c, s) in results)
             {
-                var applied = s.Count(x => x.State == TweakState.Applied);
+                var groups = s.GroupBy(x => x.Tweak.ExclusiveGroup ?? x.Tweak.Id).ToArray();
+                var applied = groups.Count(g => g.Any(x => x.State == TweakState.Applied));
                 var errors = s.Count(x => x.State == TweakState.Error);
                 var recommendedOpen = s.Count(x => x.Tweak.Default && x.State is TweakState.NotApplied or TweakState.Partial);
-                var applicable = s.Count(x => x.State != TweakState.NotApplicable);
+                var applicable = groups.Count(g => g.Any(x => x.State != TweakState.NotApplicable));
 
                 var panel = new StackPanel { Spacing = 6 };
                 panel.Children.Add(new TextBlock { Text = c.Title, TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] });
                 panel.Children.Add(new ProgressBar { Maximum = Math.Max(1, applicable), Value = applied });
-                panel.Children.Add(new TextBlock { Text = $"{applied}/{applicable} uygulanmış", Opacity = 0.8 });
+                panel.Children.Add(new TextBlock { Text = $"{applied}/{applicable} grup eşleşti", Opacity = 0.8 });
                 panel.Children.Add(new TextBlock
                 {
                     Text = errors > 0 ? $"{errors} ayar okunamadı" : recommendedOpen > 0 ? $"{recommendedOpen} öneri bekliyor" : "İncele →",

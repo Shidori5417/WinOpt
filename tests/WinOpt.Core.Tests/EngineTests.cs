@@ -38,6 +38,20 @@ public sealed class EngineRoundTripTests : IDisposable
         return o;
     }
 
+    [Fact]
+    public void RevertPreservesLaterChangesAndCanBeRetried()
+    {
+        var result = _engine.Apply([Tweaks()[0]], new());
+        using var key = Registry.CurrentUser.OpenSubKey(_root + @"\Mevcut", true)!;
+        key.SetValue("Metin", "başka");
+        Assert.True(_engine.Revert(result.JournalPath!).HasFailures);
+        Assert.Equal("başka", key.GetValue("Metin"));
+        Assert.Equal(7, key.GetValue("Sayi"));
+        key.SetValue("Metin", "yeni");
+        Assert.False(_engine.Revert(result.JournalPath!).HasFailures);
+        Assert.Equal("eski", key.GetValue("Metin"));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("SwapEffectUpgradeEnable=1;GpuPreference=1;Other=7;")]

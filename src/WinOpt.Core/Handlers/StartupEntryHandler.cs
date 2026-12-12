@@ -32,6 +32,8 @@ internal sealed class StartupEntryHandler(IStartupStore store) : ActionHandlerBa
         var a = inst.Action;
         var (row, bytes) = Check(a);
         var done = row.Mode == J.Req(a, "target");
+        if (!done && !row.IsService)
+            a["written"] = Convert.ToBase64String(StartupManager.Encode(J.Req(a, "target")));
         if (!done && row.Mode != J.Req(a, "expected")) throw new InvalidOperationException("Başlangıç türü değişti.");
         return new(done ? DetectState.Applied : DetectState.NotApplied, StartupEntry.Display(row.Mode),
             new JsonObject { ["mode"] = row.Mode, ["bytes"] = bytes == null ? null : Convert.ToBase64String(bytes) });
@@ -43,7 +45,7 @@ internal sealed class StartupEntryHandler(IStartupStore store) : ActionHandlerBa
         var (row, prior) = Check(a);
         if (row.Mode != J.Req(a, "expected")) throw new InvalidOperationException("Başlangıç türü değişti.");
         var target = J.Req(a, "target");
-        var bytes = row.IsService ? null : StartupManager.Encode(target);
+        var bytes = row.IsService ? null : J.Str(a, "written") is string data ? Convert.FromBase64String(data) : StartupManager.Encode(target);
         if (bytes != null) a["written"] = Convert.ToBase64String(bytes);
         try
         {

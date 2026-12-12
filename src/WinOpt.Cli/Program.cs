@@ -433,7 +433,7 @@ internal static class Out
         var (c, t) = s switch
         {
             TweakState.Applied => (ConsoleColor.Green, "OK    "),
-            TweakState.NotApplied => (ConsoleColor.Yellow, "AÇIK  "),
+            TweakState.NotApplied => (ConsoleColor.Yellow, "FARKLI"),
             TweakState.Partial => (ConsoleColor.Yellow, "KISMİ "),
             TweakState.NotApplicable => (ConsoleColor.DarkGray, "YOK   "),
             _ => (ConsoleColor.Red, "HATA  "),
