@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
         {
             "overview" => (typeof(OverviewPage), (object?)null),
             "apps" => (typeof(AppsPage), null),
+            "debloat" => (typeof(DebloatPage), null),
             "updates" => (typeof(UpdatesPage), null),
             "journals" => (typeof(JournalsPage), null),
             "bench" => (typeof(BenchmarkPage), null),
@@ -125,7 +126,7 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(new ScrollViewer
             {
                 MaxHeight = 320,
-                Content = new TextBlock { Text = text, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsTextSelectionEnabled = true },
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, IsTextSelectionEnabled = true },
             });
         }
         var d = new ContentDialog

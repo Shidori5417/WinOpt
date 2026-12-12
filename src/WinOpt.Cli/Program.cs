@@ -18,6 +18,7 @@ internal static class Program
           winopt journals
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
+          winopt debloat [--only paketAdı,...]   Salt okunur tarama ve kaldırma önizlemesi
           winopt bench   [--rounds 3] [--no-ping]   DNS hiz testi + ping/jitter (salt okunur)
           winopt apps ...       uygulama yukleyici (winget) -> winopt apps help
 
@@ -37,6 +38,23 @@ internal static class Program
         try
         {
             var opts = Options.Parse(args);
+            if (opts.Command == "debloat")
+            {
+                try
+                {
+                    var items = new WinOpt.Core.Apps.Debloat().ScanAsync().GetAwaiter().GetResult();
+                    var ids = opts.Only.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var rows = items.Where(x => ids.Count == 0 ? x.Package != null : ids.Contains(x.App.Name)).ToArray();
+                    if (ids.Count > 0 && rows.Length != ids.Count)
+                        throw new ArgumentException("Listede olmayan paket adı. Önce winopt debloat ile tarayın.");
+                    Console.WriteLine("Salt okunur önizleme • Kaldırmak için WinOpt > Debloat bölümünü kullanın.");
+                    foreach (var row in rows)
+                        Console.WriteLine($"{row.App.Title} • {row.App.Name} • {row.Status}\n  {row.App.Effect}");
+                    Console.WriteLine($"{items.Length} tanımlı uygulama • {items.Count(x => x.CanRemove)} kaldırılabilir.");
+                    return 0;
+                }
+                catch (Exception ex) { Out.Error(ex.Message); return 3; }
+            }
             if (opts.Command == "measure")
             {
                 try

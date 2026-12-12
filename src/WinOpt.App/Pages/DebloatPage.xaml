@@ -1,0 +1,82 @@
+<Page
+    x:Class="WinOpt.App.Pages.DebloatPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:pages="using:WinOpt.App.Pages">
+    <Grid Padding="24,12,24,16" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Spacing="4">
+            <TextBlock Text="Debloat" Style="{StaticResource PageTitle}" />
+            <TextBlock Text="Bu hesaptaki isteğe bağlı Windows uygulamalarını inceleyin. Kaldırma yerel verileri silebilir ve Geri Al ile geri döndürülemez."
+                       Opacity="0.8" TextWrapping="Wrap" />
+        </StackPanel>
+        <Grid Grid.Row="1" x:Name="Filters" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="Search" PlaceholderText="Uygulama veya paket ara" AutomationProperties.Name="Uygulama veya paket ara" TextChanged="Search_Changed" />
+            <ComboBox x:Name="Groups" Grid.Column="1" MinWidth="145" AutomationProperties.Name="Kategori" SelectionChanged="Group_Changed" />
+            <CheckBox x:Name="InstalledOnly" Grid.Column="2" Content="Yalnızca kurulu" IsChecked="True" Click="Filter_Click" />
+            <Button Grid.Column="3" Content="Yeniden tara" Click="Scan_Click" />
+        </Grid>
+        <StackPanel Grid.Row="2" Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ProgressRing x:Name="Ring" Width="18" Height="18" IsActive="False" />
+                <TextBlock x:Name="Summary" VerticalAlignment="Center" />
+            </StackPanel>
+            <InfoBar x:Name="Result" IsOpen="False" IsClosable="True" />
+        </StackPanel>
+        <Grid Grid.Row="3">
+            <ListView x:Name="Rows" SelectionMode="None">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="0,3" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="pages:DebloatRow">
+                        <Border Style="{StaticResource Card}" Padding="14,10">
+                            <Grid ColumnSpacing="14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}" IsEnabled="{x:Bind Item.CanRemove}"
+                                          AutomationProperties.Name="{x:Bind Item.App.Title}" MinWidth="0" />
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Text="{x:Bind Item.App.Title}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{x:Bind Item.App.Effect}" TextWrapping="Wrap" FontSize="13" />
+                                    <TextBlock Text="{x:Bind Detail}" Opacity="0.65" FontSize="12" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind Item.Status}" HorizontalAlignment="Right" FontSize="12" />
+                                    <HyperlinkButton Content="Store’da aç" NavigateUri="{x:Bind Item.App.Store}" HorizontalAlignment="Right" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="Empty" Visibility="Collapsed" Text="Bu filtreye uyan uygulama yok." HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+        <Grid Grid.Row="4">
+            <TextBlock x:Name="SelectedCount" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button x:Name="Clear" Content="Seçimi temizle" Click="Clear_Click" />
+                <Button x:Name="Review" Content="Seçimi incele" Style="{StaticResource AccentButtonStyle}" Click="Review_Click" />
+                <Button x:Name="Stop" Visibility="Collapsed" Content="Sonrakileri durdur" Click="Stop_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

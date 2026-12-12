@@ -10,6 +10,7 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - Güç Yönetimi, standart planları, ekran ve uyku sürelerini ve en yüksek işlemci durumunu yönetir. Pil seçenekleri yalnızca pil algılandığında kullanılabilir.
 - Uygulama öncesinde değişiklikleri listeler ve geri alma kaydı tutar.
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
+- Debloat, mevcut hesaba kayıtlı isteğe bağlı Windows uygulamalarını tarar.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
 
 ## Geliştirme
@@ -32,8 +33,18 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 ```powershell
 .\winopt.cmd audit --catalog performans,gaming,guc
 .\winopt.cmd measure
+.\winopt.cmd debloat
+.\winopt.cmd debloat --only Microsoft.YourPhone
 .\winopt.cmd apply --catalog guc --only power.sleep.ac.30 --dry-run
 ```
+
+### Debloat
+
+Komut satırı yalnızca tarama ve önizleme yapar. Arayüzde **Debloat** sayfasında uygulamaları kendiniz işaretleyin. **Seçimi incele** düğmesi, filtre dışında kalan seçimler de dahil olmak üzere kaldırılacak uygulamaları ve olası etkilerini gösterir. Son onaydan önce vazgeçebilirsiniz. **Sonrakileri durdur** devam eden paketin bitmesini bekler.
+
+Yalnızca mevcut hesaptaki tanımlı Store paketleri kaldırılabilir. Diğer kullanıcılar ve yeni hesapların varsayılan paketleri etkilenmez. Kaldırma, yerel verileri silebilir ve **Geri Al** kapsamı dışındadır. Önemli verilerinizi önceden yedekleyin. Yeniden kurmak için **Yalnızca kurulu** filtresini kaldırıp **Store’da aç** bağlantısını kullanın. Mağaza erişimi, uygulamanın bulunabilirliği ve verilerin geri gelmesi garanti edilmez.
+
+### Performans, Gaming ve Güç Yönetimi
 
 Performans sayfasında ilk ölçüm oturum boyunca bellekte tutulur. Aynı iş yükü altında tekrar ölçün. CPU farkı yüzde puan, RAM farkı GiB cinsindendir. Bu ölçüm FPS veya oyun performansını doğrudan göstermez.
 
