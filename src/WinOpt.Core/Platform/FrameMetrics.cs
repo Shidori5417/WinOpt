@@ -1,14 +1,22 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using Microsoft.VisualBasic.FileIO;
 
 namespace WinOpt.Core.Platform;
 
 public sealed record FrameMetrics(string Source, int Count, double Fps, double Low, double Mean, double P99)
 {
+    public const int BucketCount = 60;
+    public double[] Peaks { get; init; } = [];
+    public int Spikes { get; init; }
+    public double Threshold { get; init; }
+    [JsonIgnore]
     public string Summary => $"{Source} • {Count:N0} kare aralığı\nOrtalama {Fps:N1} FPS • %1 düşük {Low:N1} FPS\nKare süresi {Mean:N2} ms • P99 {P99:N2} ms";
-    public string Compare(FrameMetrics first) =>
+    public bool Matches(FrameMetrics first) =>
+        !string.IsNullOrWhiteSpace(Source) && Source != "Kayıt" && Source.Equals(first.Source, StringComparison.OrdinalIgnoreCase);
+    public string Compare(FrameMetrics first) => !Matches(first) ? "Aynı uygulamaya ait iki ölçüm gerekli." :
         $"Ortalama {Fps - first.Fps:+0.0;-0.0;0} FPS • %1 düşük {Low - first.Low:+0.0;-0.0;0} FPS • P99 {P99 - first.P99:+0.00;-0.00;0} ms";
 
     public static FrameMetrics Parse(TextReader reader)
@@ -22,24 +30,45 @@ public sealed record FrameMetrics(string Source, int Count, double Fps, double L
         if (frame < 0) throw new InvalidDataException("MsBetweenPresents veya FrameTime sütunu bulunamadı.");
         int app = Find("Application"), pid = Find("ProcessID"), swap = Find("SwapChainAddress");
         var groups = new Dictionary<(string App, string Pid, string Swap), List<double>>();
+        int rows = 0;
         while (!csv.EndOfData)
         {
+            if (++rows > 2_000_000) throw new InvalidDataException("Kayıt iki milyon satırdan uzun.");
             var fields = csv.ReadFields();
             if (fields == null || fields.Length < header.Length ||
                 !double.TryParse(fields[frame], NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) ||
-                !double.IsFinite(ms) || ms <= 0) continue;
+                !double.IsFinite(ms) || ms <= 0 || ms > 86_400_000 || !double.IsFinite(1000 / ms)) continue;
             var key = (app < 0 ? "Kayıt" : fields[app], pid < 0 ? "" : fields[pid], swap < 0 ? "" : fields[swap]);
-            if (!groups.TryGetValue(key, out var values)) groups[key] = values = [];
+            if (!groups.TryGetValue(key, out var values))
+            {
+                if (groups.Count >= 4096) throw new InvalidDataException("Çok fazla görüntü zinciri.");
+                groups[key] = values = [];
+            }
             values.Add(ms);
         }
+        if (groups.Count == 0) throw new InvalidDataException("Geçerli kare aralığı bulunamadı.");
         var main = groups.MaxBy(x => x.Value.Count);
         if (main.Value is not { Count: >= 100 } samples)
             throw new InvalidDataException("Aynı işlem ve görüntü zinciri için en az 100 geçerli kare aralığı gerekli.");
+        // Keep a chronological envelope before sorting. One slow frame must survive downsampling.
+        var peaks = new double[BucketCount];
+        for (int i = 0; i < samples.Count; i++)
+        {
+            int bucket = i * BucketCount / samples.Count;
+            peaks[bucket] = Math.Max(peaks[bucket], samples[i]);
+        }
         samples.Sort();
+        var twiceMedian = samples[(samples.Count - 1) / 2] + samples[samples.Count / 2];
+        var threshold = Math.Max(50, twiceMedian);
         var mean = samples.Average();
         var slow = (int)Math.Ceiling(samples.Count * 0.01);
-        return new(main.Key.App, samples.Count, 1000 / mean, 1000 / samples.TakeLast(slow).Average(),
-            mean, samples[(int)Math.Ceiling(samples.Count * 0.99) - 1]);
+        var name = Path.GetFileName(main.Key.App.Trim());
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.Any(char.IsControl)) name = "Kayıt";
+        return new(name, samples.Count, 1000 / mean, 1000 / samples.TakeLast(slow).Average(),
+            mean, samples[(int)Math.Ceiling(samples.Count * 0.99) - 1])
+        {
+            Peaks = peaks, Threshold = threshold, Spikes = samples.Count(x => x > threshold)
+        };
     }
 
     private const string FileName = "PresentMon-2.6.1-x64.exe";

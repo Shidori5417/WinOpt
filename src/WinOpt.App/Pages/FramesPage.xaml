@@ -16,16 +16,33 @@
             <HyperlinkButton Content="Windows grafik tercihlerini aç" NavigateUri="ms-settings:display-advancedgraphics"/>
             <TextBlock Text="Açık oyunu seçin ve ölçüm başladığında oyuna dönün. Karşılaştırma için aynı sahneyi aynı ayarlarda tekrar ölçün." TextWrapping="Wrap"/>
             <ComboBox x:Name="Targets" HorizontalAlignment="Stretch" AutomationProperties.Name="Açık pencereler" PlaceholderText="İşlem seçin"/>
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="162" ItemHeight="42">
                 <Button Content="Listeyi yenile" Click="Reload_Click"/>
                 <Button Content="30 saniye ölç" Style="{StaticResource AccentButtonStyle}" Click="Capture_Click"/>
                 <Button Content="PresentMon CSV aç" Click="Import_Click"/>
-                <Button Content="Sıfırla" Click="Reset_Click"/>
-            </StackPanel>
+            </VariableSizedWrapGrid>
             <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-            <Border Style="{StaticResource Card}"><TextBlock x:Name="Baseline" TextWrapping="Wrap" IsTextSelectionEnabled="True"/></Border>
-            <Border Style="{StaticResource Card}"><TextBlock x:Name="Latest" TextWrapping="Wrap" IsTextSelectionEnabled="True"/></Border>
-            <TextBlock x:Name="Delta" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock Text="Ölçüm geçmişi" Style="{ThemeResource SubtitleTextBlockStyle}"/>
+            <TextBlock Text="Son 30 özet bu hesapta tutulur. CSV için içe aktarma zamanı gösterilir. Yalnızca uygulama adı eşleşen kayıtlar karşılaştırılır." TextWrapping="Wrap" Opacity=".8"/>
+            <ComboBox x:Name="History" HorizontalAlignment="Stretch" PlaceholderText="Henüz ölçüm yok" AutomationProperties.Name="Ölçüm geçmişi" SelectionChanged="History_Changed"/>
+            <StackPanel x:Name="Results" Visibility="Collapsed" Spacing="10">
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="Latest" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                        <TextBlock Text="Kare süresi • 60 bölümün tepe değerleri" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <Canvas x:Name="Plot" Height="96" SizeChanged="Plot_Changed">
+                            <Polyline x:Name="Curve" Stroke="{ThemeResource AccentTextFillColorPrimaryBrush}" StrokeThickness="2" StrokeLineJoin="Round"/>
+                        </Canvas>
+                        <TextBlock x:Name="ChartScale" TextWrapping="Wrap" Opacity=".8"/>
+                        <TextBlock x:Name="Spikes" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                        <TextBlock Text="Eşik, 50 ms ile medyan kare süresinin iki katından büyük olanıdır. Tek başına bir sıçrama, nedenini göstermez." TextWrapping="Wrap" Opacity=".8"/>
+                    </StackPanel>
+                </Border>
+                <ComboBox Header="Referans ölçüm" x:Name="Reference" HorizontalAlignment="Stretch" PlaceholderText="Aynı uygulama için başka ölçüm yok" SelectionChanged="Reference_Changed"/>
+                <TextBlock x:Name="Baseline" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                <TextBlock x:Name="Delta" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <Button Content="Raporu kaydet (.txt)" Click="Export_Click"/>
+            </StackPanel>
             <TextBlock Text="En çok örneğe sahip işlem ve görüntü zinciri kullanılır. %1 düşük FPS en yavaş %1’lik kare sürelerinin ortalamasından hesaplanır. P99, karelerin %99’unun altında kaldığı süreyi gösterir." TextWrapping="Wrap" Opacity=".75"/>
         </StackPanel>
     </ScrollViewer>

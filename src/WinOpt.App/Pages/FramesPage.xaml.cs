@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using System.Diagnostics;
 using WinOpt.Core.Platform;
 
@@ -11,7 +13,8 @@ public sealed partial class FramesPage : Page
     {
         public override string ToString() => $"{Name} • PID {Id}";
     }
-    private FrameMetrics? _first;
+    private readonly FrameReports _store = new();
+    private FrameReport[] _reports = [];
     public FramesPage()
     {
         InitializeComponent();
@@ -19,7 +22,8 @@ public sealed partial class FramesPage : Page
         Profiles.SelectedIndex = 0;
         Loaded += (_, _) => { GameWatch.Changed += UpdateSession; UpdateSession(); };
         Unloaded += (_, _) => GameWatch.Changed -= UpdateSession;
-        Reset();
+        try { LoadReports(_store.Read()); }
+        catch (Exception ex) { Status.Text = "Geçmiş okunamadı. " + ex.Message; }
         Reload();
     }
 
@@ -38,10 +42,7 @@ public sealed partial class FramesPage : Page
             picker.FileTypeFilter.Add(".exe");
             var file = await picker.PickSingleFileAsync();
             if (file == null || Profiles.SelectedItem is not WinOpt.Core.Engine.OptimizationProfile profile) return;
-            var choices = WinOpt.Core.Engine.OptimizationProfiles.Resolve(Services.Tweaks.AllTweaks, profile.Ids);
-            if (!await App.Window!.ConfirmAsync(profile.Title, file.Path + "\nİlk eşleşen işlem için bu kullanıcı ayarları geçici olarak değişir. Bazı tercihler sonraki açılışta etkili olabilir.",
-                choices.Select(t => t.Title + " " + t.Breaks), "İzlemeyi başlat")) return;
-            await GameWatch.Watch(file.Path, profile);
+            await GameWatch.ConfirmAndWatch(file.Path, profile);
         }
         catch (Exception ex) { Session.Text = ex.Message; }
     }
@@ -65,29 +66,89 @@ public sealed partial class FramesPage : Page
         Targets.ItemsSource = targets.OrderBy(t => t.Name).ToArray();
     }
 
-    private void Reset_Click(object sender, RoutedEventArgs e) => Reset();
-    private void Reset()
+    private void LoadReports(FrameReport[] reports)
     {
-        _first = null;
-        Baseline.Text = "İlk ölçüm bekleniyor.";
-        Latest.Text = "İkinci ölçüm bekleniyor.";
-        Delta.Text = Status.Text = "";
+        _reports = reports;
+        History.ItemsSource = reports;
+        History.IsEnabled = reports.Length > 0;
+        History.SelectedIndex = reports.Length > 0 ? 0 : -1;
     }
 
-    private async Task MeasureAsync(Func<Task<FrameMetrics>> read)
+    private void History_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (History.SelectedItem is not FrameReport current) { Results.Visibility = Visibility.Collapsed; return; }
+        Results.Visibility = Visibility.Visible;
+        Latest.Text = current.Metrics.Summary;
+        Spikes.Text = current.SpikeSummary;
+        ChartScale.Text = $"İlk kare → son kare • Dikey ölçek 0–{current.Metrics.Peaks.Max():N2} ms";
+        Draw();
+        var choices = _reports.Where(r => !ReferenceEquals(r, current) && current.Metrics.Matches(r.Metrics)).ToArray();
+        Reference.ItemsSource = choices;
+        Reference.IsEnabled = choices.Length > 0;
+        Reference.SelectedIndex = choices.Length > 0 ? 0 : -1;
+        UpdateComparison();
+    }
+
+    private void Reference_Changed(object sender, SelectionChangedEventArgs e) => UpdateComparison();
+    private void UpdateComparison()
+    {
+        if (History.SelectedItem is FrameReport current && Reference.SelectedItem is FrameReport reference)
+        {
+            Baseline.Text = reference.Metrics.Summary;
+            Delta.Text = "Seçili ölçüm − referans • " + current.Metrics.Compare(reference.Metrics);
+        }
+        else Baseline.Text = Delta.Text = "";
+    }
+
+    private void Plot_Changed(object sender, SizeChangedEventArgs e) => Draw();
+    private void Draw()
+    {
+        if (History.SelectedItem is not FrameReport report || Plot.ActualWidth <= 4) return;
+        var peaks = report.Metrics.Peaks;
+        var max = peaks.Max();
+        var points = new PointCollection();
+        for (int i = 0; i < peaks.Length; i++)
+            points.Add(new Point(2 + (Plot.ActualWidth - 4) * i / (peaks.Length - 1),
+                2 + (Plot.Height - 4) * (1 - peaks[i] / max)));
+        Curve.Points = points;
+    }
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        if (History.SelectedItem is not FrameReport current) return;
+        try
+        {
+            var text = current.Describe(Reference.SelectedItem as FrameReport);
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(App.Window!.AppWindow.Id)
+                { SuggestedFileName = $"WinOpt-FPS-{current.Time:yyyyMMdd-HHmmss}" };
+            picker.FileTypeChoices.Add("Metin", new List<string> { ".txt" });
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+            await File.WriteAllTextAsync(file.Path, text);
+            Status.Text = "Ölçüm raporu kaydedildi.";
+        }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private async Task MeasureAsync(Func<Task<FrameMetrics>> read, bool imported = false)
     {
         IsEnabled = false;
         Status.Text = "Ölçüm hazırlanıyor…";
         try
         {
             var current = await Task.Run(read);
-            if (_first == null) { _first = current; Baseline.Text = "İlk ölçüm\n" + current.Summary; }
-            else
+            var report = new FrameReport(DateTimeOffset.Now, imported, current);
+            try
             {
-                Latest.Text = "Son ölçüm\n" + current.Summary;
-                Delta.Text = current.Source == _first.Source ? current.Compare(_first) : "Farklı uygulamalar karşılaştırılmadı.";
+                var saved = await Task.Run(() => _store.Add(report));
+                LoadReports(saved);
+                Status.Text = "Ölçüm tamamlandı.";
             }
-            Status.Text = "Ölçüm tamamlandı.";
+            catch (Exception ex)
+            {
+                LoadReports(_reports.Prepend(report).Take(FrameReports.Capacity).ToArray());
+                Status.Text = "Ölçüm tamamlandı ancak geçmiş kaydedilemedi. " + ex.Message;
+            }
         }
         catch (Exception ex) { Status.Text = ex.Message; }
         finally { IsEnabled = true; }
@@ -113,7 +174,7 @@ public sealed partial class FramesPage : Page
             {
                 using var reader = File.OpenText(file.Path);
                 return Task.FromResult(FrameMetrics.Parse(reader));
-            });
+            }, imported: true);
         }
         catch (Exception ex) { Status.Text = ex.Message; }
     }
