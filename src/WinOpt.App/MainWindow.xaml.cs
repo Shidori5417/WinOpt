@@ -33,6 +33,10 @@ public sealed partial class MainWindow : Window
 
         Nav.DisplayModeChanged += (_, _) => UpdatePageInset();
         Nav.Loaded += (_, _) => UpdatePageInset();
+        // NavigationHistory already stores the four recent destinations by tag.
+        // The shell has no back button and must not retain a second, unbounded stack.
+        ContentFrame.IsNavigationStackEnabled = false;
+        ContentFrame.CacheSize = 0;
         LoadNavigation();
         Nav.SelectedItem = Nav.MenuItems[0];
         AppWindow.Closing += (sender, args) =>
@@ -49,22 +53,28 @@ public sealed partial class MainWindow : Window
             NavigateTo("frames");
             _ = ShowErrorAsync("Oturum sonlandırılıyor", "İzleme durunca geri alma sonucunu kontrol edip pencereyi tekrar kapatın.");
         };
+        Shell.Loaded += CheckStartupAsync;
+        Closed += (_, _) => Services.Log("Uygulama kapatıldı");
+    }
+
+    private async void CheckStartupAsync(object sender, RoutedEventArgs args)
+    {
+        Shell.Loaded -= CheckStartupAsync;
         try
         {
-            if (Services.Engine.Journals.ListActive(WinOpt.Core.Platform.GameSession.Prefix).Any())
-                DispatcherQueue.TryEnqueue(async () =>
-                {
-                    if (await ConfirmAsync("Yarım kalan oyun oturumu", "Geri yüklenmemiş oyun ayarları bulundu.", null, "Kayıtları incele"))
-                        NavigateTo("journals");
-                });
+            var interrupted = await Task.Run(() =>
+                Services.Engine.Journals.ListActive(WinOpt.Core.Platform.GameSession.Prefix).Any());
+            if (interrupted && Shell.IsLoaded && !GameWatch.Active &&
+                await ConfirmAsync("Yarım kalan oyun oturumu", "Geri yüklenmemiş oyun ayarları bulundu.", null, "Kayıtları incele"))
+                NavigateTo("journals");
         }
         catch (Exception ex) { Services.Log(ex.Message); }
-        Closed += (_, _) => Services.Log("Uygulama kapatıldı");
 
-        if (!Services.Tweaks.Ok || !Services.Apps.Ok)
+        await Services.CatalogsReady;
+        if (Shell.IsLoaded && (!Services.Tweaks.Ok || !Services.Apps.Ok))
         {
             var errors = Services.Tweaks.Errors.Concat(Services.Apps.Errors).Take(10);
-            DispatcherQueue.TryEnqueue(async () => await ShowErrorAsync("Katalog hatası", string.Join("\n", errors)));
+            await ShowErrorAsync("Katalog hatası", string.Join("\n", errors));
         }
     }
 

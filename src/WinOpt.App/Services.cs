@@ -13,9 +13,23 @@ public static class Services
 
     public static HandlerRegistry Handlers { get; } = HandlerRegistry.CreateDefault();
     public static SystemContext Context { get; } = new();
-    public static CatalogLoadResult Tweaks { get; } = CatalogLoader.LoadDirectory(CatalogDir, Handlers);
     public static TweakEngine Engine { get; } = new(Handlers, Context, new JournalStore(null));
-    public static AppCatalog Apps { get; } = AppCatalogLoader.LoadDirectory(Path.Combine(CatalogDir, "apps"));
+
+    // Load and validate each catalog once while the first window is being built.
+    // An early navigation still sees a complete catalog, never a partially filled list.
+    private static readonly Lazy<CatalogLoadResult> TweakCatalog = new(() =>
+    {
+        try { return CatalogLoader.LoadDirectory(CatalogDir, Handlers); }
+        catch (Exception ex) { return new CatalogLoadResult { Errors = { ex.Message } }; }
+    });
+    private static readonly Lazy<AppCatalog> ApplicationCatalog = new(() =>
+    {
+        try { return AppCatalogLoader.LoadDirectory(Path.Combine(CatalogDir, "apps")); }
+        catch (Exception ex) { return new AppCatalog { Errors = { ex.Message } }; }
+    });
+    public static CatalogLoadResult Tweaks => TweakCatalog.Value;
+    public static AppCatalog Apps => ApplicationCatalog.Value;
+    public static Task CatalogsReady { get; } = Task.Run(() => { _ = Tweaks; _ = Apps; });
 
     private static readonly Lazy<WingetClient?> _winget = new(() =>
         WingetProcessRunner.Locate() is { } exe ? new WingetClient(new WingetProcessRunner(exe)) : null);

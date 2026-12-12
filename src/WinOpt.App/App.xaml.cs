@@ -21,6 +21,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        _ = Services.CatalogsReady;
         Window = new MainWindow();
         Window.Activate();
         try
