@@ -8,14 +8,39 @@ namespace WinOpt.App.Pages;
 
 public sealed partial class OverviewPage : Page
 {
-    public OverviewPage() => InitializeComponent();
+    public OverviewPage()
+    {
+        InitializeComponent();
+        AddLink("health", "Sistem sağlığı", "\uEB51");
+        AddLink("monitor", "Canlı izleme", "\uE9D2");
+        AddLink("lab", "Ölçüm merkezi", "\uE9D9");
+        AddLink("recovery", "Kurtarma merkezi", "\uE777");
+        AddLink("library", "Oyun kütüphanesi", "\uE8F1");
+        AddLink("frames", "Oyun ölçümü", "\uE7FC");
+        AddLink("quality", "Bağlantı kalitesi", "\uE701");
+        AddLink("analysis", "Disk analizi", "\uEDA2");
+    }
+
+    private void AddLink(string tag, string label, string glyph)
+    {
+        var panel = new Grid { ColumnSpacing = 10 };
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        panel.ColumnDefinitions.Add(new ColumnDefinition());
+        panel.Children.Add(new FontIcon { Glyph = glyph, Style = (Style)Resources["QuickIcon"] });
+        var title = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(title, 1);
+        panel.Children.Add(title);
+        var button = new Button { Content = panel, Tag = tag, Style = (Style)Resources["QuickLink"] };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        button.Click += Shortcut_Click;
+        QuickLinks.Children.Add(button);
+    }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         var ctx = Services.Context;
         OsText.Text = $"{Environment.OSVersion.VersionString}  (build {ctx.BuildString})";
         AdminText.Text = ctx.IsElevated ? "Yönetici" : "Standart kullanıcı (sistem ayarları için yönetici olarak yeniden başlatın)";
-        CatalogText.Text = $"{Services.Tweaks.AllTweaks.Count()} ayar, {Services.Apps.Apps.Count} uygulama, {Services.Apps.Presets.Count} hazır paket";
 
         foreach (var (tag, title) in NavigationHistory.Recent())
         {
@@ -31,6 +56,19 @@ public sealed partial class OverviewPage : Page
         if (RecentCards.Children.Count > 0) RecentSection.Visibility = Visibility.Visible;
         CPUDetail.Text = $"{Environment.ProcessorCount} mantıksal işlemci";
         _ = ReadMeters();
+        try { await Services.CatalogsReady; }
+        catch (Exception ex)
+        {
+            if (_cancel.IsCancellationRequested) return;
+            AppsRing.IsActive = AuditRing.IsActive = false;
+            InstalledText.Text = UpgradesText.Text = "—";
+            CatalogText.Text = AuditError.Text = "Ayar ve uygulama katalogları yüklenemedi.";
+            AuditError.Visibility = Visibility.Visible;
+            Services.Log(ex.Message);
+            return;
+        }
+        if (_cancel.IsCancellationRequested) return;
+        CatalogText.Text = $"{Services.Tweaks.AllTweaks.Count()} ayar, {Services.Apps.Apps.Count} uygulama, {Services.Apps.Presets.Count} hazır paket";
         var audit = AuditAsync();
         var apps = AppsAsync();
         await Task.WhenAll(audit, apps);
@@ -94,7 +132,9 @@ public sealed partial class OverviewPage : Page
         var count = grid.Children.Count;
         if (count == 0) return;
         var width = grid.ActualWidth;
-        int columns = grid == RecentCards && count == 4 ? (width >= 720 ? 4 : width >= 370 ? 2 : 1)
+        int columns = grid == QuickLinks ? (width >= 790 ? 4 : width >= 380 ? 2 : 1)
+            : grid == Metrics ? (width >= 745 ? 3 : 1)
+            : grid == RecentCards && count == 4 ? (width >= 720 ? 4 : width >= 370 ? 2 : 1)
             : grid == CatalogCards ? (width >= 750 ? 3 : width >= 480 ? 2 : 1)
             : count == 2 ? (width >= 450 ? 2 : 1) : (width >= 570 ? 3 : 1);
         columns = Math.Min(columns, count);
@@ -147,7 +187,7 @@ public sealed partial class OverviewPage : Page
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Tag = "tweaks:" + c.Id,
                 };
-                btn.Click += (_, _) => App.Window!.NavigateTo((string)btn.Tag);
+                btn.Click += Shortcut_Click;
                 CatalogCards.Children.Add(btn);
             }
             LayoutCards(CatalogCards);

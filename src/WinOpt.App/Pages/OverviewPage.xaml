@@ -5,14 +5,40 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:WinOpt.App.Controls">
     <Page.Resources>
-        <Style x:Key="MetricIcon" TargetType="FontIcon">
-            <Setter Property="FontSize" Value="16"/>
-            <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-        </Style>
-        <Style x:Key="Detail" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-        </Style>
+            <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="ProcessorBrush" Color="#66CFFF"/>
+                    <SolidColorBrush x:Key="MemoryBrush" Color="#C0A2FF"/>
+                    <SolidColorBrush x:Key="DriveBrush" Color="#53DFC1"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ProcessorBrush" Color="#006EA3"/>
+                    <SolidColorBrush x:Key="MemoryBrush" Color="#7544B8"/>
+                    <SolidColorBrush x:Key="DriveBrush" Color="#007762"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="ProcessorBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="MemoryBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="DriveBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="QuickLink" TargetType="Button">
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="VerticalAlignment" Value="Stretch"/>
+                <Setter Property="Padding" Value="12,10"/>
+                <Setter Property="CornerRadius" Value="8"/>
+            </Style>
+            <Style x:Key="QuickIcon" TargetType="FontIcon">
+                <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                <Setter Property="FontSize" Value="17"/>
+            </Style>
+            <Style x:Key="Detail" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
+            </Style>
+        </ResourceDictionary>
     </Page.Resources>
 
     <ScrollViewer>
@@ -33,48 +59,54 @@
             </Grid>
 
             <Grid x:Name="Metrics" ColumnSpacing="12" RowSpacing="10" SizeChanged="Cards_Changed">
-                <Border Style="{StaticResource Card}">
-                    <StackPanel Spacing="6">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Style="{StaticResource MetricIcon}" Glyph="&#xE950;"/>
-                            <TextBlock Text="İşlemci" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <TextBlock x:Name="CPUText" Text="…" Style="{StaticResource TitleTextBlockStyle}"/>
-                        <controls:Sparkline x:Name="CPUChart" Height="44" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.Name="İşlemci kullanım geçmişi"/>
+                <Border Style="{StaticResource Card}" CornerRadius="12">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="18" Foreground="{ThemeResource ProcessorBrush}" Glyph="&#xE950;"/>
+                                <TextBlock Text="İşlemci" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" x:Name="CPUText" Text="…" Style="{StaticResource TitleTextBlockStyle}"/>
+                        </Grid>
+                        <controls:Sparkline x:Name="CPUChart" Height="54" Foreground="{ThemeResource ProcessorBrush}" AutomationProperties.Name="İşlemci kullanım geçmişi"/>
                         <TextBlock x:Name="CPUDetail" Style="{StaticResource Detail}"/>
                     </StackPanel>
                 </Border>
-                <Border Style="{StaticResource Card}">
-                    <StackPanel Spacing="6">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Style="{StaticResource MetricIcon}" Glyph="&#xE964;"/>
-                            <TextBlock Text="Bellek" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <TextBlock x:Name="RAMText" Text="…" Style="{StaticResource TitleTextBlockStyle}"/>
-                        <controls:Sparkline x:Name="RAMChart" Height="44" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.Name="Bellek kullanım geçmişi"/>
+                <Border Style="{StaticResource Card}" CornerRadius="12">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="18" Foreground="{ThemeResource MemoryBrush}" Glyph="&#xE964;"/>
+                                <TextBlock Text="Bellek" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" x:Name="RAMText" Text="…" Style="{StaticResource TitleTextBlockStyle}"/>
+                        </Grid>
+                        <controls:Sparkline x:Name="RAMChart" Height="54" Foreground="{ThemeResource MemoryBrush}" AutomationProperties.Name="Bellek kullanım geçmişi"/>
                         <TextBlock x:Name="RAMDetail" Style="{StaticResource Detail}"/>
                     </StackPanel>
                 </Border>
-                <Border Style="{StaticResource Card}">
-                    <StackPanel Spacing="6">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Style="{StaticResource MetricIcon}" Glyph="&#xEDA2;"/>
-                            <TextBlock Text="Sistem diski" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <TextBlock x:Name="DiskText" Text="…" Style="{StaticResource TitleTextBlockStyle}"/>
-                        <StackPanel Spacing="8" MinHeight="44">
-                            <TextBlock x:Name="DiskFree" TextWrapping="Wrap"/>
-                            <ProgressBar Maximum="100" x:Name="DiskBar" AutomationProperties.Name="Sistem diski doluluğu"/>
+                <Border Style="{StaticResource Card}" CornerRadius="12">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontSize="18" Foreground="{ThemeResource DriveBrush}" Glyph="&#xEDA2;"/>
+                                <TextBlock Text="Sistem diski" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" x:Name="DiskText" Text="…" Style="{StaticResource TitleTextBlockStyle}"/>
+                        </Grid>
+                        <StackPanel Spacing="10" MinHeight="54" Padding="0,8,0,0">
+                            <TextBlock x:Name="DiskFree" TextWrapping="Wrap" Foreground="{ThemeResource DriveBrush}"/>
+                            <ProgressBar Maximum="100" x:Name="DiskBar" Foreground="{ThemeResource DriveBrush}" AutomationProperties.Name="Sistem diski doluluğu"/>
                         </StackPanel>
                         <TextBlock x:Name="DiskDetail" Style="{StaticResource Detail}"/>
                     </StackPanel>
                 </Border>
             </Grid>
-            <Grid SizeChanged="Cards_Changed" ColumnSpacing="12" RowSpacing="8">
-                <Button HorizontalAlignment="Stretch" Content="Canlı izleme" Tag="monitor" Click="Shortcut_Click"/>
-                <Button HorizontalAlignment="Stretch" Content="Ölçüm merkezi" Tag="lab" Click="Shortcut_Click"/>
-                <Button HorizontalAlignment="Stretch" Content="Kurtarma merkezi" Tag="recovery" Click="Shortcut_Click"/>
-            </Grid>
+            <TextBlock Text="Hızlı erişim" Style="{StaticResource SubtitleTextBlockStyle}"/>
+            <Grid x:Name="QuickLinks" SizeChanged="Cards_Changed" ColumnSpacing="10" RowSpacing="8"/>
 
             <StackPanel x:Name="RecentSection" Visibility="Collapsed" Spacing="8">
                 <TextBlock Text="Son kullanılanlar" Style="{StaticResource SubtitleTextBlockStyle}"/>
