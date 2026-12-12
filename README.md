@@ -12,8 +12,9 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
 - Debloat, mevcut hesaba kayıtlı isteğe bağlı Windows uygulamalarını tarar.
 - Başlangıç, Run kayıtlarını ve başlangıç klasörlerini listeler. Kendi hesabınızda desteklenen kayıtları etkinleştirebilir veya devre dışı bırakabilirsiniz. Komutlar ve dosyalar silinmez. Ortak kayıtlar ve bilinmeyen durumlar salt okunurdur. Diğer uygulamalar için Windows başlangıç ayarları bağlantısını kullanın.
-- Servisler, Windows servislerinin durumunu ve başlangıç türünü gösterir. Listede 13 isteğe bağlı servis için yönetici yetkisiyle otomatik, gecikmeli otomatik, elle veya devre dışı seçilebilir. Servisler anında başlatılmaz veya durdurulmaz.
-- Her iki sayfada kayıt seçip türü değiştirin. Önizle ile etkisini inceleyin ve Uygula ile onaylayın. Önceki ayar Geri Al bölümüne kaydedilir.
+- Servisler, Windows servislerinin durumunu ve başlangıç türünü gösterir. Katalogdaki 25 isteğe bağlı servisten sisteminizde bulunanlar için yönetici yetkisiyle otomatik, gecikmeli otomatik, elle veya devre dışı seçilebilir. Servisler anında başlatılmaz veya durdurulmaz.
+- Her iki sayfada grup ve duruma göre filtreleyin. Birkaç satırı işaretleyin veya **Düzenlenebilirleri seç** ile görünen düzenlenebilir kayıtları seçin. Filtre değiştiğinde seçim temizlenir. Zaten hedef durumda olanlar atlanır.
+- **Önizle** ile etkileri ve servis bağımlılıklarını inceleyin. **Uygula** ile onaylayın. İşlemler tek tek uygulanır. Bir işlem başarısız olursa başarılı değişiklikler tek bir **Geri Al** kaydından geri döndürülebilir.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
 
 ## Geliştirme
@@ -39,6 +40,8 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 .\winopt.cmd debloat
 .\winopt.cmd startup
 .\winopt.cmd services
+.\winopt.cmd services --only WSearch,Spooler --details
+.\winopt.cmd startup --only Steam --details
 .\winopt.cmd debloat --only Microsoft.YourPhone
 .\winopt.cmd debloat --profiles
 .\winopt.cmd debloat --profile gaming

@@ -19,8 +19,8 @@ internal static class Program
           winopt journals
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
-          winopt startup    Başlangıç uygulamalarını listele
-          winopt services   Servisleri ve başlangıç türlerini listele
+          winopt startup  [--only ad1,ad2] [--details]   Başlangıç uygulamalarını listele
+          winopt services [--only ad1,ad2] [--details]   Servisleri ve bağımlılıklarını listele
           winopt debloat [--only paketAdı,...]   Salt okunur tarama ve kaldırma önizlemesi
           winopt debloat --profiles | --profile profilAdı | --history
           winopt bench   [--rounds 3] [--no-ping]   DNS hiz testi + ping/jitter (salt okunur)
@@ -48,8 +48,15 @@ internal static class Program
                 {
                     var manager = new WinOpt.Core.Handlers.StartupManager();
                     var rows = opts.Command == "startup" ? manager.Applications() : manager.Services();
+                    if (opts.Only.Count > 0)
+                        rows = rows.Where(r => opts.Only.Contains(r.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
                     foreach (var row in rows)
-                        Console.WriteLine($"{(row.Editable ? "[+]" : "[-]")} {row.Title} • {row.Detail} • {WinOpt.Core.Handlers.StartupEntry.Display(row.Mode)}");
+                    {
+                        Console.WriteLine($"{(row.Editable ? "[+]" : "[-]")} {row.Title} • {row.Detail} • {row.ModeLabel}");
+                        if (!opts.Details) continue;
+                        Console.WriteLine($"  {row.Note}");
+                        if (row.IsService) Console.WriteLine(WinOpt.Core.Handlers.StartupManager.Dependencies(row.Name));
+                    }
                     Console.WriteLine($"{rows.Length} kayıt • {rows.Count(r => r.Editable)} düzenlenebilir [+] • Salt okunur tarama");
                     return 0;
                 }

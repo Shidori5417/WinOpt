@@ -25,8 +25,16 @@
             <CheckBox Grid.Column="1" x:Name="EditableOnly" Content="Yalnızca düzenlenebilir" Click="Filter_Click"/>
             <Button Grid.Column="2" x:Name="Refresh" Content="Yeniden tara" Click="Refresh_Click"/>
         </Grid>
-        <TextBlock Grid.Row="2" x:Name="Summary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-        <ListView Grid.Row="3" x:Name="Entries" SelectionChanged="Entry_Changed" AutomationProperties.Name="Başlangıç kayıtları">
+        <StackPanel Grid.Row="2" Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="Groups" Width="185" AutomationProperties.Name="Grup" SelectionChanged="Option_Changed"/>
+                <ComboBox x:Name="States" Width="185" AutomationProperties.Name="Durum" SelectionChanged="Option_Changed"/>
+                <Button Content="Düzenlenebilirleri seç" Click="Select_Click"/>
+                <Button Content="Seçimi temizle" Click="Clear_Click"/>
+            </StackPanel>
+            <TextBlock x:Name="Summary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <ListView Grid.Row="3" x:Name="Entries" SelectionMode="Multiple" SelectionChanged="Entry_Changed" AutomationProperties.Name="Başlangıç kayıtları">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="core:StartupEntry">
                     <Grid Padding="4,8" ColumnSpacing="12">
@@ -38,13 +46,13 @@
                             <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                             <TextBlock Text="{x:Bind Detail}" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
-                        <TextBlock Grid.Column="1" Text="{x:Bind ModeLabel}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{x:Bind AccessLabel}" VerticalAlignment="Center"/>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
         <StackPanel Grid.Row="4" Spacing="8">
-            <TextBlock x:Name="Note" TextWrapping="Wrap" Text="Ayrıntılar için bir kayıt seçin."/>
+            <TextBlock x:Name="Note" TextWrapping="Wrap" Text="Bir veya daha fazla kayıt seçin."/>
             <StackPanel Orientation="Horizontal" Spacing="12" x:Name="Editor" Visibility="Collapsed">
                 <ComboBox x:Name="Modes" Width="195" AutomationProperties.Name="Başlangıç türü" SelectionChanged="Mode_Changed"/>
                 <Button x:Name="Preview" Content="Önizle" Style="{StaticResource AccentButtonStyle}" Click="Preview_Click"/>

@@ -20,7 +20,14 @@ public sealed record StartupEntry(string Name, string Title, string Source, stri
         "automatic" => "Otomatik", "automaticDelayed" => "Gecikmeli otomatik",
         "manual" => "Elle", "disabled" => "Devre dışı", "enabled" => "Etkin", _ => "Bilinmiyor"
     };
-    public string Detail => IsService ? $"{Name} • {Status}" : Status;
+    public string Group => Source switch
+    {
+        "user" or "machine" or "machine32" => "Run kayıtları",
+        "folder" or "common" => "Başlangıç klasörleri",
+        _ => StartupManager.ServiceGroup(Name)
+    };
+    public string Detail => IsService ? $"{Name} • {Status} • {Group}" : Status;
+    public string AccessLabel => Editable ? ModeLabel : $"{ModeLabel} • Salt okunur";
     public string ModeLabel => Display(Mode);
     public override string ToString() => $"{Title} • {Detail} • {ModeLabel}";
     public TweakDef Change(string target)
@@ -60,8 +67,46 @@ public sealed class StartupManager : IStartupStore
         ["XboxGipSvc"] = "Xbox aksesuarlarıyla iletişim etkilenebilir.",
         ["XblAuthManager"] = "Xbox oturumu ve oyunlara giriş etkilenebilir.",
         ["XblGameSave"] = "Oyun kayıtları bulutla eşitlenmeyebilir.",
-        ["XboxNetApiSvc"] = "Xbox çok oyunculu bağlantıları etkilenebilir."
+        ["XboxNetApiSvc"] = "Xbox çok oyunculu bağlantıları etkilenebilir.",
+        ["PrintNotify"] = "Yazıcı bildirimleri ve özel yazdırma iletişim kutuları etkilenebilir.",
+        ["WiaRpc"] = "Kamera veya tarayıcı olayları uygulamalara iletilemeyebilir.",
+        ["FrameServer"] = "Kamerayı birden fazla uygulamanın kullanması etkilenebilir.",
+        ["SensorDataService"] = "Uygulamalar sensör verilerine erişemeyebilir.",
+        ["SensorService"] = "Ekranın otomatik döndürülmesi çalışmayabilir.",
+        ["SensrSvc"] = "Ortam ışığına göre parlaklık ayarı etkilenebilir.",
+        ["PushToInstall"] = "Mağaza uygulamalarının uzaktan kurulması etkilenebilir.",
+        ["RetailDemo"] = "Perakende tanıtım modu etkilenebilir.",
+        ["workfolderssvc"] = "Kurumsal Çalışma Klasörleri eşitlemesi durabilir.",
+        ["WalletService"] = "Cüzdan özellikleri kullanılamayabilir.",
+        ["BTAGService"] = "Bluetooth kulaklıkla sesli görüşmeler etkilenebilir.",
+        ["PeerDistSvc"] = "BranchCache üzerinden içerik paylaşımı etkilenebilir."
     };
+
+    internal static string ServiceGroup(string name) => name.ToUpperInvariant() switch
+    {
+        "XBOXGIPSVC" or "XBLAUTHMANAGER" or "XBLGAMESAVE" or "XBOXNETAPISVC" => "Xbox",
+        "SPOOLER" or "PRINTNOTIFY" or "FAX" or "STISVC" or "WIARPC" => "Yazıcı ve tarayıcı",
+        "SENSORDATASERVICE" or "SENSORSERVICE" or "SENSRSVC" or "LFSVC" or "MAPSBROKER" => "Sensör ve konum",
+        "FRAMESERVER" or "BTAGSERVICE" or "PHONESVC" or "WMPNETWORKSVC" => "Medya ve cihazlar",
+        "ICSSVC" or "WORKFOLDERSSVC" or "PEERDISTSVC" => "Ağ ve eşitleme",
+        _ => Optional.ContainsKey(name) ? "Diğer isteğe bağlı" : "Diğer servisler"
+    };
+
+    public static string Dependencies(string name)
+    {
+        static string ListNames(ServiceController[] services)
+        {
+            try { return services.Length == 0 ? "Yok" : string.Join(", ", services.Select(s => s.ServiceName).Order()); }
+            finally { foreach (var service in services) service.Dispose(); }
+        }
+        try
+        {
+            using var sc = new ServiceController(name);
+            return $"Gereken servisler: {ListNames(sc.ServicesDependedOn)}\nBu servise bağlı olanlar: {ListNames(sc.DependentServices)}";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        { return "Bağımlılıklar okunamadı."; }
+    }
 
     internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     internal static string Decode(byte[]? bytes) => bytes switch

@@ -86,6 +86,69 @@ public sealed class StartupTests : IDisposable
         }
     }
 
+    [Fact]
+    public void FilterCombinesSourceStateNameAndAccess()
+    {
+        var row = _store.Row;
+        var other = row with { Source = "folder" };
+        StartupEntry[] rows = [row, other, row with { Editable = false }, row with { Mode = "disabled" }];
+        Assert.Equal(row, Assert.Single(StartupSelection.Filter(rows, "  EXAMPLE ", "Run kayıtları", "Etkin", true)));
+        Assert.Equal(other, Assert.Single(StartupSelection.Filter(rows, "", "Başlangıç klasörleri", null, false)));
+        Assert.Empty(StartupSelection.Filter(rows, "unknown", null, null, false));
+        var service = row with { Source = "service", Name = "XblGameSave", Status = "Çalışıyor", Mode = "manual" };
+        Assert.Single(StartupSelection.Filter([service], "xbl", "Xbox", "Çalışıyor", true));
+        Assert.Single(StartupSelection.Filter([service], "", "Xbox", "Elle", true));
+    }
+
+    [Fact]
+    public void BatchSkipsDuplicatesAndUnchangedButKeepsDifferentSources()
+    {
+        var row = _store.Row;
+        var plan = StartupSelection.Plan([row, row, row with { Source = "folder" },
+            row with { Name = "Other", Mode = "disabled" }], "disabled");
+        Assert.Equal(2, plan.Length);
+        Assert.NotEqual(plan[0].Change.Id, plan[1].Change.Id);
+        Assert.Empty(StartupSelection.Plan([row], "enabled"));
+    }
+
+    [Fact]
+    public void BatchRejectsReadOnlyMixedOrInvalidTargets()
+    {
+        var row = _store.Row;
+        Assert.Throws<InvalidOperationException>(() => StartupSelection.Plan([row, row with { Name = "Locked", Editable = false }], "disabled"));
+        Assert.Throws<InvalidOperationException>(() => StartupSelection.Plan([row, row with { Source = "service", Mode = "manual" }], "disabled"));
+        Assert.Throws<InvalidOperationException>(() => StartupSelection.Plan([row], "manual"));
+    }
+
+    private sealed class BatchStore : IStartupStore
+    {
+        public Dictionary<string, Store> Items = new();
+        public (StartupEntry Entry, byte[]? Bytes) Read(string source, string name) => Items[name].Read(source, name);
+        public void Write(string source, string name, string mode, byte[]? bytes) => Items[name].Write(source, name, mode, bytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BatchRestoresSuccessfulChangesTogether(bool changedAfterPreview)
+    {
+        var batch = new BatchStore();
+        foreach (var name in new[] { "First", "Second", "Third" })
+            batch.Items.Add(name, new Store { Row = _store.Row with { Name = name } });
+        var journal = new JournalStore(_dir);
+        var engine = new TweakEngine(HandlerRegistry.CreateDefault().Register(new StartupEntryHandler(batch)),
+            new SystemContext(), journal) { SideEffects = false };
+        var changes = StartupSelection.Plan(batch.Items.Values.Select(x => x.Row), "disabled").Select(x => x.Change).ToArray();
+        Assert.All(engine.Apply(changes, new() { DryRun = true }).Items, x => Assert.Equal(ApplyOutcome.Planned, x.Outcome));
+        if (changedAfterPreview) batch.Items["Second"].Row = batch.Items["Second"].Row with { Fingerprint = "new" };
+        var applied = engine.Apply(changes, new());
+        Assert.Equal(changedAfterPreview, applied.HasFailures);
+        Assert.Equal(changedAfterPreview ? 2 : 3, journal.Load(applied.JournalPath!).Entries.Count);
+        Assert.Equal(changedAfterPreview ? "enabled" : "disabled", batch.Items["Second"].Row.Mode);
+        Assert.False(engine.Revert(applied.JournalPath!).HasFailures);
+        Assert.All(batch.Items.Values, x => Assert.Null(x.Bytes));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
