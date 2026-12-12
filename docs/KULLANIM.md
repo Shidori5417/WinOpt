@@ -18,7 +18,15 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 
 ## Ölçüm
 
-**Bufferbloat** için önce boşta testi çalıştırın. 10 dakika içinde bağlantıyı değiştirmeden hattınızı dolduracak bir indirme veya yükleme başlatın ve ilgili testi çalıştırın. Her aşama 1.1.1.1 adresine 20 ping gönderir. WinOpt yük oluşturmaz. Rapor, arayüzde artan trafiği doğrular ancak hattın doyduğunu garanti edemez.
+### Ağ ve bağlantı · 0.7.0
+
+- **Bağlantı kalitesi → Yerel ağ ve internet** seçiliyken **Başlat** düğmesine basın. WinOpt, 20 tur boyunca doğrulayabildiği yerel IPv4 ağ geçidine ve 1.1.1.1 adresine aynı anda ping gönderir. Uygun bir geçit bulunmazsa yalnızca internet hedefini ölçer. Yanıt gelmemesi tek başına bağlantı kesintisini göstermez. Bazı ağlar ping isteklerini filtreler.
+- **Medyan** tipik gecikmeyi, **P95** gecikmelerin yaklaşık %95’inin altında kaldığı değeri gösterir. **Jitter** için art arda yanıt alınan turların mutlak gecikme farklarının ortalaması kullanılır.
+- **Bufferbloat** için önce boşta testi çalıştırın. Bağlantıyı değiştirmeden hattınızı dolduracak bir indirme veya yükleme başlatın ve ilgili testi 10 dakika içinde tamamlayın. Her aşama 1.1.1.1 adresine 20 ping gönderir. WinOpt yük oluşturmaz. Rapor gecikme farkını milisaniye, kayıp farkını yüzde puan olarak gösterir. Trafik artışı hattın doyduğunu garanti etmez.
+- **Ağ trafiği** seçilen bağdaştırıcının son 60 örneğini ortak ölçekte gösterir. Zirveler ve aktarılan veri miktarı izleme oturumuna aittir. Bağdaştırıcı değiştiğinde, sayaç geriye gittiğinde veya listeyi yenilediğinizde sıfırlanır.
+- **DNS ve ağ testi** son 20 tamamlanan testin DNS özetini `%LOCALAPPDATA%\WinOpt\dns-history.json` içinde tutar. Geçmişe IP adresi veya bağdaştırıcı adı yazılmaz. Önceki testle medyan farkı yalnızca aynı katalog sağlayıcısı, tur sayısı ve alan adı sayısı için gösterilir. VPN veya DNS sorgularına müdahale algılandıysa fark gösterilmez. Aynı ağda aldığınız sonuçları karşılaştırın. Geçmişi bu ekrandan onay vererek silebilirsiniz.
+
+### Diğer ölçümler
 
 **Isıl kısıtlama** raporu 10 örnek alır. Intel GPU alanlarındaki sınır nedenleri sürücü desteğine bağlıdır. ACPI bölgeleri işlemci çekirdeği sıcaklığı olarak yorumlanmamalıdır.
 
