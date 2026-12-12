@@ -8,7 +8,7 @@
     <ScrollViewer>
         <StackPanel Padding="24,12,24,24" Spacing="14">
             <StackPanel>
-                <TextBlock Text="Ağ Testi" Style="{StaticResource PageTitle}" />
+                <TextBlock Text="DNS ve ağ testi" Style="{StaticResource PageTitle}" />
                 <TextBlock Opacity="0.75" TextWrapping="Wrap"
                            Text="DNS sunucularının yanıt süresini ham UDP sorgularıyla ölçer (Windows önbelleği ve hosts dosyası devre dışı), ardından modem ve internet için ping, jitter ve paket kaybını ölçer. Hiçbir ayarı değiştirmez." />
             </StackPanel>
@@ -27,6 +27,24 @@
                 <ProgressRing x:Name="Ring" IsActive="False" Width="20" Height="20" />
                 <TextBlock x:Name="ProgressText" VerticalAlignment="Center" Opacity="0.8" />
             </StackPanel>
+
+            <TextBlock x:Name="HistoryWarning" TextWrapping="Wrap" Visibility="Collapsed" />
+            <Expander Header="DNS ölçüm geçmişi" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Son 20 testin DNS özetleri yalnızca bu bilgisayarda tutulur. IP adresleri kaydedilmez."
+                               Opacity="0.75" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="History" AutomationProperties.Name="DNS ölçümü" HorizontalAlignment="Stretch"
+                                  PlaceholderText="Henüz ölçüm yok" SelectionChanged="History_Changed" />
+                        <Button Grid.Column="1" x:Name="ClearHistory" Content="Geçmişi temizle" Click="ClearHistory_Click" />
+                    </Grid>
+                    <TextBlock x:Name="HistorySummary" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                </StackPanel>
+            </Expander>
 
             <InfoBar x:Name="InterceptBar" IsOpen="False" IsClosable="False" />
             <InfoBar x:Name="VpnBar" IsOpen="False" IsClosable="False" Severity="Warning" Title="VPN bağlı" />
@@ -98,7 +116,7 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <TextBlock Text="Oyunda ani gecikme sıçramaları (bufferbloat) için asıl çözüm modemde SQM / Smart Queue ayarıdır; bilgisayar tarafında çözülemez."
+                    <TextBlock Text="Gecikme özellikle indirme veya yükleme sırasında artıyorsa Bağlantı kalitesi bölümündeki Bufferbloat testlerini deneyin."
                                FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>

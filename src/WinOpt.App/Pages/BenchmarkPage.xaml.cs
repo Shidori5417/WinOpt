@@ -29,7 +29,46 @@ public sealed partial class BenchmarkPage : Page
     private CancellationTokenSource? _cts;
     private string? _recommendedTweak;
 
-    public BenchmarkPage() => InitializeComponent();
+    private readonly DnsHistory _history = new();
+    private DnsRun[] _runs = [];
+
+    public BenchmarkPage()
+    {
+        InitializeComponent();
+        Unloaded += (_, _) => _cts?.Cancel();
+        try { SetHistory(_history.Read()); }
+        catch (Exception ex) { WarnHistory("DNS geçmişi okunamadı. " + ex.Message); }
+    }
+
+    private void SetHistory(DnsRun[] runs)
+    {
+        HistoryWarning.Visibility = Visibility.Collapsed;
+        _runs = runs;
+        History.ItemsSource = runs;
+        History.SelectedIndex = runs.Length == 0 ? -1 : 0;
+        History.IsEnabled = ClearHistory.IsEnabled = runs.Length > 0;
+        if (runs.Length == 0) HistorySummary.Text = "";
+    }
+
+    private void WarnHistory(string message)
+    {
+        HistoryWarning.Text = message;
+        HistoryWarning.Visibility = Visibility.Visible;
+        ClearHistory.IsEnabled = true;
+    }
+
+    private void History_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (History.SelectedItem is DnsRun selected)
+            HistorySummary.Text = selected.Describe(_runs.ElementAtOrDefault(History.SelectedIndex + 1));
+    }
+
+    private async void ClearHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await App.Window!.ConfirmAsync("DNS geçmişini temizle", "Kaydedilen tüm DNS ölçümleri kalıcı olarak silinecek.", null, "Sil")) return;
+        try { _history.Clear(); SetHistory([]); }
+        catch (Exception ex) { WarnHistory("DNS geçmişi silinemedi. " + ex.Message); }
+    }
 
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
@@ -52,10 +91,13 @@ public sealed partial class BenchmarkPage : Page
                 Rounds = rounds,
                 Ping = ping,
                 Cancellation = ct,
-                Progress = m => dq.TryEnqueue(() => ProgressText.Text = m),
+                Progress = m => dq.TryEnqueue(() => { if (_cts?.Token == ct) ProgressText.Text = m; }),
             }));
+            ct.ThrowIfCancellationRequested();
             Show(report);
             ProgressText.Text = $"Bitti · {report.StartedAt:HH:mm}";
+            try { SetHistory(_history.Add(report)); }
+            catch (Exception ex) { WarnHistory("Ölçüm tamamlandı ancak DNS geçmişi kaydedilemedi. " + ex.Message); }
         }
         catch (OperationCanceledException) { ProgressText.Text = "İptal edildi."; }
         catch (Exception ex)
