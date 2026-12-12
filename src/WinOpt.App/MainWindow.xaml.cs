@@ -12,6 +12,12 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        try
+        {
+            if (File.Exists(ThemePath) && Enum.TryParse<ElementTheme>(File.ReadAllText(ThemePath), out var theme) && Enum.IsDefined(theme))
+                Shell.RequestedTheme = theme;
+        }
+        catch (Exception ex) { Services.Log(ex.Message); }
         Title = "WinOpt";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
@@ -40,15 +46,62 @@ public sealed partial class MainWindow : Window
     {
         PendingSelection = select;
         var item = Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == tag);
-        if (item is not null) Nav.SelectedItem = item;
+        if (item != null && ReferenceEquals(item, Nav.SelectedItem) && select != null) OpenPage(tag);
+        else if (item is not null) Nav.SelectedItem = item;
+    }
+
+    private static readonly string ThemePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt", "theme.txt");
+    public ElementTheme Theme
+    {
+        get => Shell.RequestedTheme;
+        set
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ThemePath)!);
+            File.WriteAllText(ThemePath, value.ToString());
+            Shell.RequestedTheme = value;
+        }
+    }
+
+    private sealed record Destination(string Title, string Tag, string? Selection = null)
+    {
+        public override string ToString() => Title;
+    }
+
+    private void Finder_Changed(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+        var q = sender.Text.Trim();
+        if (q.Length == 0) { sender.ItemsSource = null; return; }
+        var pages = Nav.MenuItems.Concat(Nav.FooterMenuItems).OfType<NavigationViewItem>()
+            .Select(i => new Destination(i.Content.ToString()!, (string)i.Tag));
+        var tweaks = Services.Tweaks.AllTweaks.Select(t => new Destination(t.Title, "tweaks:" + t.CatalogId, t.Id));
+        sender.ItemsSource = pages.Concat(tweaks).Where(x => x.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+            || x.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || (x.Selection ?? x.Tag).Contains(q, StringComparison.OrdinalIgnoreCase))
+            .Take(12).ToArray();
+    }
+
+    private void Finder_Submitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        var target = args.ChosenSuggestion as Destination ?? (sender.ItemsSource as Destination[])?.FirstOrDefault();
+        if (target == null) return;
+        sender.Text = "";
+        sender.ItemsSource = null;
+        NavigateTo(target.Tag, target.Selection);
+        if (Nav.DisplayMode != NavigationViewDisplayMode.Expanded) Nav.IsPaneOpen = false;
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (args.SelectedItem is not NavigationViewItem { Tag: string tag }) return;
+        OpenPage(tag);
+    }
+
+    private void OpenPage(string tag)
+    {
         var (page, param) = tag switch
         {
             "overview" => (typeof(OverviewPage), (object?)null),
+            "appearance" => (typeof(AppearancePage), null),
             "hardware" => (typeof(HardwarePage), null),
             "monitor" => (typeof(MonitorPage), null),
             "health" => (typeof(HealthPage), null),
