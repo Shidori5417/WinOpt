@@ -2,6 +2,7 @@
     <ScrollViewer>
         <StackPanel Padding="24,12,24,16" Spacing="14">
             <TextBlock Text="Oyun ölçümü" Style="{StaticResource PageTitle}"/>
+            <HyperlinkButton Content="Windows grafik tercihlerini aç" NavigateUri="ms-settings:display-advancedgraphics"/>
             <TextBlock Text="Açık oyunu seçin ve ölçüm başladığında oyuna dönün. Karşılaştırma için aynı sahneyi aynı ayarlarda tekrar ölçün." TextWrapping="Wrap"/>
             <ComboBox x:Name="Targets" HorizontalAlignment="Stretch" AutomationProperties.Name="Açık pencereler" PlaceholderText="İşlem seçin"/>
             <StackPanel Orientation="Horizontal" Spacing="8">
