@@ -32,6 +32,13 @@ public sealed record PerformanceSample(double Cpu, double UsedGiB, double TotalG
         return 100d * (total - idle) / total;
     }
 
+    public static (double Used, double Total) Memory()
+    {
+        var info = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        if (!GlobalMemoryStatusEx(ref info) || info.Total == 0) throw new Win32Exception();
+        return ((info.Total - info.Available) / 1073741824d, info.Total / 1073741824d);
+    }
+
     public static Task<PerformanceSample> MeasureAsync(CancellationToken token = default) => SampleAsync(5, token);
 
     internal static async Task<PerformanceSample> SampleAsync(int seconds, CancellationToken token)

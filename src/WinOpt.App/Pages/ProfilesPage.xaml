@@ -3,7 +3,16 @@
     <Grid Padding="24,12,24,16" RowSpacing="12">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock Text="Optimizasyon profilleri" Style="{StaticResource PageTitle}"/>
-        <TextBlock Grid.Row="1" x:Name="Tip" TextWrapping="Wrap"/>
+        <StackPanel Grid.Row="1" Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="Purpose" SelectedIndex="0" AutomationProperties.Name="Kullanım amacı">
+                    <x:String>Genel kullanım</x:String><x:String>Oyun</x:String><x:String>Geliştirme</x:String><x:String>Gizlilik</x:String>
+                </ComboBox>
+                <Button Content="Analiz et" Click="Analyze_Click" x:Name="Analyze"/>
+                <Button Content="Öneriyi incele" Click="Inspect_Click" x:Name="Inspect" IsEnabled="False"/>
+            </StackPanel>
+            <TextBlock x:Name="Tip" TextWrapping="Wrap"/>
+        </StackPanel>
         <StackPanel Grid.Row="2" Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <ComboBox x:Name="Choices" Width="210" AutomationProperties.Name="Profil" SelectionChanged="Choice_Changed"/>

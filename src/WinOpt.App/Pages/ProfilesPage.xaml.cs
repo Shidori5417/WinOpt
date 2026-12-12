@@ -19,16 +19,28 @@ public sealed partial class ProfilesPage : Page
         Choices.SelectedIndex = 0;
     }
 
-    protected override async void OnNavigatedTo(NavigationEventArgs e)
+    private Advice? _advice;
+    protected override void OnNavigatedTo(NavigationEventArgs e)
     {
+        Purpose.SelectionChanged += (_, _) => Inspect.IsEnabled = false;
+        Analyze_Click(Analyze, new RoutedEventArgs());
+    }
+
+    private void Inspect_Click(object sender, RoutedEventArgs e) => Choices.SelectedItem = _advice?.Profile;
+
+    private async void Analyze_Click(object sender, RoutedEventArgs e)
+    {
+        Analyze.IsEnabled = Purpose.IsEnabled = Inspect.IsEnabled = false;
+        Tip.Text = "Donanım inceleniyor…";
         try
         {
-            var battery = await Task.Run(() => Services.Context.CheckCondition("hasBattery"));
-            var memory = (await PerformanceSample.MeasureAsync()).TotalGiB;
-            var suggestion = OptimizationProfiles.Recommend(battery, memory);
-            Tip.Text = $"{memory:N1} GiB RAM • {(battery ? "Pil algılandı" : "Pil algılanmadı")} • Önerilen profil: {suggestion.Title}. Seçim size ait.";
+            var purpose = (string)Purpose.SelectedItem;
+            _advice = await Task.Run(() => Advice.Read(Services.Context.CheckCondition("hasBattery"), purpose));
+            Tip.Text = _advice.Summary;
+            Inspect.IsEnabled = true;
         }
-        catch { Tip.Text = "Donanım önerisi alınamadı. Elle seçim yapabilirsiniz."; }
+        catch (Exception ex) { Tip.Text = ex.Message; }
+        finally { Analyze.IsEnabled = Purpose.IsEnabled = true; }
     }
 
     private void Choice_Changed(object sender, SelectionChangedEventArgs e)
