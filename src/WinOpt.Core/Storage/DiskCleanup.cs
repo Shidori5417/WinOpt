@@ -163,10 +163,11 @@ public sealed partial class DiskCleanup
         CreateFileW(@"\\?\" + path, delete ? 0x10080u : 0x80u, delete ? 0u : 7u,
             IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
 
-    private static CleanupFile? Inspect(SafeFileHandle handle, string path, string group, DateTime cutoff)
+    private static CleanupFile? Inspect(SafeFileHandle handle, string path, string group, DateTime cutoff, bool analysis = false)
     {
         if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info) || info.Links != 1 ||
-            (info.Attributes & (Excluded | FileAttributes.ReadOnly | FileAttributes.Directory)) != 0) return null;
+            (info.Attributes & (Excluded | FileAttributes.Directory)) != 0 ||
+            (!analysis && info.Attributes.HasFlag(FileAttributes.ReadOnly))) return null;
         var modified = DateTime.FromFileTimeUtc(info.Modified);
         if (modified >= cutoff || DateTime.FromFileTimeUtc(info.Created) >= cutoff) return null;
         var buffer = new char[path.Length + 5];

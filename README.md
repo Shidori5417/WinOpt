@@ -11,6 +11,11 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - Uygulama öncesinde değişiklikleri listeler ve geri alma kaydı tutar.
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
 - Debloat, mevcut hesaba kayıtlı isteğe bağlı Windows uygulamalarını tarar.
+- **Disk analizi** ekranında yerel sabit sürücüdeki bir klasörü seçin veya tam yolunu yazın. **Analiz et** ile salt okunur tarama başlatın. **Durdur** ile iptal edebilirsiniz.
+  - **Klasör boyutu haritası** her alt klasörün toplam dosya boyutunu ve yüzdesini gösterir. Satıra tıklayarak alt klasörlere inebilir, **Üst klasör** ile geri çıkabilirsiniz. Doğrudan bu klasördeki dosyalar ayrı gösterilir.
+  - **Büyük dosyalar** boyuta göre azalan sıradadır. Eşik varsayılan olarak 100 MiB’dir. Tümü, 1 MiB, 500 MiB ve 1 GiB seçenekleri de vardır. Eşik haritayı etkilemez.
+  - **Yinelenenleri bul** seçeneğini tarama öncesinde işaretleyin. Aynı boyuttaki boş olmayan dosyalar SHA-256 ile yerel olarak karşılaştırılır. Birden çok sabit bağlantısı olan dosyalar karşılaştırılmaz. Fazladan boyut her grupta bir kopya tutulduğu varsayılarak hesaplanır. Otomatik silme yapılmaz.
+  - Bağlantı noktaları, sistem, çevrimdışı ve şifreli öğeler atlanır. Boyutlar dosya uzunluklarıdır. Sıkıştırılmış dosyalar ve sabit bağlantılar nedeniyle diskte kullanılan fiziksel alan farklı olabilir.
 - Depolama, sabit sürücülerin kapasitesini ve boş alanını gösterir. Varsayılan temizlik yalnızca mevcut hesabın `%LOCALAPPDATA%` altındaki Temp, CrashDumps (yalnızca .dmp) ve D3DSCache klasörlerini kapsar. Hem oluşturulma hem son değiştirilme tarihi seçilen 7, 14 (varsayılan) veya 30 günlük eşikten eski dosyalar listelenir.
 - **Tarayıcı önbelleklerini dahil et** seçeneği Chrome, Edge, Brave, Firefox ve Zen'in standart yerel profillerindeki tanınan HTTP önbellek dosyalarını aynı yaş sınırıyla tarar. Temizliğin başlangıcında açık görünen tarayıcılar atlanır. Çerezler, parolalar ve oturumlar hedeflenmez.
 - **Temizlik geçmişi** sonuçları `%LOCALAPPDATA%\WinOpt\CleanupHistory` altında saklar. Tarih, yaş filtresi, kategoriler, silinen dosya sayısı ve boyutu ile atlanan dosya sayısı kaydedilir. Geçmişten dosya kurtarılamaz.

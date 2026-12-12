@@ -59,6 +59,9 @@
                 <NavigationViewItem Content="Depolama" Tag="storage">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xEDA2;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Disk analizi" Tag="analysis">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader Content="Uygulamalar" />
                 <NavigationViewItem Content="Başlangıç" Tag="startup">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE768;" /></NavigationViewItem.Icon>
