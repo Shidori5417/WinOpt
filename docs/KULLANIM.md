@@ -12,9 +12,17 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - **Sistem sağlığı** ekranında önce bulguları okuyun. DISM ve SFC işlemleri yönetici izni ister. **Güvenlik merkezi** güvenlik bileşenlerinin durumunu gösterir.
 - **Sürücüler** ekranında sürücüleri inceleyebilir ve seçtiğiniz OEM paketlerini dışa aktarabilirsiniz. **Ağ trafiği** ekranında bağdaştırıcı bilgilerini JSON olarak dışa aktarabilirsiniz.
 
+## Sürücü güncelleme
+
+**Sürücüler → Windows Update sürücüleri** altında elle arama yapabilir veya sayfa açıldığında taramayı etkinleştirebilirsiniz. Uygun paketi seçip yönetici olarak onaylayın. WinOpt teklifin kimliğini ve revizyonunu yeniden doğrular. Etkileşim veya lisans onayı isteyen paketler için Windows Update’i kullanın. Sürücü kurulumu Geri Al kapsamı dışındadır. Windows otomatik yeniden başlatılmaz.
+
 ## Ölçüm
 
-**Ölçüm merkezi** menüsünden bir rapor seçin. Ağ testleri yalnızca Başlat düğmesiyle Cloudflare hedefine 12 ping gönderir. UDP çıkışı ICMP rotasının kanıtı değildir. Sistem günlüğü, disk sayaçları ve güç istekleri izin veya donanım desteği gerektirebilir.
+**Bufferbloat** için önce boşta testi çalıştırın. 10 dakika içinde bağlantıyı değiştirmeden hattınızı dolduracak bir indirme veya yükleme başlatın ve ilgili testi çalıştırın. Her aşama 1.1.1.1 adresine 20 ping gönderir. WinOpt yük oluşturmaz. Rapor, arayüzde artan trafiği doğrular ancak hattın doyduğunu garanti edemez.
+
+**Isıl kısıtlama** raporu 10 örnek alır. Intel GPU alanlarındaki sınır nedenleri sürücü desteğine bağlıdır. ACPI bölgeleri işlemci çekirdeği sıcaklığı olarak yorumlanmamalıdır.
+
+**Ölçüm merkezi** menüsünden bir rapor seçin. IPv4 ve IPv6 çıkış testleri yalnızca Başlat düğmesiyle Cloudflare hedefine 12 ping gönderir. UDP çıkışı ICMP rotasının kanıtı değildir. Sistem günlüğü, disk sayaçları ve güç istekleri izin veya donanım desteği gerektirebilir.
 
 **Önce / sonra** testi 15 saniye sürer. Aynı iş yükü ve güç planıyla tekrarlayın. En yeni iki ölçüm karşılaştırılır. Son 20 kayıt `%LOCALAPPDATA%\WinOpt\measurements.json` içinde tutulur. Örnek aralığı basit bir değişkenlik göstergesidir. FPS ölçümü için Oyun ölçümü sayfasını kullanın.
 

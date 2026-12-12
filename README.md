@@ -10,7 +10,17 @@
 2. Arşivin **tamamını** bir klasöre çıkarın ve `WinOpt.exe` dosyasını açın. Kurulum gerekmez.
 3. **Genel bakış** ekranından başlayın. İlk değişiklikten önce **Kurtarma merkezi** üzerinden desteklenen ayarları yedekleyin.
 
-## 0.2 sürümünde yeni
+## Komutla açma
+
+ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasörü kullanıcı PATH’ine eklenir. Yeni bir terminalde veya **Win + R** penceresinde `winopt` yazın. Kaydı **Görünüm ve sürüm** bölümünden kaldırabilirsiniz.
+
+## 0.3 sürümünde yeni
+
+- **Oyun analizi** desteklenen Intel sürücülerinden Resizable BAR durumunu okur.
+- **Ölçüm merkezi** GPU ve sistemdeki ısıl sınırları gösterir. Bufferbloat testi indirme ve yükleme sırasındaki gecikmeyi karşılaştırır.
+- **Sürücüler** Windows Update tekliflerini tarar. Seçili sürücü onayınızla indirilir ve kurulur.
+
+## Temel özellikler
 
 - **Ölçüm merkezi** ile aynı iş yükünü değişiklikten önce ve sonra ölçün. CPU, bellek, SSD, açılış, ağ ve uyku raporlarını inceleyin.
 - **Profiller** bölümünde amacınıza ve donanımınıza göre öneri alın.
