@@ -16,6 +16,8 @@ public sealed class JournalFile
     public string WindowsBuild { get; set; } = "";
     public string User { get; set; } = Environment.UserName;
     public List<JournalEntry> Entries { get; set; } = new();
+    // Only Entries are pending. Keep completed snapshots for the archive, never replay them.
+    public List<JournalEntry> RevertedEntries { get; set; } = new();
 }
 
 public sealed class JournalEntry
@@ -43,20 +45,32 @@ public sealed class JournalStore
     {
         System.IO.Directory.CreateDirectory(Directory);
         var safe = string.Concat(label.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
-        var path = Path.Combine(Directory, $"{safe}-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-        for (var i = 2; File.Exists(path); i++) path = Path.Combine(Directory, $"{safe}-{DateTime.Now:yyyyMMdd-HHmmss}-{i}.json");
-        return path;
+        return Path.Combine(Directory, $"{safe}-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
     }
 
     public void Save(string path, JournalFile journal)
     {
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(journal, CatalogJson.Options));
-        File.Move(tmp, path, true);
+        var tmp = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, journal, CatalogJson.Options);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(tmp, path, true);
+        }
+        finally { File.Delete(tmp); }
     }
 
-    public JournalFile Load(string path) =>
-        JsonSerializer.Deserialize<JournalFile>(File.ReadAllText(path), CatalogJson.Options) ?? throw new InvalidDataException("Boş journal");
+    public JournalFile Load(string path)
+    {
+        var journal = JsonSerializer.Deserialize<JournalFile>(File.ReadAllText(path), CatalogJson.Options);
+        if (journal is not { Format: 1, Entries: not null, RevertedEntries: not null } ||
+            journal.Entries.Any(e => e?.Action == null))
+            throw new InvalidDataException("Geri alma kaydı geçersiz veya sürümü desteklenmiyor.");
+        return journal;
+    }
 
     /// <summary>Geri alinmamis journal'lar, en yeniden eskiye.</summary>
     public IEnumerable<FileInfo> ListActive(string? labelPrefix = null)
@@ -67,5 +81,10 @@ public sealed class JournalStore
             .OrderByDescending(f => f.LastWriteTimeUtc);
     }
 
-    public void MarkReverted(string path) => File.Move(path, path + ".reverted", true);
+    public void MarkReverted(string path)
+    {
+        var archive = path + ".reverted";
+        if (File.Exists(archive)) archive = $"{path}.{Guid.NewGuid():N}.reverted";
+        File.Move(path, archive);
+    }
 }

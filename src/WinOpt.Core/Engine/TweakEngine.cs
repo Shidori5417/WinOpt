@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using WinOpt.Core.Catalog;
+using WinOpt.Core.Handlers;
 using WinOpt.Core.Platform;
 
 namespace WinOpt.Core.Engine;
@@ -163,25 +164,39 @@ public sealed class TweakEngine
         var journal = _journals.Load(journalPath);
         var result = new RevertResult { JournalPath = journalPath };
 
-        foreach (var e in Enumerable.Reverse(journal.Entries))
+        for (int index = journal.Entries.Count - 1; index >= 0; index--)
         {
+            var e = journal.Entries[index];
             try
             {
                 var type = J.Req(e.Action, "type");
+                if (e.Before is not JsonObject { Count: > 0 })
+                    throw new InvalidDataException("Önceki durum eksik. Değer korunuyor.");
+                if (type is "registry" or "gpuPreference" &&
+                    (e.Before["exists"] is not JsonValue flag || !flag.TryGetValue<bool>(out var exists) ||
+                     exists && (e.Before["kind"] == null || e.Before["value"] == null)))
+                    throw new InvalidDataException("Önceki kayıt defteri değeri eksik. Değer korunuyor.");
                 var handler = _handlers.Get(type);
-                var current = handler.Detect(new ActionInstance
+                var instance = new ActionInstance
                 {
-                    Action = e.Action, Key = e.Key, Label = e.Label, ActionIndex = 0, Type = type, TweakId = e.TweakId
-                }, _ctx);
-                if (current.State != DetectState.NotApplicable && JsonNode.DeepEquals(current.Before, e.Before))
+                    Action = (JsonObject)e.Action.DeepClone(), Key = e.Key, Label = e.Label, ActionIndex = 0, Type = type, TweakId = e.TweakId
+                };
+                var current = handler.Detect(instance, _ctx);
+                if (!IsRestored(type, current, e.Before))
                 {
-                    result.Items.Add(new RevertItemResult(e.TweakId, e.Label, true));
-                    continue;
+                    if (current.State != DetectState.Applied)
+                        throw new InvalidOperationException("Değer değişti veya okunamıyor. Üzerine yazılmadı.");
+                    if (type == "dnsServers" && J.List(e.Action, "ipv6").Count == 0 &&
+                        !SameServers(current.Before, e.Before, "staticV6"))
+                        throw new InvalidOperationException("IPv6 DNS ayarı sonradan değişti. Üzerine yazılmadı.");
+                    handler.Revert(e.Action, e.Before, _ctx);
+                    result.RefreshKinds.Add(e.Refresh);
+                    if (!IsRestored(type, handler.Detect(instance, _ctx), e.Before))
+                        throw new InvalidOperationException("Geri alma doğrulanamadı. Kayıt yeniden denenebilir.");
                 }
-                if (current.State != DetectState.Applied)
-                    throw new InvalidOperationException("Değer değişti veya okunamıyor. Üzerine yazılmadı.");
-                handler.Revert(e.Action, e.Before, _ctx);
-                result.RefreshKinds.Add(e.Refresh);
+                journal.Entries.RemoveAt(index);
+                journal.RevertedEntries.Add(e);
+                _journals.Save(journalPath, journal);
                 result.Items.Add(new RevertItemResult(e.TweakId, e.Label, true));
             }
             catch (Exception ex)
@@ -195,6 +210,24 @@ public sealed class TweakEngine
         if (!result.HasFailures) _journals.MarkReverted(journalPath);
         return result;
     }
+
+    private static bool IsRestored(string type, DetectResult current, JsonNode before)
+    {
+        if (current.State == DetectState.NotApplicable || current.Before == null) return false;
+        // Other values can legitimately keep the parent registry key alive.
+        if (type is "registry" or "gpuPreference" &&
+            !J.Bool(before, "exists", true) && !J.Bool(current.Before, "exists", true)) return true;
+        // Running state may change independently of a service's startup mode.
+        if (type == "service" && J.Str(before, "startup") is string startup)
+            return startup == J.Str(current.Before, "startup");
+        if (type == "dnsServers")
+            return SameServers(current.Before, before, "staticV4") && SameServers(current.Before, before, "staticV6");
+        return JsonNode.DeepEquals(current.Before, before);
+    }
+
+    private static bool SameServers(JsonNode? current, JsonNode before, string family) =>
+        J.Str(current, family) is string actual && J.Str(before, family) is string expected &&
+        DnsServersHandler.Split(actual).SequenceEqual(DnsServersHandler.Split(expected), StringComparer.OrdinalIgnoreCase);
 
     // ------------------------------------------------------------------ yan etkiler
     private void FinishSideEffects(HashSet<string> kinds, bool restartExplorer, List<string> notes)
