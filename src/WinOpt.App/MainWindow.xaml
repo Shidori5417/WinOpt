@@ -43,6 +43,9 @@
                 <NavigationViewItem Content="Sistem sağlığı" Tag="health">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Güvenlik merkezi" Tag="security">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xEA18;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader Content="Ayarlar" />
                 <NavigationViewItem Content="Gizlilik" Tag="tweaks:gizlilik">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE72E;" /></NavigationViewItem.Icon>
