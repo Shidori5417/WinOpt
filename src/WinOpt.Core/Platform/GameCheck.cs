@@ -23,7 +23,7 @@ public static class GameCheck
                 if (gpu["CurrentRefreshRate"] is uint hz && hz > 1)
                     rows.Add($"{gpu["CurrentHorizontalResolution"]} × {gpu["CurrentVerticalResolution"]}   •   {hz} Hz   •   {1000d / hz:N2} ms / yenileme");
                 if (gpu["Name"]?.ToString()?.Contains("Arc", StringComparison.OrdinalIgnoreCase) == true)
-                    rows.Add("Resizable BAR • Intel DSA ile doğrulayın. Windows bellek aralıklarından karar verilmedi.");
+                    rows.Add(IntelPci.Read());
             }
         }
         object? User(string path, string name) => Registry.GetValue(@"HKEY_CURRENT_USER\" + path, name, null);
