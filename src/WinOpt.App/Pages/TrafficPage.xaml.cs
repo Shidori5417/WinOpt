@@ -2,7 +2,9 @@ using System.Net.NetworkInformation;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using Windows.Foundation;
 using WinOpt.Core.Network;
 using WinOpt.Core.Storage;
 
@@ -13,9 +15,14 @@ public sealed partial class TrafficPage : Page
     private NetworkInterface[] _adapters = [];
     private AdapterSnapshot? _snapshot;
     private CancellationTokenSource? _source;
+    private TrafficHistory? _history;
     public TrafficPage() => InitializeComponent();
     protected override void OnNavigatedTo(NavigationEventArgs e) => Refresh();
-    protected override void OnNavigatedFrom(NavigationEventArgs e) => _source?.Cancel();
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        _source?.Cancel();
+        _history = null;
+    }
     private void Refresh_Click(object sender, RoutedEventArgs e) => Refresh();
     private void Benchmark_Click(object sender, RoutedEventArgs e) => App.Window!.NavigateTo("bench");
     private void Network_Click(object sender, RoutedEventArgs e) => App.Window!.NavigateTo("tweaks:ag");
@@ -38,8 +45,12 @@ public sealed partial class TrafficPage : Page
     private async void Adapter_Changed(object sender, SelectionChangedEventArgs e)
     {
         _source?.Cancel();
+        _snapshot = null;
+        _history = null;
+        DrawCharts();
         Save.IsEnabled = false;
-        Status.Text = Down.Text = Up.Text = Details.Text = Totals.Text = "";
+        Status.Text = Details.Text = Totals.Text = "";
+        Down.Text = Up.Text = "—";
         if (_adapters.ElementAtOrDefault(Adapters.SelectedIndex) is not { } adapter) return;
         using var source = new CancellationTokenSource();
         _source = source;
@@ -48,26 +59,53 @@ public sealed partial class TrafficPage : Page
             _snapshot = AdapterSnapshot.From(adapter);
             Details.Text = _snapshot.ToString();
             Save.IsEnabled = true;
-            var first = Traffic.Read(adapter);
-            var last = first;
+            var history = _history = new TrafficHistory(Traffic.Read(adapter));
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             while (await timer.WaitForNextTickAsync(source.Token))
             {
                 if (source.IsCancellationRequested) break;
-                var now = Traffic.Read(adapter);
-                if (now.Rate(last) is { } rate)
+                if (history.Add(Traffic.Read(adapter)) is { } rate)
                 {
                     Down.Text = $"{rate.Down:N2} Mbit/sn";
                     Up.Text = $"{rate.Up:N2} Mbit/sn";
                 }
-                else { first = now; Down.Text = Up.Text = "—"; }
-                Totals.Text = $"İzleme boyunca alınan {DiskCleanup.Size(now.Received - first.Received)} • Gönderilen {DiskCleanup.Size(now.Sent - first.Sent)}";
-                last = now;
+                else Down.Text = Up.Text = "—";
+                DrawCharts();
+                Totals.Text = $"İzleme boyunca alınan {DiskCleanup.Size(history.Received)} • Gönderilen {DiskCleanup.Size(history.Sent)}";
             }
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }
         catch (Exception ex) { Status.Text = ex.Message; }
         finally { if (_source == source) _source = null; }
+    }
+
+    private void Chart_SizeChanged(object sender, SizeChangedEventArgs e) => DrawCharts();
+
+    private void DrawCharts()
+    {
+        var down = new PointCollection();
+        var up = new PointCollection();
+        if (_history is { Rates.Count: > 0 } history)
+        {
+            var scale = history.Scale;
+            int count = history.Rates.Count;
+            ChartScale.Text = $"Son {count} ölçüm • Ortak ölçek 0–{scale:N2} Mbit/sn";
+            DownPeak.Text = $"Oturum zirvesi  {history.Peak.Down:N2} Mbit/sn";
+            UpPeak.Text = $"Oturum zirvesi  {history.Peak.Up:N2} Mbit/sn";
+            int i = 0;
+            foreach (var rate in history.Rates)
+            {
+                double x = count == 1 ? 1 : (double)i++ / (count - 1);
+                Point Plot(Canvas chart, double speed) => new(
+                    2 + Math.Max(0, chart.ActualWidth - 4) * x,
+                    2 + Math.Max(0, chart.ActualHeight - 4) * (1 - speed / scale));
+                down.Add(Plot(DownChart, rate.Down));
+                up.Add(Plot(UpChart, rate.Up));
+            }
+        }
+        else ChartScale.Text = DownPeak.Text = UpPeak.Text = "";
+        DownLine.Points = down;
+        UpLine.Points = up;
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)

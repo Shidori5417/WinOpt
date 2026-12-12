@@ -12,13 +12,22 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Border Style="{StaticResource Card}"><StackPanel Spacing="6">
                     <TextBlock Text="İndirme" Opacity=".75"/>
-                    <TextBlock x:Name="Down" Style="{ThemeResource SubtitleTextBlockStyle}"/>
+                    <TextBlock x:Name="Down" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
+                    <Canvas x:Name="DownChart" Height="74" SizeChanged="Chart_SizeChanged">
+                        <Polyline x:Name="DownLine" Stroke="#3096F5" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                    <TextBlock x:Name="DownPeak" TextWrapping="Wrap"/>
                 </StackPanel></Border>
                 <Border Grid.Column="1" Style="{StaticResource Card}"><StackPanel Spacing="6">
                     <TextBlock Text="Yükleme" Opacity=".75"/>
-                    <TextBlock x:Name="Up" Style="{ThemeResource SubtitleTextBlockStyle}"/>
+                    <TextBlock x:Name="Up" Style="{ThemeResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
+                    <Canvas x:Name="UpChart" Height="74" SizeChanged="Chart_SizeChanged">
+                        <Polyline x:Name="UpLine" Stroke="#11A783" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Canvas>
+                    <TextBlock x:Name="UpPeak" TextWrapping="Wrap"/>
                 </StackPanel></Border>
             </Grid>
+            <TextBlock x:Name="ChartScale" Opacity=".75" TextWrapping="Wrap"/>
             <TextBlock x:Name="Totals" TextWrapping="Wrap"/>
             <Border Style="{StaticResource Card}"><TextBlock x:Name="Details" TextWrapping="Wrap" IsTextSelectionEnabled="True"/></Border>
             <StackPanel Orientation="Horizontal" Spacing="8">
