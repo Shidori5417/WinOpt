@@ -2,6 +2,7 @@ using System.Text;
 using WinOpt.Core.Catalog;
 using WinOpt.Core.Engine;
 using WinOpt.Core.Apps;
+using WinOpt.Core.Storage;
 
 namespace WinOpt.Cli;
 
@@ -19,6 +20,7 @@ internal static class Program
           winopt journals
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
+          winopt storage [--details]   Diskler ve 14 günden eski dosyalar (salt okunur)
           winopt startup  [--only ad1,ad2] [--details]   Başlangıç uygulamalarını listele
           winopt services [--only ad1,ad2] [--details]   Servisleri ve bağımlılıklarını listele
           winopt debloat [--only paketAdı,...]   Salt okunur tarama ve kaldırma önizlemesi
@@ -42,6 +44,18 @@ internal static class Program
         try
         {
             var opts = Options.Parse(args);
+            if (opts.Command == "storage")
+            {
+                foreach (var drive in DiskCleanup.Volumes()) Console.WriteLine(drive.Summary);
+                var scan = new DiskCleanup().Scan();
+                foreach (var group in scan.Files.GroupBy(x => x.Group))
+                {
+                    Console.WriteLine($"{group.Key} • {group.Count()} dosya • {DiskCleanup.Size(group.Sum(x => x.Length))}");
+                    if (opts.Details) foreach (var file in group) Console.WriteLine($"  {file}");
+                }
+                Console.WriteLine($"14 günden eski {scan.Files.Length} dosya • {DiskCleanup.Size(scan.Files.Sum(x => x.Length))} • {scan.Skipped} öğe atlandı • Salt okunur tarama");
+                return 0;
+            }
             if (opts.Command is "startup" or "services")
             {
                 try

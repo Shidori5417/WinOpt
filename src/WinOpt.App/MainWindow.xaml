@@ -56,6 +56,9 @@
                 <NavigationViewItem Content="Ağ Testi" Tag="bench">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xEC4A;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Depolama" Tag="storage">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xEDA2;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader Content="Uygulamalar" />
                 <NavigationViewItem Content="Başlangıç" Tag="startup">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE768;" /></NavigationViewItem.Icon>

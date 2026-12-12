@@ -11,6 +11,8 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - Uygulama öncesinde değişiklikleri listeler ve geri alma kaydı tutar.
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
 - Debloat, mevcut hesaba kayıtlı isteğe bağlı Windows uygulamalarını tarar.
+- Depolama, sabit sürücülerin kapasitesini ve boş alanını gösterir. Temizlik yalnızca mevcut hesabın `%LOCALAPPDATA%` altındaki Temp, CrashDumps (yalnızca .dmp) ve D3DSCache klasörlerini kapsar. Hem oluşturulma hem son değiştirilme tarihi seçilen 7, 14 (varsayılan) veya 30 günlük eşikten eski dosyalar listelenir.
+- Dosyaları tek tek veya kategoriye göre seçip **Önizle** ile inceleyin. Onay ekranı ilk 100 yolu ve tüm seçimin toplamını gösterir. **Kalıcı olarak sil** tüm seçimi işler. Silme Geri Dönüşüm Kutusu'nu atlar ve geri alınamaz. Kilitli, değişmiş veya erişilemeyen dosyalar atlanır. Gösterilen boyut, diskte açılacak alanın kesin ölçümü değildir.
 - Başlangıç, Run kayıtlarını ve başlangıç klasörlerini listeler. Kendi hesabınızda desteklenen kayıtları etkinleştirebilir veya devre dışı bırakabilirsiniz. Komutlar ve dosyalar silinmez. Ortak kayıtlar ve bilinmeyen durumlar salt okunurdur. Diğer uygulamalar için Windows başlangıç ayarları bağlantısını kullanın.
 - Servisler, Windows servislerinin durumunu ve başlangıç türünü gösterir. Katalogdaki 25 isteğe bağlı servisten sisteminizde bulunanlar için yönetici yetkisiyle otomatik, gecikmeli otomatik, elle veya devre dışı seçilebilir. Servisler anında başlatılmaz veya durdurulmaz.
 - Her iki sayfada grup ve duruma göre filtreleyin. Birkaç satırı işaretleyin veya **Düzenlenebilirleri seç** ile görünen düzenlenebilir kayıtları seçin. Filtre değiştiğinde seçim temizlenir. Zaten hedef durumda olanlar atlanır.
@@ -39,6 +41,8 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 .\winopt.cmd measure
 .\winopt.cmd debloat
 .\winopt.cmd startup
+.\winopt.cmd storage
+.\winopt.cmd storage --details
 .\winopt.cmd services
 .\winopt.cmd services --only WSearch,Spooler --details
 .\winopt.cmd startup --only Steam --details
