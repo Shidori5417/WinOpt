@@ -55,6 +55,9 @@
                 <NavigationViewItem Content="Sürücüler" Tag="drivers">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE950;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Ağ trafiği" Tag="traffic">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE839;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItemHeader Content="Ayarlar" />
                 <NavigationViewItem Content="Gizlilik" Tag="tweaks:gizlilik">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE72E;" /></NavigationViewItem.Icon>
