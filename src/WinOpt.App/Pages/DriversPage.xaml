@@ -29,6 +29,17 @@
         </ListView>
         <StackPanel Grid.Row="4" Spacing="6">
             <TextBlock x:Name="Note" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+            <Expander Header="Windows Update sürücüleri" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Güncelleme ara" Click="Find_Click"/>
+                        <CheckBox x:Name="AutoScan" Click="Auto_Click" Content="Bu sayfayı açınca otomatik ara"/>
+                    </StackPanel>
+                    <ComboBox x:Name="Offers" PlaceholderText="Sürücü seçin" AutomationProperties.Name="Windows Update sürücüleri" HorizontalAlignment="Stretch"/>
+                    <Button Content="Seçileni indir ve kur" Click="Install_Click"/>
+                    <TextBlock x:Name="UpdateText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+            </Expander>
             <Button x:Name="Backup" Content="Seçili paketi yedekle" IsEnabled="False" Click="Backup_Click"/>
         </StackPanel>
     </Grid>

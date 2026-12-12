@@ -32,6 +32,12 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = Nav.MenuItems[0];
         AppWindow.Closing += (sender, args) =>
         {
+            if (DriversPage.Installing)
+            {
+                args.Cancel = true;
+                _ = ShowErrorAsync("Kurulum sürüyor", "Sürücü kurulumu tamamlanınca kapatabilirsiniz.");
+                return;
+            }
             if (!GameWatch.Active) return;
             args.Cancel = true;
             GameWatch.Stop();
