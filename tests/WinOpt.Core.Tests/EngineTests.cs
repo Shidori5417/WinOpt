@@ -52,6 +52,16 @@ public sealed class EngineRoundTripTests : IDisposable
         Assert.Equal("eski", key.GetValue("Metin"));
     }
 
+    [Fact]
+    public async Task SessionRestoresEvenWhenWaitFails()
+    {
+        await Assert.ThrowsAsync<IOException>(() => GameSession.Run(_engine, [Tweaks()[0]],
+            () => throw new IOException("interrupted"), _ => { }));
+        using var key = Registry.CurrentUser.OpenSubKey(_root + @"\Mevcut")!;
+        Assert.Equal("eski", key.GetValue("Metin"));
+        Assert.Empty(_engine.Journals.ListActive());
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("SwapEffectUpgradeEnable=1;GpuPreference=1;Other=7;")]

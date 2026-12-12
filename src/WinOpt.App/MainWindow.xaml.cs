@@ -30,6 +30,24 @@ public sealed partial class MainWindow : Window
         AdminBar.IsOpen = !ctx.IsElevated;
 
         Nav.SelectedItem = Nav.MenuItems[0];
+        AppWindow.Closing += (sender, args) =>
+        {
+            if (!GameWatch.Active) return;
+            args.Cancel = true;
+            GameWatch.Stop();
+            NavigateTo("frames");
+            _ = ShowErrorAsync("Oturum sonlandırılıyor", "İzleme durunca geri alma sonucunu kontrol edip pencereyi tekrar kapatın.");
+        };
+        try
+        {
+            if (Services.Engine.Journals.ListActive(WinOpt.Core.Platform.GameSession.Prefix).Any())
+                DispatcherQueue.TryEnqueue(async () =>
+                {
+                    if (await ConfirmAsync("Yarım kalan oyun oturumu", "Geri yüklenmemiş oyun ayarları bulundu.", null, "Kayıtları incele"))
+                        NavigateTo("journals");
+                });
+        }
+        catch (Exception ex) { Services.Log(ex.Message); }
         Closed += (_, _) => Services.Log("Uygulama kapatıldı");
 
         if (!Services.Tweaks.Ok || !Services.Apps.Ok)

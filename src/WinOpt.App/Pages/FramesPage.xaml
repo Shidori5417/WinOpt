@@ -2,6 +2,17 @@
     <ScrollViewer>
         <StackPanel Padding="24,12,24,16" Spacing="14">
             <TextBlock Text="Oyun ölçümü" Style="{StaticResource PageTitle}"/>
+            <Expander Header="Otomatik oyun profili" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <StackPanel Spacing="8">
+                    <TextBlock TextWrapping="Wrap" Text="Bir oyun seçin ve oyunu normal şekilde açın. WinOpt tek oturumu izler. İzleme sırasında oyunu kapatmadan da profili geri alabilirsiniz."/>
+                    <ComboBox x:Name="Profiles" AutomationProperties.Name="Oturum profili"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="Arm" Content="Oyun seç ve izle" Click="Arm_Click"/>
+                        <Button x:Name="Finish" Content="İzlemeyi durdur" Click="Finish_Click"/>
+                    </StackPanel>
+                    <TextBlock x:Name="Session" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Expander>
             <HyperlinkButton Content="Windows grafik tercihlerini aç" NavigateUri="ms-settings:display-advancedgraphics"/>
             <TextBlock Text="Açık oyunu seçin ve ölçüm başladığında oyuna dönün. Karşılaştırma için aynı sahneyi aynı ayarlarda tekrar ölçün." TextWrapping="Wrap"/>
             <ComboBox x:Name="Targets" HorizontalAlignment="Stretch" AutomationProperties.Name="Açık pencereler" PlaceholderText="İşlem seçin"/>

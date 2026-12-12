@@ -15,8 +15,35 @@ public sealed partial class FramesPage : Page
     public FramesPage()
     {
         InitializeComponent();
+        Profiles.ItemsSource = WinOpt.Core.Engine.OptimizationProfiles.All.Skip(1).Take(2).ToArray();
+        Profiles.SelectedIndex = 0;
+        Loaded += (_, _) => { GameWatch.Changed += UpdateSession; UpdateSession(); };
+        Unloaded += (_, _) => GameWatch.Changed -= UpdateSession;
         Reset();
         Reload();
+    }
+
+    private void UpdateSession()
+    {
+        Session.Text = GameWatch.Status;
+        Profiles.IsEnabled = Arm.IsEnabled = !GameWatch.Active;
+        Finish.IsEnabled = GameWatch.Active;
+    }
+    private void Finish_Click(object sender, RoutedEventArgs e) => GameWatch.Stop();
+    private async void Arm_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(App.Window!.AppWindow.Id);
+            picker.FileTypeFilter.Add(".exe");
+            var file = await picker.PickSingleFileAsync();
+            if (file == null || Profiles.SelectedItem is not WinOpt.Core.Engine.OptimizationProfile profile) return;
+            var choices = WinOpt.Core.Engine.OptimizationProfiles.Resolve(Services.Tweaks.AllTweaks, profile.Ids);
+            if (!await App.Window!.ConfirmAsync(profile.Title, file.Path + "\nİlk eşleşen işlem için bu kullanıcı ayarları geçici olarak değişir. Bazı tercihler sonraki açılışta etkili olabilir.",
+                choices.Select(t => t.Title + " " + t.Breaks), "İzlemeyi başlat")) return;
+            await GameWatch.Watch(file.Path, profile);
+        }
+        catch (Exception ex) { Session.Text = ex.Message; }
     }
 
     private void Reload_Click(object sender, RoutedEventArgs e) => Reload();
@@ -70,8 +97,8 @@ public sealed partial class FramesPage : Page
     {
         if (Targets.SelectedItem is not Target target) { Status.Text = "Önce bir işlem seçin."; return; }
         if (!await App.Window!.ConfirmAsync("Kare sürelerini ölç", target.ToString(),
-            ["İlk kullanımda PresentMon 2.6.1 GitHub’dan indirilir ve SHA-256 ile doğrulanır.",
-             "İşlem 30 saniye izlenir. Yönetici veya performans günlüğü izni gerekebilir."], "Başlat")) return;
+            new[] { "İlk kullanımda PresentMon 2.6.1 GitHub’dan indirilir ve SHA-256 ile doğrulanır.",
+             "İşlem 30 saniye izlenir. Yönetici veya performans günlüğü izni gerekebilir." }, "Başlat")) return;
         await MeasureAsync(() => FrameMetrics.CaptureAsync(target.Id, target.Started));
     }
 
