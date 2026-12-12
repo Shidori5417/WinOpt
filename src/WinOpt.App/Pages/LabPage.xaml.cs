@@ -22,6 +22,7 @@ public sealed partial class LabPage : Page
         new("Ağ • IPv6 çıkış ve gecikme", "Cloudflare 2606:4700:4700::1111 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(true, token)),
         new("SSD • sağlık ve TRIM", "Disklerin bildirdiği sayaçları okur. TRIM ilkesi fiziksel işlemin tamamlandığını doğrulamaz.", token => Task.FromResult(DriveReport.Read(token))),
         new("Güç • uyku ve uyandırma", "Güç planlarını, uyku engellerini ve son uyandırmayı sorgular. Bazı raporlar yönetici izni ister.", token => Task.FromResult(PowerReport.Read(token))),
+        new("Isıl kısıtlama • CPU ve Intel GPU", "10 örnek alınır. Karşılaştırma için oyunu veya iş yükünü açık tutun. Donanım desteği gereklidir.", token => ThermalReport.Read(token)),
     ];
 
     private CancellationTokenSource? _running;
