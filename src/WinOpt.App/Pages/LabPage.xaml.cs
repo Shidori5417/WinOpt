@@ -1,0 +1,55 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using WinOpt.Core.Platform;
+namespace WinOpt.App.Pages;
+
+public sealed partial class LabPage : Page
+{
+    private sealed record Test(string Title, string Hint, Func<CancellationToken, Task<string>> Read)
+    {
+        public override string ToString() => Title;
+    }
+
+    private readonly Test[] _tests =
+    [
+        new("Önce / sonra • 15 saniye", "Aynı iş yüküyle iki kez çalıştırın. Üç adet 5 saniyelik örneğin ortalaması alınır. Son 20 sonuç bu hesapta tutulur.", Baseline.Capture),
+        new("Ölçüm geçmişi", "Son iki ölçüm karşılaştırılır. CPU aralığı en yüksek ve en düşük örneğin farkıdır.", _ => Task.FromResult(Baseline.History())),
+    ];
+
+    private CancellationTokenSource? _running;
+    public LabPage()
+    {
+        InitializeComponent();
+        Options.ItemsSource = _tests;
+        Options.SelectedIndex = 0;
+        Unloaded += (_, _) => _running?.Cancel();
+    }
+    private void Selected(object sender, SelectionChangedEventArgs e)
+    {
+        if (Options.SelectedItem is Test test) { Hint.Text = test.Hint; Output.Text = ""; }
+    }
+    private void Cancel(object sender, RoutedEventArgs e) => _running?.Cancel();
+    private async void Execute(object sender, RoutedEventArgs e)
+    {
+        if (_running != null || Options.SelectedItem is not Test test) return;
+        using var source = new CancellationTokenSource();
+        _running = source;
+        Run.IsEnabled = Options.IsEnabled = false;
+        Stop.IsEnabled = Ring.IsActive = true;
+        Output.Text = "İnceleniyor…";
+        try
+        {
+            var result = await Task.Run(() => test.Read(source.Token), source.Token);
+            source.Token.ThrowIfCancellationRequested();
+            Output.Text = result;
+        }
+        catch (OperationCanceledException) { Output.Text = "Durduruldu."; }
+        catch (Exception ex) { Output.Text = "İşlem tamamlanamadı. " + ex.Message; }
+        finally
+        {
+            _running = null;
+            Run.IsEnabled = Options.IsEnabled = true;
+            Stop.IsEnabled = Ring.IsActive = false;
+        }
+    }
+}
