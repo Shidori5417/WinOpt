@@ -9,7 +9,7 @@
             <StackPanel>
                 <TextBlock Text="Genel Bakış" Style="{StaticResource PageTitle}" />
                 <TextBlock Opacity="0.75" TextWrapping="Wrap"
-                           Text="Sisteminizin gerçek durumu. Hiçbir şey otomatik değiştirilmez; her değişiklik önizlenir, onaylanır ve geri alınabilir." />
+                           Text="Ayarları uygulamadan önce inceleyin. Disk temizliği ve uygulama kaldırma işlemleri Geri Al kapsamı dışındadır." />
             </StackPanel>
 
             <Border Style="{StaticResource Card}">

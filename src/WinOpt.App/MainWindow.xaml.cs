@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         var (page, param) = tag switch
         {
             "overview" => (typeof(OverviewPage), (object?)null),
+            "hardware" => (typeof(HardwarePage), null),
             "apps" => (typeof(AppsPage), null),
             "debloat" => (typeof(DebloatPage), null),
             "storage" => (typeof(StoragePage), null),

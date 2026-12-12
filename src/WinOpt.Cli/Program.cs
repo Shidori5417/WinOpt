@@ -20,6 +20,7 @@ internal static class Program
           winopt journals
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
+          winopt hardware   Sistem ve donanım bilgileri
           winopt storage [--details] [--browsers] | --history   Salt okunur disk taraması veya geçmiş
           winopt startup  [--only ad1,ad2] [--details]   Başlangıç uygulamalarını listele
           winopt services [--only ad1,ad2] [--details]   Servisleri ve bağımlılıklarını listele
@@ -44,6 +45,11 @@ internal static class Program
         try
         {
             var opts = Options.Parse(args);
+            if (opts.Command == "hardware")
+            {
+                foreach (var item in WinOpt.Core.Platform.Hardware.Read()) Console.WriteLine(item);
+                return 0;
+            }
             if (opts.Command == "storage")
             {
                 if (opts.History)
