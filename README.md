@@ -20,6 +20,8 @@ ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasö
 
 ## Kaynak kodundaki yenilikler
 
+- **0.9.0** ile **Sistem → Sistem sağlığı** ekranında son 24 saat, 7 gün veya 30 gündeki hataları inceleyin. Tekrarlanan uygulama çökmelerini görün, WinOpt’un kararlılık tahminini ve önerilen kontrolleri değerlendirin.
+
 - **0.8.0** ile **Depolama ve bakım → Disk analizi** ekranında hangi klasörlerin yer kapladığını haritada görün. Büyük dosyaları filtreleyin ve aynı içerikli kopyaları karşılaştırın. **Depolama** ekranı eski geçici dosyaları incelemeniz için önerir.
 
 - **0.7.0** ile **Ağ ve bağlantı → Bağlantı kalitesi** ekranında yerel ağ ve internet gecikmesini birlikte ölçün. Canlı grafiklerde indirme ve yükleme hızlarını izleyin, son 20 DNS testini karşılaştırın.

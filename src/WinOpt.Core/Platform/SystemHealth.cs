@@ -37,19 +37,6 @@ public static class SystemHealth
             lines.Add("Windows bakım ve güncelleme durumu   " + (cbs != null || update != null ? "Yeniden başlatma bekleniyor" : "Bekleyen işaret yok"));
         }
         catch (UnauthorizedAccessException) { lines.Add("Yeniden başlatma durumu okunamadı."); }
-        try
-        {
-            var since = System.Management.ManagementDateTimeConverter.ToDmtfDateTime(DateTime.Now.AddHours(-24));
-            var errors = Wmi.Query(@"root\cimv2", $"SELECT SourceName,EventCode FROM Win32_NTLogEvent WHERE LogFile='System' AND EventType=1 AND TimeGenerated >= '{since}'");
-            try
-            {
-                lines.Add($"Son 24 saatte sistem günlüğündeki hata sayısı   {errors.Count}");
-                lines.AddRange(errors.GroupBy(e => $"{e["SourceName"]} • {e["EventCode"]}")
-                    .OrderByDescending(g => g.Count()).Take(5).Select(g => $"    {g.Key}   ({g.Count()} kez)"));
-            }
-            finally { foreach (var error in errors) error.Dispose(); }
-        }
-        catch (Exception ex) { lines.Add("Sistem günlüğü okunamadı. " + ex.Message); }
         return lines.ToArray();
     }
 

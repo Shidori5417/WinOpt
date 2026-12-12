@@ -12,6 +12,16 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - **Sistem sağlığı** ekranında önce bulguları okuyun. DISM ve SFC işlemleri yönetici izni ister. **Güvenlik merkezi** güvenlik bileşenlerinin durumunu gösterir.
 - **Sürücüler** ekranında sürücüleri inceleyebilir ve seçtiğiniz OEM paketlerini dışa aktarabilirsiniz. **Ağ trafiği** ekranında bağdaştırıcı bilgilerini JSON olarak dışa aktarabilirsiniz.
 
+## Sistem sağlığı ve olay geçmişi
+
+**Sistem → Sistem sağlığı** son 7 günün kayıtlarını açar. Son 24 saati veya 30 günü seçebilirsiniz. **Yenile** seçilen dönemi tekrar okur. Bu ekranı açmak bakım veya onarım başlatmaz.
+
+- **Sistem hataları** Windows Sistem günlüğündeki kritik olayları ve hataları kapsar. **Uygulama olayları** Uygulama günlüğündeki Application Error 1000 ve Application Hang 1002 kayıtlarını gösterir. Her çökme veya donma bu kaynaklara kaydedilmeyebilir.
+- **Olay geçmişi** içinde türe göre filtreleyin, uygulama adı, kaynak veya tam olay numarası arayın. En çok tekrarlanan üç grup filtreye göre değişir. Üst kartlar ve öneriler seçilen dönemin tamamına aittir.
+- **Kararlılık tahmini** için her kritik sistem kaydı 20, diğer sistem hataları 2, uygulama olayları 5 ağırlık taşır. WinOpt toplamı gün sayısına böler, en yakın tam sayıya yuvarlar ve 100’den çıkarır. Sonuç 0 ile 100 arasındadır. Kayıtlar silinmişse veya bilgisayar dönemin bir bölümünde kapalıysa tahmin yüksek çıkabilir. Bu değer yalnızca WinOpt’un kayıtlı olaylara dayalı göstergesidir.
+- Her günlükten en yeni 1.000 eşleşme okunur. Daha fazla kayıt varsa veya günlük tam okunamazsa puan gösterilmez. Uygulama adları dosya yolu olmadan gösterilir. WinOpt bu geçmişi ayrı bir dosyaya kaydetmez.
+- **Öneriler** belirli depolama, donanım, beklenmeyen kapanma ve başlangıç sürücüsü olaylarıyla tekrarlayan uygulama sorunlarını dikkate alır. Nedeni doğrulamak için Olay Görüntüleyicisi’nde aynı saate ait kayıtları inceleyin.
+
 ## Sürücü güncelleme
 
 **Sürücüler → Windows Update sürücüleri** altında elle arama yapabilir veya sayfa açıldığında taramayı etkinleştirebilirsiniz. Uygun paketi seçip yönetici olarak onaylayın. WinOpt teklifin kimliğini ve revizyonunu yeniden doğrular. Etkileşim veya lisans onayı isteyen paketler için Windows Update’i kullanın. Sürücü kurulumu Geri Al kapsamı dışındadır. Windows otomatik yeniden başlatılmaz.
