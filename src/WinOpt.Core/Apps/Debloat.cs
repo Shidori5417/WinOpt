@@ -28,6 +28,22 @@ public sealed class Debloat
     public const string Warning = "Yalnızca mevcut Windows hesabından kaldırılır. Yerel uygulama verileri silinebilir. Geri Al bu işlemi geri döndüremez. Store’dan yeniden kurulum verileri geri getirmeyebilir.";
     private static readonly OptionalApp[] Catalog =
     [
+        new("Microsoft.WindowsCamera", "Kamera", "Medya", "Windows Kamera ile fotoğraf ve video çekemezsiniz."),
+        new("Microsoft.Windows.Photos", "Fotoğraflar", "Medya", "Resimleri açmak ve düzenlemek için başka bir uygulama gerekebilir."),
+        new("Microsoft.Paint", "Paint", "Medya", "Kaydedilmemiş çizimleri önce kaydedin."),
+        new("Microsoft.ScreenSketch", "Ekran Alıntısı Aracı", "Araçlar", "Win+Shift+S ve ekran kaydı etkilenebilir."),
+        new("Microsoft.WindowsCalculator", "Hesap Makinesi", "Araçlar", "Hesap geçmişi ve birim dönüştürücü kaldırılır."),
+        new("Microsoft.WindowsNotepad", "Not Defteri", "Araçlar", "Kaydedilmemiş sekmeler kaybolabilir. Dosyaları önce kaydedin."),
+        new("MicrosoftCorporationII.QuickAssist", "Hızlı Yardım", "Araçlar", "Bu uygulamayla uzaktan yardım alıp veremezsiniz."),
+        new("Microsoft.Copilot", "Microsoft Copilot", "Üretkenlik", "Bağımsız Copilot uygulaması kaldırılır. Diğer uygulamalardaki özellikler kalabilir."),
+        new("Microsoft.Whiteboard", "Microsoft Whiteboard", "Üretkenlik", "Yerel çizimleri ve panoları önce eşitleyin."),
+        new("Microsoft.Office.OneNote", "OneNote for Windows 10", "Üretkenlik", "Eşitlenmemiş notlar kaybolabilir. Önce yedek alın."),
+        new("MSTeams", "Microsoft Teams", "İletişim", "Masaüstü toplantıları ve iş veya okul bildirimleri etkilenir."),
+        new("MicrosoftTeams", "Teams (eski kişisel sürüm)", "İletişim", "Kişisel sohbetlere bu uygulamadan erişemezsiniz."),
+        new("Microsoft.People", "Kişiler", "İletişim", "Eşitlenmemiş kişileri önce dışarı aktarın."),
+        new("microsoft.windowscommunicationsapps", "Posta ve Takvim", "İletişim", "Yerel posta ve takvim verilerini önce dışarı aktarın."),
+        new("Microsoft.MSPaint", "Paint 3D", "Medya", "Yerel projeler kaybolabilir. Yeniden kurulum mümkün olmayabilir."),
+        new("Microsoft.3DBuilder", "3D Builder", "Medya", "3B modelleri düzenlemek için başka bir araç gerekebilir."),
         new("Microsoft.BingNews", "Microsoft Haberler", "Haber ve içerik", "Haber uygulaması ve bildirimleri kaldırılır."),
         new("Microsoft.BingWeather", "Hava Durumu", "Haber ve içerik", "Uygulamadaki konumlar ve tahminler etkilenebilir."),
         new("Microsoft.MicrosoftSolitaireCollection", "Solitaire & Casual Games", "Oyun", "Eşitlenmemiş oyun ilerlemesi kaybolabilir."),
@@ -55,8 +71,9 @@ public sealed class Debloat
     ];
 
     private readonly IAppxSource _source;
-    public Debloat() : this(new WindowsAppxSource()) { }
-    internal Debloat(IAppxSource source) => _source = source;
+    private readonly DebloatHistory? _history;
+    public Debloat() : this(new WindowsAppxSource(), new DebloatHistory()) { }
+    internal Debloat(IAppxSource source, DebloatHistory? history = null) => (_source, _history) = (source, history);
 
     public async Task<DebloatItem[]> ScanAsync()
     {
@@ -74,15 +91,30 @@ public sealed class Debloat
         }).OrderByDescending(x => x.CanRemove).ThenBy(x => x.App.Group).ThenBy(x => x.App.Title).ToArray();
     }
 
-    public async Task RemoveAsync(DebloatItem choice)
+    public async Task RemoveAsync(DebloatItem choice, string? profile = null)
     {
         if (!choice.CanRemove || !Catalog.Contains(choice.App))
             throw new InvalidOperationException("Bu paket kaldırma listesinde değil.");
-        var current = (await ScanAsync().ConfigureAwait(false)).Single(x => x.App == choice.App);
-        if (current != choice) throw new InvalidOperationException("Paket değişti. Yeniden tarayın.");
-        await _source.RemoveAsync(current.Package!).ConfigureAwait(false);
-        if ((await ScanAsync().ConfigureAwait(false)).Any(x => x.App == choice.App && x.Package != null))
-            throw new InvalidOperationException("Kaldırma doğrulanamadı. Paket hâlâ kurulu.");
+        var entry = new RemovalRecord(Guid.NewGuid(), DateTimeOffset.Now, choice.App.Title, choice.App.Family,
+            choice.Package!.Version, profile ?? "Elle seçim", "Doğrulanmadı", null);
+        _history?.Save(entry);
+        var requested = false;
+        try
+        {
+            var current = (await ScanAsync().ConfigureAwait(false)).Single(x => x.App == choice.App);
+            if (current != choice) throw new InvalidOperationException("Paket değişti. Yeniden tarayın.");
+            requested = true;
+            await _source.RemoveAsync(current.Package!).ConfigureAwait(false);
+            if ((await ScanAsync().ConfigureAwait(false)).Any(x => x.App == choice.App && x.Package != null))
+                throw new InvalidOperationException("Kaldırma doğrulanamadı. Paket hâlâ kurulu.");
+        }
+        catch (Exception ex)
+        {
+            _history?.Save(entry with { Status = requested ? "Doğrulanmadı" : "Atlandı", Error = ex.Message });
+            throw;
+        }
+        try { _history?.Save(entry with { Status = "Kaldırıldı" }); }
+        catch (Exception ex) { throw new IOException("Uygulama kaldırıldı ancak geçmiş güncellenemedi.", ex); }
     }
 }
 

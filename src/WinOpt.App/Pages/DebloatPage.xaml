@@ -12,7 +12,10 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel Spacing="4">
-            <TextBlock Text="Debloat" Style="{StaticResource PageTitle}" />
+            <Grid>
+                <TextBlock Text="Debloat" Style="{StaticResource PageTitle}" />
+                <Button x:Name="HistoryButton" Content="Kaldırma geçmişi" HorizontalAlignment="Right" Click="History_Click" />
+            </Grid>
             <TextBlock Text="Bu hesaptaki isteğe bağlı Windows uygulamalarını inceleyin. Kaldırma yerel verileri silebilir ve Geri Al ile geri döndürülemez."
                        Opacity="0.8" TextWrapping="Wrap" />
         </StackPanel>
@@ -28,14 +31,25 @@
             <CheckBox x:Name="InstalledOnly" Grid.Column="2" Content="Yalnızca kurulu" IsChecked="True" Click="Filter_Click" />
             <Button Grid.Column="3" Content="Yeniden tara" Click="Scan_Click" />
         </Grid>
-        <StackPanel Grid.Row="2" Spacing="6">
+        <StackPanel Grid.Row="2" Spacing="6" x:Name="Actions">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="Profiles" PlaceholderText="Hazır profil" MinWidth="200" DisplayMemberPath="Title"
+                          AutomationProperties.Name="Hazır kaldırma profili" SelectionChanged="Profile_Changed" />
+                <Button x:Name="SelectProfile" Grid.Column="1" Content="Profili seç" Click="Profile_Click" />
+                <TextBlock x:Name="ProfileInfo" Grid.Column="2" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13" />
+            </Grid>
             <StackPanel Orientation="Horizontal" Spacing="10">
                 <ProgressRing x:Name="Ring" Width="18" Height="18" IsActive="False" />
                 <TextBlock x:Name="Summary" VerticalAlignment="Center" />
             </StackPanel>
             <InfoBar x:Name="Result" IsOpen="False" IsClosable="True" />
         </StackPanel>
-        <Grid Grid.Row="3">
+        <Grid Grid.Row="3" x:Name="CatalogPanel">
             <ListView x:Name="Rows" SelectionMode="None">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
@@ -70,13 +84,46 @@
             </ListView>
             <TextBlock x:Name="Empty" Visibility="Collapsed" Text="Bu filtreye uyan uygulama yok." HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Grid>
-        <Grid Grid.Row="4">
+        <Grid Grid.Row="4" x:Name="ControlsPanel">
             <TextBlock x:Name="SelectedCount" VerticalAlignment="Center" />
             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                 <Button x:Name="Clear" Content="Seçimi temizle" Click="Clear_Click" />
                 <Button x:Name="Review" Content="Seçimi incele" Style="{StaticResource AccentButtonStyle}" Click="Review_Click" />
                 <Button x:Name="Stop" Visibility="Collapsed" Content="Sonrakileri durdur" Click="Stop_Click" />
             </StackPanel>
+        </Grid>
+        <Grid Grid.Row="1" Grid.RowSpan="4" x:Name="HistoryPanel" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="HistorySummary" TextWrapping="Wrap" />
+            <ListView Grid.Row="1" x:Name="HistoryRows" SelectionMode="None" HorizontalContentAlignment="Stretch">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Margin="0,3" Padding="14,10">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3">
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding Details}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Family}" FontSize="12" Opacity="0.7" />
+                                    <TextBlock Text="{Binding Error}" TextWrapping="Wrap" FontSize="12" />
+                                </StackPanel>
+                                <HyperlinkButton Grid.Column="1" Content="Store’da aç" NavigateUri="{Binding Store}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
         </Grid>
     </Grid>
 </Page>

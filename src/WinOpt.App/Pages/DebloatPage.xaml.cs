@@ -19,7 +19,66 @@ public sealed partial class DebloatPage : Page
     private readonly List<DebloatRow> _rows = [];
     private bool _busy, _stop;
 
-    public DebloatPage() => InitializeComponent();
+    private string? _selectionSource;
+    public DebloatPage()
+    {
+        InitializeComponent();
+        Profiles.ItemsSource = DebloatProfile.All;
+        UpdateProfile();
+    }
+
+    private void Profile_Changed(object sender, SelectionChangedEventArgs e) => UpdateProfile();
+
+    private void UpdateProfile()
+    {
+        var profile = Profiles.SelectedItem as DebloatProfile;
+        var count = profile?.Select(_rows.Select(r => r.Item)).Length ?? 0;
+        SelectProfile.IsEnabled = !_busy && count > 0;
+        SelectProfile.Content = profile == null ? "Profili seç" : $"Seçimi değiştir ({count})";
+        ProfileInfo.Text = profile?.Description ?? "Profiller yalnızca seçim hazırlar. Kaldırmadan önce listeyi düzenleyebilirsiniz.";
+    }
+
+    private void Profile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || Profiles.SelectedItem is not DebloatProfile profile) return;
+        var choices = profile.Select(_rows.Select(r => r.Item)).ToHashSet();
+        if (choices.Count == 0) return;
+        Groups.SelectedIndex = 0;
+        Search.Text = "";
+        InstalledOnly.IsChecked = true;
+        foreach (var row in _rows) row.Selected = choices.Contains(row.Item);
+        _selectionSource = profile.Title;
+        Filter();
+        Result.Severity = InfoBarSeverity.Informational;
+        Result.Title = $"{profile.Title} • {choices.Count} uygulama seçildi";
+        Result.Message = "Hiçbir uygulama kaldırılmadı. Seçimleri kontrol edin.";
+        Result.IsOpen = true;
+    }
+
+    private async void History_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var show = HistoryPanel.Visibility != Visibility.Visible;
+        HistoryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Filters.Visibility = Actions.Visibility = CatalogPanel.Visibility = ControlsPanel.Visibility =
+            show ? Visibility.Collapsed : Visibility.Visible;
+        HistoryButton.Content = show ? "Kataloğa dön" : "Kaldırma geçmişi";
+        if (!show) return;
+        HistoryRows.ItemsSource = null;
+        HistorySummary.Text = "Geçmiş okunuyor…";
+        HistoryButton.IsEnabled = false;
+        try
+        {
+            int skipped = 0;
+            var entries = await Task.Run(() => new DebloatHistory().Read(out skipped));
+            HistoryRows.ItemsSource = entries;
+            HistorySummary.Text = (entries.Length == 0 ? "Henüz kaldırma kaydı yok." :
+                $"{entries.Length} işlem • En yeni kayıt üstte. Store’dan yeniden kurulum yerel verileri geri getirmez.") +
+                (skipped == 0 ? "" : $" {skipped} kayıt okunamadı.");
+        }
+        catch (Exception ex) { HistorySummary.Text = $"Geçmiş okunamadı. {ex.Message}"; }
+        finally { HistoryButton.IsEnabled = true; }
+    }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e) => await ScanAsync();
     protected override void OnNavigatedFrom(NavigationEventArgs e) => _stop = true;
@@ -29,6 +88,8 @@ public sealed partial class DebloatPage : Page
         _busy = Ring.IsActive = value;
         foreach (var control in Filters.Children.OfType<Control>()) control.IsEnabled = !value;
         Rows.IsEnabled = !value;
+        Profiles.IsEnabled = HistoryButton.IsEnabled = !value;
+        UpdateProfile();
         SelectionSummary();
     }
 
@@ -71,6 +132,7 @@ public sealed partial class DebloatPage : Page
         Summary.Text = "Bu hesabın uygulamaları taranıyor…";
         Empty.Visibility = Visibility.Collapsed;
         _rows.Clear();
+        _selectionSource = null;
         Rows.ItemsSource = null;
         try
         {
@@ -78,7 +140,12 @@ public sealed partial class DebloatPage : Page
             foreach (var item in items)
             {
                 var row = new DebloatRow(item);
-                row.PropertyChanged += (_, _) => SelectionSummary();
+                row.PropertyChanged += (_, _) =>
+                {
+                    if (_selectionSource != null) Result.IsOpen = false;
+                    _selectionSource = null;
+                    SelectionSummary();
+                };
                 _rows.Add(row);
             }
             var group = Groups.SelectedItem as string;
@@ -128,7 +195,7 @@ public sealed partial class DebloatPage : Page
                 Summary.Text = $"{completed + failures.Count + 1}/{selected.Length} • {item.App.Title} kaldırılıyor…";
                 try
                 {
-                    await _service.RemoveAsync(item);
+                    await _service.RemoveAsync(item, _selectionSource);
                     completed++;
                     Services.Log($"Debloat kaldırıldı: {item.App.Name}");
                 }

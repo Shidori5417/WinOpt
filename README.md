@@ -35,10 +35,25 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 .\winopt.cmd measure
 .\winopt.cmd debloat
 .\winopt.cmd debloat --only Microsoft.YourPhone
+.\winopt.cmd debloat --profiles
+.\winopt.cmd debloat --profile gaming
+.\winopt.cmd debloat --history
 .\winopt.cmd apply --catalog guc --only power.sleep.ac.30 --dry-run
 ```
 
 ### Debloat
+
+Katalog 40 uygulamayı kapsar. Hazır profil menüsünden bir profil seçin. **Seçimi değiştir** mevcut işaretlerin yerine bu profile uyan, kurulu ve kaldırılabilir uygulamaları işaretler. Filtreler sıfırlanır. Eşleşme yoksa düğme devre dışıdır. Bu adım hiçbir uygulamayı kaldırmaz.
+
+| Profil | CLI kimliği | Seçim kapsamı |
+|---|---|---|
+| Haber ve öneriler | `light` | Haberler, Hava Durumu, İpuçları ve Geri Bildirim Merkezi |
+| Oyuncu | `gaming` | Haberler, Hava Durumu, İpuçları, Telefon Bağlantısı, Solitaire ve Copilot. Xbox ve Game Bar korunur. |
+| Ofis | `office` | Xbox, Game Bar, Xbox Konsol Yardımcısı ve Solitaire |
+| Alternatif medya oynatıcı | `media` | Medya Oynatıcı ve Filmler ve TV |
+| Eski 3B araçları | `legacy` | Karma Gerçeklik Portalı, 3B Görüntüleyici ve 3D Builder |
+
+**Kaldırma geçmişi** bu hesapta WinOpt üzerinden başlatılan işlemleri en yeniden eskiye gösterir. Zaman, paket ailesi, sürüm, seçim kaynağı, sonuç ve varsa hata bilgisi `%LOCALAPPDATA%\WinOpt\DebloatHistory` altında tutulur. Profili elle düzenlerseniz kaynak “Elle seçim” olur. İptal edilen önizlemeler geçmişe yazılmaz. “Doğrulanmadı” görünen bir işlemden sonra kataloğu yeniden tarayın. Geçmişteki Store bağlantıları uygulama verilerini yedeklemez.
 
 Komut satırı yalnızca tarama ve önizleme yapar. Arayüzde **Debloat** sayfasında uygulamaları kendiniz işaretleyin. **Seçimi incele** düğmesi, filtre dışında kalan seçimler de dahil olmak üzere kaldırılacak uygulamaları ve olası etkilerini gösterir. Son onaydan önce vazgeçebilirsiniz. **Sonrakileri durdur** devam eden paketin bitmesini bekler.
 

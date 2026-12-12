@@ -1,6 +1,7 @@
 using System.Text;
 using WinOpt.Core.Catalog;
 using WinOpt.Core.Engine;
+using WinOpt.Core.Apps;
 
 namespace WinOpt.Cli;
 
@@ -19,6 +20,7 @@ internal static class Program
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
           winopt debloat [--only paketAdı,...]   Salt okunur tarama ve kaldırma önizlemesi
+          winopt debloat --profiles | --profile profilAdı | --history
           winopt bench   [--rounds 3] [--no-ping]   DNS hiz testi + ping/jitter (salt okunur)
           winopt apps ...       uygulama yukleyici (winget) -> winopt apps help
 
@@ -42,9 +44,29 @@ internal static class Program
             {
                 try
                 {
+                    if (opts.History)
+                    {
+                        var entries = new DebloatHistory().Read(out var skipped);
+                        foreach (var entry in entries)
+                        {
+                            Console.WriteLine($"{entry.Title} • {entry.Details} • {entry.Family}");
+                            if (entry.Error != null) Console.WriteLine($"  {entry.Error}");
+                        }
+                        Console.WriteLine($"{entries.Length} işlem • {skipped} okunamayan kayıt");
+                        return 0;
+                    }
+                    if (opts.Profiles)
+                    {
+                        foreach (var p in DebloatProfile.All) Console.WriteLine($"{p.Id} • {p.Title} • {p.Description}");
+                        return 0;
+                    }
+                    var profile = opts.Profile == null ? null : DebloatProfile.All.FirstOrDefault(p =>
+                        p.Id.Equals(opts.Profile, StringComparison.OrdinalIgnoreCase))
+                        ?? throw new ArgumentException("Profil bulunamadı. winopt debloat --profiles ile listeleyin.");
                     var items = new WinOpt.Core.Apps.Debloat().ScanAsync().GetAwaiter().GetResult();
                     var ids = opts.Only.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var rows = items.Where(x => ids.Count == 0 ? x.Package != null : ids.Contains(x.App.Name)).ToArray();
+                    var rows = profile?.Select(items) ?? items.Where(x => ids.Count == 0 ? x.Package != null : ids.Contains(x.App.Name)).ToArray();
+                    if (profile != null) Console.WriteLine($"{profile.Title} • {rows.Length} eşleşme");
                     if (ids.Count > 0 && rows.Length != ids.Count)
                         throw new ArgumentException("Listede olmayan paket adı. Önce winopt debloat ile tarayın.");
                     Console.WriteLine("Salt okunur önizleme • Kaldırmak için WinOpt > Debloat bölümünü kullanın.");
@@ -115,6 +137,9 @@ internal sealed class Options
     public string? JournalDir { get; private set; }
     public int Rounds { get; private set; } = 3;
     public bool NoPing { get; private set; }
+    public bool History { get; private set; }
+    public bool Profiles { get; private set; }
+    public string? Profile { get; private set; }
 
     public static Options Parse(string[] args)
     {
@@ -126,6 +151,9 @@ internal sealed class Options
             IEnumerable<string> Csv(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             switch (a)
             {
+                case "--history": o.History = true; break;
+                case "--profiles": o.Profiles = true; break;
+                case "--profile": o.Profile = Next(); break;
                 case "--catalog": foreach (var c in Csv(Next())) o.Catalogs.Add(c); break;
                 case "--only": o.Only.AddRange(Csv(Next())); break;
                 case "--dry-run": o.DryRun = true; break;
@@ -144,6 +172,11 @@ internal sealed class Options
                     o.Command = a.ToLowerInvariant();
                     break;
             }
+        }
+        if (o.History || o.Profiles || o.Profile != null)
+        {
+            if (o.Command != "debloat" || o.Only.Count > 0 || new[] { o.History, o.Profiles, o.Profile != null }.Count(v => v) > 1)
+                throw new ArgumentException("Debloat için --history, --profiles, --profile ve --only seçeneklerinden yalnızca birini kullanın.");
         }
         return o;
     }
