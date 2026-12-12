@@ -253,7 +253,7 @@ public static partial class NetworkBenchmark
         if (r.Interception?.Intercepted == true)
             return new Recommendation(null, null,
                 "DNS trafiği araya giren bir katman (muhtemelen VPN) tarafından yanıtlanıyor; tüm sunucular aynı yere gidiyor ve ölçümler karşılaştırılamaz. " +
-                "VPN'i kapatıp testi tekrarlayın. VPN açıkken DNS ayarı zaten etkisizdir.", false);
+                "VPN'i kapatıp testi tekrarlayın. VPN yapılandırması DNS seçimini etkileyebilir.", false);
 
         var ok = r.Dns.Where(s => s.Median is not null && s.FailureRate < 0.10).OrderBy(s => s.Median).ToList();
         if (ok.Count == 0) return new Recommendation(null, null, "Hiçbir DNS sunucusu güvenilir yanıt vermedi; internet bağlantısını kontrol edin.", false);
@@ -262,8 +262,8 @@ public static partial class NetworkBenchmark
         {
             var fastest = ok[0];
             return new Recommendation(null, null,
-                $"VPN bağlı: ölçümler VPN tüneli üzerinden yapıldı (en hızlı: {fastest.Server.Name}, {fastest.Median:0.0} ms). " +
-                "VPN bağlıyken Windows VPN'in DNS sunucusunu kullanır; ağ kartındaki DNS ayarı etkisizdir. " +
+                $"VPN bağlı: tüm hedeflerin tünelden geçtiği doğrulanamadı (en hızlı: {fastest.Server.Name}, {fastest.Median:0.0} ms). " +
+                "VPN yapılandırması DNS seçimini etkileyebilir. " +
                 "DNS seçimi için VPN'i kapatıp testi tekrarlayın.", false);
         }
 

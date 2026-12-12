@@ -21,6 +21,13 @@ public sealed class SystemContext
 {
     public const string NetClassKey = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
     private List<AdapterInfo>? _adapters;
+    private static long _networkVersion;
+    private long _seenVersion = -1;
+    static SystemContext()
+    {
+        NetworkChange.NetworkAddressChanged += (_, _) => Interlocked.Increment(ref _networkVersion);
+        NetworkChange.NetworkAvailabilityChanged += (_, _) => Interlocked.Increment(ref _networkVersion);
+    }
 
     public int Build { get; }
     public string BuildString { get; }
@@ -40,7 +47,22 @@ public sealed class SystemContext
         IsElevated = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    public IReadOnlyList<AdapterInfo> PhysicalAdapters => _adapters ??= LoadAdapters();
+    public IReadOnlyList<AdapterInfo> PhysicalAdapters
+    {
+        get
+        {
+            lock (AdaptersToRestart)
+            {
+                var version = Interlocked.Read(ref _networkVersion);
+                if (_adapters == null || _seenVersion != version)
+                {
+                    _adapters = LoadAdapters();
+                    _seenVersion = version;
+                }
+                return _adapters;
+            }
+        }
+    }
 
     public IEnumerable<AdapterInfo> AdaptersFor(string forEach) => forEach switch
     {

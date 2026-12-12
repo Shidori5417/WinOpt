@@ -18,6 +18,8 @@ public sealed partial class LabPage : Page
         new("CPU ve RAM • 30 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(30, token)),
         new("CPU ve RAM • 60 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(60, token)),
         new("Açılış ve zamanlanmış görevler", "Windows olay günlüğünü ve görünür görevleri okur. Gecikmeler farklı açılışlardan gelebilir.", token => Task.FromResult(BootReport.Read(token))),
+        new("Ağ • IPv4 çıkış ve gecikme", "Cloudflare 1.1.1.1 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(false, token)),
+        new("Ağ • IPv6 çıkış ve gecikme", "Cloudflare 2606:4700:4700::1111 adresine 12 ping gönderir. UDP yolu ile ICMP yolu farklı olabilir.", token => LinkReport.Measure(true, token)),
     ];
 
     private CancellationTokenSource? _running;
