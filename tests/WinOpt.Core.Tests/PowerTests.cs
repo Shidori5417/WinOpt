@@ -123,6 +123,9 @@ public sealed class PowerTests : IDisposable
     }
 
     [Theory]
+    [InlineData("power.usb.ac.1", "power.usb.ac.0")]
+    [InlineData("power.boost.ac.1", "power.boost.ac.0")]
+    [InlineData("power.aspm.dc.1", "power.aspm.dc.2")]
     [InlineData("power.plan.high", "power.plan.saver")]
     [InlineData("power.plan.high", "power.sleep.ac.30")]
     [InlineData("power.cpu.ac.85", "power.cpu.ac.100")]

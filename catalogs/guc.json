@@ -209,6 +209,265 @@
       "actions": [
         { "type": "powerSetting", "subgroup": "54533251-82be-4824-96c1-47b60b740d00", "setting": "bc5038f7-23e0-4960-96da-33abaf5935ec", "dc": 70, "unit": "percent" }
       ]
+    },
+    {
+      "id": "power.boost.ac.0",
+      "category": "Gelişmiş • prizde",
+      "title": "İşlemci Boost • Kapalı",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Boost kapalıyken işlemci yoğun işlerde hız düşebilir. Etkinleştirme sıcaklık ve tüketimi artırabilir.",
+      "exclusiveGroup": "power.boost.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "54533251-82be-4824-96c1-47b60b740d00",
+          "setting": "be337238-0d82-4146-a960-4f3749d470c7",
+          "ac": 0
+        }
+      ]
+    },
+    {
+      "id": "power.boost.ac.1",
+      "category": "Gelişmiş • prizde",
+      "title": "İşlemci Boost • Etkin",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Boost kapalıyken işlemci yoğun işlerde hız düşebilir. Etkinleştirme sıcaklık ve tüketimi artırabilir.",
+      "exclusiveGroup": "power.boost.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "54533251-82be-4824-96c1-47b60b740d00",
+          "setting": "be337238-0d82-4146-a960-4f3749d470c7",
+          "ac": 1
+        }
+      ]
+    },
+    {
+      "id": "power.aspm.ac.0",
+      "category": "Gelişmiş • prizde",
+      "title": "PCI Express bağlantı tasarrufu • Kapalı",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Daha fazla güç tasarrufu bazı cihazların yanıt gecikmesini artırabilir.",
+      "exclusiveGroup": "power.aspm.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "501a4d13-42af-4429-9fd1-a8218c268e20",
+          "setting": "ee12f906-d277-404b-b6da-e5fa1a576df5",
+          "ac": 0
+        }
+      ]
+    },
+    {
+      "id": "power.aspm.ac.1",
+      "category": "Gelişmiş • prizde",
+      "title": "PCI Express bağlantı tasarrufu • Orta",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Daha fazla güç tasarrufu bazı cihazların yanıt gecikmesini artırabilir.",
+      "exclusiveGroup": "power.aspm.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "501a4d13-42af-4429-9fd1-a8218c268e20",
+          "setting": "ee12f906-d277-404b-b6da-e5fa1a576df5",
+          "ac": 1
+        }
+      ]
+    },
+    {
+      "id": "power.aspm.ac.2",
+      "category": "Gelişmiş • prizde",
+      "title": "PCI Express bağlantı tasarrufu • En yüksek",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Daha fazla güç tasarrufu bazı cihazların yanıt gecikmesini artırabilir.",
+      "exclusiveGroup": "power.aspm.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "501a4d13-42af-4429-9fd1-a8218c268e20",
+          "setting": "ee12f906-d277-404b-b6da-e5fa1a576df5",
+          "ac": 2
+        }
+      ]
+    },
+    {
+      "id": "power.usb.ac.0",
+      "category": "Gelişmiş • prizde",
+      "title": "USB seçmeli askıya alma • Kapalı",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Kapalıyken boşta güç tüketimi artabilir. Yalnızca uyumluluk sorunlarını karşılaştırmak için değiştirin.",
+      "exclusiveGroup": "power.usb.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "2a737441-1930-4402-8d77-b2bebba308a3",
+          "setting": "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+          "ac": 0
+        }
+      ]
+    },
+    {
+      "id": "power.usb.ac.1",
+      "category": "Gelişmiş • prizde",
+      "title": "USB seçmeli askıya alma • Etkin",
+      "description": "Etkin güç planı için priz tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Kapalıyken boşta güç tüketimi artabilir. Yalnızca uyumluluk sorunlarını karşılaştırmak için değiştirin.",
+      "exclusiveGroup": "power.usb.ac",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "2a737441-1930-4402-8d77-b2bebba308a3",
+          "setting": "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+          "ac": 1
+        }
+      ]
+    },
+    {
+      "id": "power.boost.dc.0",
+      "category": "Gelişmiş • pilde",
+      "title": "İşlemci Boost • Kapalı",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Boost kapalıyken işlemci yoğun işlerde hız düşebilir. Etkinleştirme sıcaklık ve tüketimi artırabilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.boost.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "54533251-82be-4824-96c1-47b60b740d00",
+          "setting": "be337238-0d82-4146-a960-4f3749d470c7",
+          "dc": 0
+        }
+      ]
+    },
+    {
+      "id": "power.boost.dc.1",
+      "category": "Gelişmiş • pilde",
+      "title": "İşlemci Boost • Etkin",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Boost kapalıyken işlemci yoğun işlerde hız düşebilir. Etkinleştirme sıcaklık ve tüketimi artırabilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.boost.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "54533251-82be-4824-96c1-47b60b740d00",
+          "setting": "be337238-0d82-4146-a960-4f3749d470c7",
+          "dc": 1
+        }
+      ]
+    },
+    {
+      "id": "power.aspm.dc.0",
+      "category": "Gelişmiş • pilde",
+      "title": "PCI Express bağlantı tasarrufu • Kapalı",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Daha fazla güç tasarrufu bazı cihazların yanıt gecikmesini artırabilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.aspm.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "501a4d13-42af-4429-9fd1-a8218c268e20",
+          "setting": "ee12f906-d277-404b-b6da-e5fa1a576df5",
+          "dc": 0
+        }
+      ]
+    },
+    {
+      "id": "power.aspm.dc.1",
+      "category": "Gelişmiş • pilde",
+      "title": "PCI Express bağlantı tasarrufu • Orta",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Daha fazla güç tasarrufu bazı cihazların yanıt gecikmesini artırabilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.aspm.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "501a4d13-42af-4429-9fd1-a8218c268e20",
+          "setting": "ee12f906-d277-404b-b6da-e5fa1a576df5",
+          "dc": 1
+        }
+      ]
+    },
+    {
+      "id": "power.aspm.dc.2",
+      "category": "Gelişmiş • pilde",
+      "title": "PCI Express bağlantı tasarrufu • En yüksek",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Daha fazla güç tasarrufu bazı cihazların yanıt gecikmesini artırabilir.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.aspm.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "501a4d13-42af-4429-9fd1-a8218c268e20",
+          "setting": "ee12f906-d277-404b-b6da-e5fa1a576df5",
+          "dc": 2
+        }
+      ]
+    },
+    {
+      "id": "power.usb.dc.0",
+      "category": "Gelişmiş • pilde",
+      "title": "USB seçmeli askıya alma • Kapalı",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Kapalıyken boşta güç tüketimi artabilir. Yalnızca uyumluluk sorunlarını karşılaştırmak için değiştirin.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.usb.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "2a737441-1930-4402-8d77-b2bebba308a3",
+          "setting": "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+          "dc": 0
+        }
+      ]
+    },
+    {
+      "id": "power.usb.dc.1",
+      "category": "Gelişmiş • pilde",
+      "title": "USB seçmeli askıya alma • Etkin",
+      "description": "Etkin güç planı için pil tercihini değiştirir. Donanım desteğine bağlıdır.",
+      "risk": "moderate",
+      "breaks": "Kapalıyken boşta güç tüketimi artabilir. Yalnızca uyumluluk sorunlarını karşılaştırmak için değiştirin.",
+      "conditions": [
+        "hasBattery"
+      ],
+      "exclusiveGroup": "power.usb.dc",
+      "actions": [
+        {
+          "type": "powerSetting",
+          "subgroup": "2a737441-1930-4402-8d77-b2bebba308a3",
+          "setting": "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+          "dc": 1
+        }
+      ]
     }
   ]
 }
