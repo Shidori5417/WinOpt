@@ -9,6 +9,7 @@ public sealed partial class StoragePage : Page
 {
     private readonly int[] _days = [7, 14, 30];
     private CleanupScan _scan = new([], 0);
+    private CleanupFile[] _suggested = [];
     private CancellationTokenSource? _cancel;
     private bool _active;
 
@@ -40,6 +41,9 @@ public sealed partial class StoragePage : Page
         var browsers = Browsers.IsChecked == true;
         Browsers.IsEnabled = Age.IsEnabled = Groups.IsEnabled = Refresh.IsEnabled = false;
         Stop.Visibility = Visibility.Visible;
+        Suggest.IsEnabled = false;
+        Advice.Text = "";
+        _suggested = [];
         Files.SelectedItems.Clear();
         Files.ItemsSource = null;
         ScanSummary.Text = "Taranıyor…";
@@ -80,6 +84,11 @@ public sealed partial class StoragePage : Page
         Files.SelectedItems.Clear();
         var shown = _scan.Files.Where(x => Groups.SelectedIndex <= 0 || x.Group == Groups.SelectedItem as string).ToArray();
         Files.ItemsSource = shown;
+        _suggested = CleanupAdvice.Suggest(shown, DateTime.UtcNow);
+        Suggest.IsEnabled = _suggested.Length > 0;
+        var total = DiskCleanup.Size(_suggested.Sum(file => file.Length));
+        Advice.Text = $"Öneri • {_suggested.Length} dosya • {total}\n" +
+            $"30 günden eski, en az 1 MiB boyutundaki geçici .tmp dosyalarından en büyük {CleanupAdvice.MaxFiles} tanesi önerilir.";
         ScanSummary.Text = $"{shown.Length} / {_scan.Files.Length} dosya • {DiskCleanup.Size(shown.Sum(x => x.Length))} • Tarama sırasında {_scan.Skipped} öğe atlandı";
     }
 
@@ -95,6 +104,13 @@ public sealed partial class StoragePage : Page
         if (Files.Items.Count > 0) Files.SelectAll();
     }
     private void Clear_Click(object sender, RoutedEventArgs e) => Files.SelectedItems.Clear();
+
+    private void Suggest_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cancel != null || _suggested.Length == 0) return;
+        Files.SelectedItems.Clear();
+        foreach (var file in _suggested) Files.SelectedItems.Add(file);
+    }
 
     private void Selection_Changed(object sender, SelectionChangedEventArgs e)
     {

@@ -42,6 +42,15 @@
                 <Button x:Name="Stop" Content="Taramayı durdur" Click="Stop_Click" Visibility="Collapsed"/>
             </StackPanel>
             <TextBlock x:Name="ScanSummary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="Advice" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                <Button Grid.Column="1" x:Name="Suggest" Content="Önerilenleri seç" Click="Suggest_Click" IsEnabled="False"
+                        ToolTipService.ToolTip="Mevcut seçimi yalnızca önerilen dosyalarla değiştirir. Dosya silmez."/>
+            </Grid>
         </StackPanel>
         <ListView Grid.Row="3" x:Name="Files" SelectionMode="Multiple" SelectionChanged="Selection_Changed" AutomationProperties.Name="Temizlik adayları">
             <ListView.ItemTemplate>
