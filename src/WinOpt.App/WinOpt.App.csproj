@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
+    <ApplicationIcon>Assets\WinOpt.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
@@ -28,6 +29,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\WinOpt.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\WinOpt.ico" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\WinOpt.Core\WinOpt.Core.csproj" />
   </ItemGroup>
 

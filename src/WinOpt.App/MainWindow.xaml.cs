@@ -19,6 +19,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { Services.Log(ex.Message); }
         Title = "WinOpt";
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "WinOpt.ico"));
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         SystemBackdrop = new MicaBackdrop();

@@ -14,6 +14,7 @@ foreach ($page in Get-ChildItem "$app\Pages" -Filter *.xaml) {
     Copy-Item "$bin\Pages\$($page.BaseName).xbf" -Destination "$folder\Pages" -Force
 }
 Get-Item "$folder\WinOpt.exe", "$folder\catalogs\performans.json", "$folder\Pages\OverviewPage.xbf" | Out-Null
+Get-Item "$folder\Assets\WinOpt.ico", "$folder\Assets\WinOpt.png" | Out-Null
 if (!(Test-Path "$folder\catalogs\apps\*.json")) { throw 'Missing application catalogs' }
 New-Item -ItemType File -Path "$folder\register-command" -Force | Out-Null
 foreach ($binary in 'WinOpt.exe','WinOpt.dll','WinOpt.Core.dll','WinOpt.pri') {

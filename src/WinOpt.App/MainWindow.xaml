@@ -14,7 +14,7 @@
         <!-- Ozel baslik cubugu -->
         <Grid x:Name="TitleBar" Height="40" Padding="16,0,0,0">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <FontIcon Glyph="&#xE9F5;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <Image Source="ms-appx:///Assets/WinOpt.png" Width="22" Height="22" AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock Text="WinOpt" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <TextBlock x:Name="TitleInfo" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" VerticalAlignment="Center" />
             </StackPanel>
