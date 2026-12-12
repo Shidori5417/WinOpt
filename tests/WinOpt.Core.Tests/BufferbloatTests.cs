@@ -4,6 +4,18 @@ namespace WinOpt.Core.Tests;
 public class BufferbloatTests
 {
     [Fact]
+    public void ChecksBaselineBeforeLoadAndReportsLossInPercentagePoints()
+    {
+        var idle = new Bufferbloat.Sample("wifi", DateTimeOffset.UtcNow, .1, .2, Enumerable.Repeat(9d, 19).ToArray());
+        Assert.True(Bufferbloat.CanCompare(idle, "wifi", idle.Time.AddMinutes(10)));
+        Assert.False(Bufferbloat.CanCompare(idle, "wifi", idle.Time.AddMinutes(10).AddTicks(1)));
+        Assert.False(Bufferbloat.CanCompare(idle, "wifi", idle.Time.AddSeconds(-1)));
+        Assert.False(Bufferbloat.CanCompare(idle, "vpn", idle.Time));
+        var busy = idle with { Up = 20, Times = Enumerable.Repeat(10d, 16).ToArray() };
+        Assert.Contains("Kayıp farkı +15 yüzde puan", Bufferbloat.Compare(idle, busy, true));
+    }
+
+    [Fact]
     public void RejectsDifferentRoutesAndInsufficientTraffic()
     {
         var idle = new Bufferbloat.Sample("wifi", DateTimeOffset.UtcNow, .1, .2, Enumerable.Repeat(9d, 20).ToArray());
