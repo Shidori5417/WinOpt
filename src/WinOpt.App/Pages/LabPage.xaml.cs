@@ -17,6 +17,7 @@ public sealed partial class LabPage : Page
         new("Oyun • ekran ve kayıt analizi", "Grafik tercihlerini ve oyun araçlarını inceler. Oyun ayarları sayfasında uygulama bazlı GPU seçebilirsiniz.", _ => Task.FromResult(GameCheck.Read())),
         new("CPU ve RAM • 30 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(30, token)),
         new("CPU ve RAM • 60 saniye", "Yükü açık tutun. Aynı isimli süreçler gruplanır. Uygulamalar kapatılmaz.", token => ResourceReport.Measure(60, token)),
+        new("Açılış ve zamanlanmış görevler", "Windows olay günlüğünü ve görünür görevleri okur. Gecikmeler farklı açılışlardan gelebilir.", token => Task.FromResult(BootReport.Read(token))),
     ];
 
     private CancellationTokenSource? _running;
