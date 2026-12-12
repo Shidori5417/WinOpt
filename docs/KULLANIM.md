@@ -6,11 +6,17 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 
 ## İlk kullanım
 
-- **Genel bakış** ekranında CPU, RAM ve sistem diski kullanımını görebilirsiniz. Arama kutusuna bir ayar veya sayfa adı yazın. Sonucu açmak ayarı uygulamaz.
+- **Genel bakış** ekranında CPU, RAM ve sistem diski kullanımını görebilirsiniz. **Ctrl+K** ile aramaya geçin ve bir ayar veya sayfa adı yazın. Sonucu açmak ayarı uygulamaz.
 - **Kurtarma merkezi** desteklenen kullanıcı kayıt defteri ayarlarının yedeğini alır. Geri yüklemeden önce farkları inceleyin. Windows geri yükleme noktaları ayrıca yönetilir. Bu işlemler kişisel dosyaları yedeklemez.
 - **Profiller** ekranında hazır bir profil seçin veya kendi seçiminizi JSON olarak saklayın. Değişiklik listesini inceleyip onaylayın. Desteklenen değişikliklerin kaydı **Geri Al** bölümündedir.
 - **Sistem sağlığı** ekranında önce bulguları okuyun. DISM ve SFC işlemleri yönetici izni ister. **Güvenlik merkezi** güvenlik bileşenlerinin durumunu gösterir.
 - **Sürücüler** ekranında sürücüleri inceleyebilir ve seçtiğiniz OEM paketlerini dışa aktarabilirsiniz. **Ağ trafiği** ekranında bağdaştırıcı bilgilerini JSON olarak dışa aktarabilirsiniz.
+
+## Geri alma
+
+**Geri Al** ekranında bir kayıt seçin ve geri dönecek ayarları inceleyin. WinOpt her adımda önceki değeri geri yükledikten sonra yeniden okur. Bir adım başarısız olursa tamamlandığı kaydedilen adımlar sonraki denemede atlanır. Hata mesajını okuyup kalan adımları tekrar deneyebilirsiniz. Kayıt klasöründeki dosyaları düzenlemeyin.
+
+Geri alma kayıtları kişisel dosyaların yedeği değildir. Silinen dosyalar, kaldırılan uygulamalar ve Windows bakım araçlarının yaptığı onarımlar bu kapsamın dışındadır.
 
 ## Sistem sağlığı ve olay geçmişi
 

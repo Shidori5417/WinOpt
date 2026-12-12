@@ -5,6 +5,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <Grid x:Name="Shell">
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="Search_Invoked"/>
+        </Grid.KeyboardAccelerators>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -40,8 +43,8 @@
         </Grid>
 
         <InfoBar x:Name="AdminBar" Grid.Row="1" IsOpen="False" IsClosable="True" Severity="Informational" Margin="12,0,12,4"
-                 Title="Yönetici değilsiniz"
-                 Message="Sistem genelindeki ayarlar (HKLM, servisler, ağ) için yönetici yetkisi gerekir. Kullanıcı ayarları ve uygulama kurulumu yine çalışır.">
+                 Title="Standart kullanıcı"
+                 Message="Sistem ayarları ve bazı tanılama araçları için yönetici izni gerekir.">
             <InfoBar.ActionButton>
                 <Button Content="Yönetici olarak yeniden başlat" Click="RestartElevated_Click" />
             </InfoBar.ActionButton>
@@ -50,7 +53,7 @@
         <NavigationView x:Name="Nav" Grid.Row="2" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
                         PaneDisplayMode="Auto" ExpandedModeThresholdWidth="990" OpenPaneLength="260" SelectionChanged="Nav_SelectionChanged">
             <NavigationView.AutoSuggestBox>
-                <AutoSuggestBox x:Name="Finder" PlaceholderText="Sayfa veya ayar ara" QueryIcon="Find" AutomationProperties.Name="WinOpt içinde ara" TextChanged="Finder_Changed" QuerySubmitted="Finder_Submitted"/>
+                <AutoSuggestBox x:Name="Finder" PlaceholderText="WinOpt’ta ara  ·  Ctrl+K" QueryIcon="Find" AutomationProperties.Name="WinOpt içinde ara" TextChanged="Finder_Changed" QuerySubmitted="Finder_Submitted"/>
             </NavigationView.AutoSuggestBox>
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Genel bakış" Tag="overview">

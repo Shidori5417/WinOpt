@@ -28,7 +28,7 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         var ctx = Services.Context;
-        TitleInfo.Text = $"Windows build {ctx.BuildString}{(ctx.IsElevated ? "  ·  Yönetici" : "")}";
+        TitleInfo.Text = $"{typeof(App).Assembly.GetName().Version!.ToString(3)}   ·   Windows {ctx.BuildString}{(ctx.IsElevated ? "  ·  Yönetici" : "")}";
         AdminBar.IsOpen = !ctx.IsElevated;
 
         Nav.DisplayModeChanged += (_, _) => UpdatePageInset();
@@ -174,6 +174,14 @@ public sealed partial class MainWindow : Window
     private sealed record Destination(string Title, string Tag, string? Selection = null)
     {
         public override string ToString() => Title;
+    }
+
+    private void Search_Invoked(Microsoft.UI.Xaml.Input.KeyboardAccelerator sender,
+        Microsoft.UI.Xaml.Input.KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        Nav.IsPaneOpen = true;
+        DispatcherQueue.TryEnqueue(() => Finder.Focus(FocusState.Keyboard));
     }
 
     private void Finder_Changed(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
