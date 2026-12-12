@@ -64,6 +64,14 @@ WinOpt SHA-256 özetini GitHub ile karşılaştırır ve yeni paketi `%LOCALAPPD
 - **Önizle** ile etkileri ve servis bağımlılıklarını inceleyin. **Uygula** ile onaylayın. İşlemler tek tek uygulanır. Bir işlem başarısız olursa başarılı değişiklikler tek bir **Geri Al** kaydından geri döndürülebilir.
 - DNS yanıt süresini, ping değerlerini ve paket kaybını ölçer.
 
+## Genel bakış ve gezinme (0.5.0)
+
+İşlemci ve bellek grafikleri sayfa açıkken en fazla 60 ölçüm gösterir. Disk doluluğu ve boş alan sayfa açıldığında okunur. **Canlı izleme** ekranında GPU grafiğine yalnızca yeni bir sayaç değeri geldiğinde örnek eklenir.
+
+Sol menüdeki beş grubu açıp kapatabilirsiniz. Arama, kapalı gruplardaki sayfaları da bulur. Açık sayfayı kaydetmek için üstteki yıldızı, kaydedilen sayfalara gitmek için **Favoriler** menüsünü kullanın. Yıldıza tekrar basmak sayfayı favorilerden çıkarır.
+
+Ana sayfada son ziyaret edilen dört farklı araç görünür. **Görünüm ve sürüm → Son kullanılanları temizle** ile bu listeyi sıfırlayabilirsiniz. Uygulama kapandığında liste silinir, favoriler kalır.
+
 ## Akıllı optimizasyon (0.4.0)
 
 **Genel bakış → Bilgisayarımı analiz et** ile yerel taramayı açın. Kullanım amacını değiştirdiğinizde önceki seçimler temizlenir. **Analiz et** ile tekrar tarayın. İki saniyelik süreç örneği anlık yükü gösterir. Uzun ölçüm için **Süreçleri ölç** bağlantısından Ölçüm merkezini açın. Başlangıç kayıtlarını ayrıca inceleyebilirsiniz. Tarama hiçbir süreci kapatmaz.

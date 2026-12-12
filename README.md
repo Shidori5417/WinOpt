@@ -4,9 +4,9 @@
 
 [**Windows x64 için indir**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-win-x64.zip) · [Sürüm notları](https://github.com/Shidori5417/WinOpt/releases/latest) · [Kullanım rehberi](docs/KULLANIM.md) · [Derleme ve testler](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml)
 
-![WinOpt 0.3.1 Genel bakış ekranında işlemci, bellek, disk kullanımı ve ayarların durumu](docs/genel-bakis.jpg)
+![WinOpt 0.5.0 geliştirme sürümü, canlı işlemci ve bellek grafikleri ile ayar kartları](docs/genel-bakis-050.jpg)
 
-*v0.3.1 ile WinOpt’a yeni bir uygulama simgesi eklendi. Yukarıda yeni simgeyi ve Genel bakış ekranını görebilirsiniz.*
+*Görüntü 0.5.0 geliştirme sürümünden alınmıştır. İndirme bağlantısı GitHub’da yayımlanmış son paketi açar.*
 
 ## Hızlı başlangıç
 
@@ -18,7 +18,9 @@
 
 ZIP’i kalıcı bir klasöre çıkarın. İlk normal açılışta WinOpt klasörü kullanıcı PATH’ine eklenir. Yeni bir terminalde veya **Win + R** penceresinde `winopt` yazın. Kaydı **Görünüm ve sürüm** bölümünden kaldırabilirsiniz.
 
-## Geliştirme dalında
+## Kaynak kodundaki yenilikler
+
+- **0.5.0** ana sayfasında işlemci ve bellek kullanımını canlı izleyin. Başlık çubuğundaki yıldızla sayfaları favorilere ekleyin. Son dört sayfa yalnızca geçerli oturumda gösterilir.
 
 - **0.4.0** için Genel bakış → **Bilgisayarımı analiz et** ile kullanım amacınıza göre henüz uygulanmamış ayarları inceleyin. Başlangıç kayıtlarını ve iki saniyelik süreç örneğini görün. Yalnızca seçip onayladığınız ayarlar uygulanır.
 - **0.3.2** ile güncelleme denetimi GitHub CLI gerektirmez. Uygulama içinden yükselttikten sonra önceki sürümü tekrar indirebilirsiniz.

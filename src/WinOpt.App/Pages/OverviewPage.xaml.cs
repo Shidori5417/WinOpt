@@ -17,6 +17,19 @@ public sealed partial class OverviewPage : Page
         AdminText.Text = ctx.IsElevated ? "Yönetici" : "Standart kullanıcı (sistem ayarları için yönetici olarak yeniden başlatın)";
         CatalogText.Text = $"{Services.Tweaks.AllTweaks.Count()} ayar, {Services.Apps.Apps.Count} uygulama, {Services.Apps.Presets.Count} hazır paket";
 
+        foreach (var (tag, title) in NavigationHistory.Recent())
+        {
+            var shortcut = new Button
+            {
+                Content = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis },
+                Tag = tag, HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            ToolTipService.SetToolTip(shortcut, title);
+            shortcut.Click += Shortcut_Click;
+            RecentCards.Children.Add(shortcut);
+        }
+        if (RecentCards.Children.Count > 0) RecentSection.Visibility = Visibility.Visible;
+        CPUDetail.Text = $"{Environment.ProcessorCount} mantıksal işlemci";
         _ = ReadMeters();
         var audit = AuditAsync();
         var apps = AppsAsync();
@@ -31,34 +44,69 @@ public sealed partial class OverviewPage : Page
         try
         {
             var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!);
-            DiskBar.Value = (1 - (double)drive.TotalFreeSpace / drive.TotalSize) * 100;
+            var total = drive.TotalSize;
+            var free = drive.TotalFreeSpace;
+            DiskBar.Value = (1 - (double)free / total) * 100;
             DiskText.Text = $"%{DiskBar.Value:N0}";
+            DiskFree.Text = $"{free / 1073741824d:N1} GiB boş";
+            DiskDetail.Text = $"{drive.Name.TrimEnd('\\')}  •  Toplam {total / 1073741824d:N1} GiB";
+        }
+        catch (Exception ex)
+        {
+            DiskText.Text = "—";
+            DiskDetail.Text = "Disk okunamadı.";
+            DiskBar.Visibility = Visibility.Collapsed;
+            Services.Log(ex.Message);
+        }
+        try
+        {
             await foreach (var sample in LiveMonitor.Samples(_cancel.Token))
             {
-                CPUBar.Value = sample.Cpu;
+                if (_cancel.IsCancellationRequested) return;
+                SampleTime.Text = $"Canlı kullanım  •  {sample.TakenAt:HH:mm:ss}";
+                CPUChart.Add(sample.Cpu);
                 CPUText.Text = $"%{sample.Cpu:N0}";
-                RAMBar.Value = sample.UsedGiB / sample.TotalGiB * 100;
-                RAMText.Text = $"%{RAMBar.Value:N0}";
+                var percent = sample.UsedGiB / sample.TotalGiB * 100;
+                RAMChart.Add(percent);
+                RAMText.Text = $"%{percent:N0}";
+                RAMDetail.Text = $"{sample.UsedGiB:N1} / {sample.TotalGiB:N1} GiB";
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { Services.Log(ex.Message); }
+        catch (Exception ex) { SampleTime.Text = "Canlı ölçüm durdu."; Services.Log(ex.Message); }
     }
 
     private void Shortcut_Click(object sender, RoutedEventArgs e) =>
         App.Window!.NavigateTo((string)((Button)sender).Tag);
-    private void Cards_Changed(object sender, SizeChangedEventArgs e) => LayoutCards();
-    private void LayoutCards()
+    private void Heading_Changed(object sender, SizeChangedEventArgs e)
     {
-        var columns = CatalogCards.ActualWidth >= 790 ? 3 : CatalogCards.ActualWidth >= 500 ? 2 : 1;
-        CatalogCards.ColumnDefinitions.Clear();
-        CatalogCards.RowDefinitions.Clear();
-        for (int c = 0; c < columns; c++) CatalogCards.ColumnDefinitions.Add(new ColumnDefinition());
-        for (int i = 0; i < CatalogCards.Children.Count; i++)
+        var stack = e.NewSize.Width < 420;
+        Grid.SetColumnSpan(TitlePanel, stack ? 2 : 1);
+        Grid.SetRow(Analyze, stack ? 1 : 0);
+        Grid.SetColumn(Analyze, stack ? 0 : 1);
+        Grid.SetColumnSpan(Analyze, stack ? 2 : 1);
+        Analyze.HorizontalAlignment = stack ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+    }
+
+    private void Cards_Changed(object sender, SizeChangedEventArgs e) => LayoutCards((Grid)sender);
+    private void LayoutCards(Grid grid)
+    {
+        var count = grid.Children.Count;
+        if (count == 0) return;
+        var width = grid.ActualWidth;
+        int columns = grid == RecentCards && count == 4 ? (width >= 720 ? 4 : width >= 370 ? 2 : 1)
+            : grid == CatalogCards ? (width >= 750 ? 3 : width >= 480 ? 2 : 1)
+            : count == 2 ? (width >= 450 ? 2 : 1) : (width >= 570 ? 3 : 1);
+        columns = Math.Min(columns, count);
+        if (grid.ColumnDefinitions.Count == columns && grid.RowDefinitions.Count == (count + columns - 1) / columns) return;
+        grid.ColumnDefinitions.Clear();
+        grid.RowDefinitions.Clear();
+        for (int c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (int i = 0; i < count; i++)
         {
-            if (i % columns == 0) CatalogCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow((FrameworkElement)CatalogCards.Children[i], i / columns);
-            Grid.SetColumn((FrameworkElement)CatalogCards.Children[i], i % columns);
+            if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow((FrameworkElement)grid.Children[i], i / columns);
+            Grid.SetColumn((FrameworkElement)grid.Children[i], i % columns);
         }
     }
 
@@ -68,6 +116,7 @@ public sealed partial class OverviewPage : Page
         {
             var catalogs = Services.Tweaks.Catalogs;
             var results = await Task.Run(() => catalogs.Select(c => (Catalog: c, Statuses: Services.Engine.Audit(c.Tweaks))).ToList());
+            if (_cancel.IsCancellationRequested) return;
             CatalogCards.Children.Clear();
             foreach (var (c, s) in results)
             {
@@ -77,13 +126,15 @@ public sealed partial class OverviewPage : Page
                 var recommendedOpen = s.Count(x => x.Tweak.Default && x.State is TweakState.NotApplied or TweakState.Partial);
                 var applicable = groups.Count(g => g.Any(x => x.State != TweakState.NotApplicable));
 
-                var panel = new StackPanel { Spacing = 6 };
-                panel.Children.Add(new TextBlock { Text = c.Title, TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"] });
+                var panel = new StackPanel { Spacing = 5 };
+                var title = c.Id switch { "gaming" => "Oyun ayarları", "kisisellestirme" => "Kişiselleştirme", "guc" => "Güç yönetimi", _ => c.Title };
+                panel.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
                 panel.Children.Add(new ProgressBar { Maximum = Math.Max(1, applicable), Value = applied });
-                panel.Children.Add(new TextBlock { Text = $"{applied}/{applicable} grup eşleşti", Opacity = 0.8 });
+                var hint = errors > 0 ? $"{errors} okuma hatası" : recommendedOpen > 0 ? $"{recommendedOpen} öneri" : "İncele →";
                 panel.Children.Add(new TextBlock
                 {
-                    Text = errors > 0 ? $"{errors} ayar okunamadı" : recommendedOpen > 0 ? $"{recommendedOpen} öneri bekliyor" : "İncele →",
+                    Text = $"{applied}/{applicable} grup eşleşti   •   {hint}",
+                    TextWrapping = TextWrapping.Wrap,
                     FontSize = 12,
                     Opacity = 0.7,
                 });
@@ -99,9 +150,9 @@ public sealed partial class OverviewPage : Page
                 btn.Click += (_, _) => App.Window!.NavigateTo((string)btn.Tag);
                 CatalogCards.Children.Add(btn);
             }
-            LayoutCards();
+            LayoutCards(CatalogCards);
         }
-        catch (Exception ex) { Services.Log($"Genel bakis denetimi: {ex.Message}"); }
+        catch (Exception ex) { AuditError.Visibility = Visibility.Visible; Services.Log($"Genel bakis denetimi: {ex.Message}"); }
         finally { AuditRing.IsActive = false; }
     }
 
@@ -123,7 +174,13 @@ public sealed partial class OverviewPage : Page
         {
             WingetText.Text = $"hata: {ex.Message}";
         }
-        finally { AppsRing.IsActive = false; }
+        finally
+        {
+            AppsRing.IsActive = false;
+            if (InstalledText.Text == "…") InstalledText.Text = "—";
+            if (UpgradesText.Text == "…") UpgradesText.Text = "—";
+            if (UpgradesText.Text == "—") AppError.Visibility = Visibility.Visible;
+        }
     }
 
     private void GoApps_Click(object sender, RoutedEventArgs e) => App.Window!.NavigateTo("apps");
