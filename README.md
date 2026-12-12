@@ -11,7 +11,9 @@ Windows ayarlarını incelemek, seçili değişiklikleri uygulamak ve geri almak
 - Uygulama öncesinde değişiklikleri listeler ve geri alma kaydı tutar.
 - WinGet üzerinden uygulama kurulumlarını ve güncellemelerini yönetir.
 - Debloat, mevcut hesaba kayıtlı isteğe bağlı Windows uygulamalarını tarar.
-- Depolama, sabit sürücülerin kapasitesini ve boş alanını gösterir. Temizlik yalnızca mevcut hesabın `%LOCALAPPDATA%` altındaki Temp, CrashDumps (yalnızca .dmp) ve D3DSCache klasörlerini kapsar. Hem oluşturulma hem son değiştirilme tarihi seçilen 7, 14 (varsayılan) veya 30 günlük eşikten eski dosyalar listelenir.
+- Depolama, sabit sürücülerin kapasitesini ve boş alanını gösterir. Varsayılan temizlik yalnızca mevcut hesabın `%LOCALAPPDATA%` altındaki Temp, CrashDumps (yalnızca .dmp) ve D3DSCache klasörlerini kapsar. Hem oluşturulma hem son değiştirilme tarihi seçilen 7, 14 (varsayılan) veya 30 günlük eşikten eski dosyalar listelenir.
+- **Tarayıcı önbelleklerini dahil et** seçeneği Chrome, Edge, Brave, Firefox ve Zen'in standart yerel profillerindeki tanınan HTTP önbellek dosyalarını aynı yaş sınırıyla tarar. Temizliğin başlangıcında açık görünen tarayıcılar atlanır. Çerezler, parolalar ve oturumlar hedeflenmez.
+- **Temizlik geçmişi** sonuçları `%LOCALAPPDATA%\WinOpt\CleanupHistory` altında saklar. Tarih, yaş filtresi, kategoriler, silinen dosya sayısı ve boyutu ile atlanan dosya sayısı kaydedilir. Geçmişten dosya kurtarılamaz.
 - Dosyaları tek tek veya kategoriye göre seçip **Önizle** ile inceleyin. Onay ekranı ilk 100 yolu ve tüm seçimin toplamını gösterir. **Kalıcı olarak sil** tüm seçimi işler. Silme Geri Dönüşüm Kutusu'nu atlar ve geri alınamaz. Kilitli, değişmiş veya erişilemeyen dosyalar atlanır. Gösterilen boyut, diskte açılacak alanın kesin ölçümü değildir.
 - Başlangıç, Run kayıtlarını ve başlangıç klasörlerini listeler. Kendi hesabınızda desteklenen kayıtları etkinleştirebilir veya devre dışı bırakabilirsiniz. Komutlar ve dosyalar silinmez. Ortak kayıtlar ve bilinmeyen durumlar salt okunurdur. Diğer uygulamalar için Windows başlangıç ayarları bağlantısını kullanın.
 - Servisler, Windows servislerinin durumunu ve başlangıç türünü gösterir. Katalogdaki 25 isteğe bağlı servisten sisteminizde bulunanlar için yönetici yetkisiyle otomatik, gecikmeli otomatik, elle veya devre dışı seçilebilir. Servisler anında başlatılmaz veya durdurulmaz.
@@ -43,6 +45,8 @@ Yeni modülleri incelemek ve bir değişikliği önizlemek için
 .\winopt.cmd startup
 .\winopt.cmd storage
 .\winopt.cmd storage --details
+.\winopt.cmd storage --browsers
+.\winopt.cmd storage --history
 .\winopt.cmd services
 .\winopt.cmd services --only WSearch,Spooler --details
 .\winopt.cmd startup --only Steam --details

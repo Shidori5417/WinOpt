@@ -20,7 +20,7 @@ internal static class Program
           winopt journals
           winopt validate
           winopt measure    5 saniyelik CPU ve RAM ortalaması
-          winopt storage [--details]   Diskler ve 14 günden eski dosyalar (salt okunur)
+          winopt storage [--details] [--browsers] | --history   Salt okunur disk taraması veya geçmiş
           winopt startup  [--only ad1,ad2] [--details]   Başlangıç uygulamalarını listele
           winopt services [--only ad1,ad2] [--details]   Servisleri ve bağımlılıklarını listele
           winopt debloat [--only paketAdı,...]   Salt okunur tarama ve kaldırma önizlemesi
@@ -46,8 +46,15 @@ internal static class Program
             var opts = Options.Parse(args);
             if (opts.Command == "storage")
             {
+                if (opts.History)
+                {
+                    var history = new CleanupHistory().Read();
+                    if (history.Length == 0) Console.WriteLine("Henüz temizlik kaydı yok.");
+                    foreach (var entry in history) Console.WriteLine(entry);
+                    return 0;
+                }
                 foreach (var drive in DiskCleanup.Volumes()) Console.WriteLine(drive.Summary);
-                var scan = new DiskCleanup().Scan();
+                var scan = new DiskCleanup().Scan(includeBrowsers: opts.Browsers);
                 foreach (var group in scan.Files.GroupBy(x => x.Group))
                 {
                     Console.WriteLine($"{group.Key} • {group.Count()} dosya • {DiskCleanup.Size(group.Sum(x => x.Length))}");
@@ -174,6 +181,7 @@ internal sealed class Options
     public int Rounds { get; private set; } = 3;
     public bool NoPing { get; private set; }
     public bool History { get; private set; }
+    public bool Browsers { get; private set; }
     public bool Profiles { get; private set; }
     public string? Profile { get; private set; }
 
@@ -188,6 +196,7 @@ internal sealed class Options
             switch (a)
             {
                 case "--history": o.History = true; break;
+                case "--browsers": o.Browsers = true; break;
                 case "--profiles": o.Profiles = true; break;
                 case "--profile": o.Profile = Next(); break;
                 case "--catalog": foreach (var c in Csv(Next())) o.Catalogs.Add(c); break;
@@ -209,7 +218,9 @@ internal sealed class Options
                     break;
             }
         }
-        if (o.History || o.Profiles || o.Profile != null)
+        if (o.Browsers && (o.Command != "storage" || o.History))
+            throw new ArgumentException("--browsers yalnızca depolama taramasında kullanılabilir.");
+        if ((o.History && o.Command != "storage") || o.Profiles || o.Profile != null)
         {
             if (o.Command != "debloat" || o.Only.Count > 0 || new[] { o.History, o.Profiles, o.Profile != null }.Count(v => v) > 1)
                 throw new ArgumentException("Debloat için --history, --profiles, --profile ve --only seçeneklerinden yalnızca birini kullanın.");

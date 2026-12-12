@@ -33,9 +33,12 @@ public sealed class CleanupFile
 }
 
 public sealed record CleanupScan(CleanupFile[] Files, int Skipped);
-public sealed record CleanupResult(int Deleted, long Bytes, int Skipped);
+public sealed record CleanupResult(int Deleted, long Bytes, int Skipped)
+{
+    public bool HistoryFailed { get; init; }
+}
 
-public sealed class DiskCleanup
+public sealed partial class DiskCleanup
 {
     private readonly string _local;
     private readonly (string Folder, string Group)[] _folders =
@@ -79,7 +82,7 @@ public sealed class DiskCleanup
     private static DateTime Cutoff(int days) => days is 7 or 14 or 30
         ? DateTime.UtcNow.AddDays(-days) : throw new ArgumentOutOfRangeException(nameof(days));
 
-    public CleanupScan Scan(int days = 14, CancellationToken token = default)
+    public CleanupScan Scan(int days = 14, CancellationToken token = default, bool includeBrowsers = false)
     {
         var cutoff = Cutoff(days);
         var files = new List<CleanupFile>();
@@ -115,6 +118,7 @@ public sealed class DiskCleanup
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { skipped++; }
             }
         }
+        if (includeBrowsers) skipped += ScanCaches(files, cutoff, token);
         return new(files.OrderByDescending(x => x.Length).ToArray(), skipped);
     }
 
@@ -123,9 +127,13 @@ public sealed class DiskCleanup
         var cutoff = Cutoff(days);
         int deleted = 0, skipped = 0;
         long bytes = 0;
-        foreach (var file in selection.DistinctBy(x => x.Path, StringComparer.OrdinalIgnoreCase))
+        var selected = selection.DistinctBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        var active = Browsers.Where(b => selected.Any(f => f.Group == b.Name + " önbelleği") && Running(b)).ToHashSet();
+        foreach (var file in selected)
         {
-            if (!_folders.Any(x => x.Group == file.Group &&
+            var browser = CacheOwner(file.Path);
+            if (browser != null ? active.Contains(browser) || file.Group != browser.Name + " önbelleği" :
+                !_folders.Any(x => x.Group == file.Group &&
                 file.Path.StartsWith(Path.Combine(_local, x.Folder) + @"\", StringComparison.OrdinalIgnoreCase)))
             { skipped++; continue; }
             // Validate and delete through the same exclusive handle, never by reopening a path.
@@ -139,7 +147,16 @@ public sealed class DiskCleanup
             deleted++;
             bytes += file.Length;
         }
-        return new(deleted, bytes, skipped);
+        var result = new CleanupResult(deleted, bytes, skipped);
+        if (selected.Length == 0) return result;
+        try
+        {
+            new CleanupHistory(_local).Save(new(DateTimeOffset.UtcNow, days,
+                selected.Select(x => x.Group).Distinct().ToArray(), deleted, bytes, skipped));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { return result with { HistoryFailed = true }; }
+        return result;
     }
 
     private static SafeFileHandle Open(string path, bool delete) =>

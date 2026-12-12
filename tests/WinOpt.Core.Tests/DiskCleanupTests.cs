@@ -91,5 +91,40 @@ public sealed class DiskCleanupTests : IDisposable
         finally { File.SetAttributes(path, FileAttributes.Normal); }
     }
 
+    [Theory]
+    [InlineData("Google/Chrome/User Data/Default", "Cache/Cache_Data/abcdef0123456789_0")]
+    [InlineData("Microsoft/Edge/User Data/Profile 2", "Cache/Cache_Data/abcdef0123456789_1")]
+    [InlineData("BraveSoftware/Brave-Browser/User Data/Default", "Cache/Cache_Data/abcdef0123456789_s")]
+    [InlineData("zen/Profiles/örnek", "cache2/entries/0123456789012345678901234567890123456789")]
+    [InlineData("Mozilla/Firefox/Profiles/sample", "cache2/entries/0123456789012345678901234567890123456789")]
+    public void BrowserScanIsOptInAndLimitedToCacheEntries(string profile, string entry)
+    {
+        var cache = Create(profile + "/" + entry);
+        Create(profile + "/Network/Cookies");
+        Create(profile + "/sessionstore.jsonlz4");
+        Create(profile + "/Cache/Cache_Data/index");
+        Create(profile + "/cache2/entries/other");
+        Create(profile + "/storage/" + entry);
+        Assert.Empty(Cleanup.Scan().Files);
+        Assert.Equal(cache, Assert.Single(Cleanup.Scan(includeBrowsers: true).Files).Path);
+    }
+
+    [Fact]
+    public void HistoryStoresOnlySummariesAndIgnoresBrokenRecords()
+    {
+        var history = new CleanupHistory(_root);
+        Create("Temp/private-filename.txt");
+        var scan = Cleanup.Scan();
+        Assert.Empty(history.Read());
+        Cleanup.DeleteSelected(scan.Files, 14);
+        var dir = Path.Combine(_root, "WinOpt", "CleanupHistory");
+        Assert.DoesNotContain("private-filename", File.ReadAllText(Directory.GetFiles(dir).Single()));
+        File.WriteAllText(Path.Combine(dir, "bad.json"), "{");
+        var record = Assert.Single(history.Read());
+        Assert.Equal(3, record.Bytes);
+        Assert.Equal(1, record.Deleted);
+        Assert.Equal("Geçici dosyalar", Assert.Single(record.Groups));
+    }
+
     public void Dispose() => Directory.Delete(_root, true);
 }

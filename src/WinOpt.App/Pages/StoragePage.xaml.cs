@@ -37,7 +37,8 @@ public sealed partial class StoragePage : Page
         using var source = new CancellationTokenSource();
         _cancel = source;
         var days = _days[Age.SelectedIndex];
-        Age.IsEnabled = Groups.IsEnabled = Refresh.IsEnabled = false;
+        var browsers = Browsers.IsChecked == true;
+        Browsers.IsEnabled = Age.IsEnabled = Groups.IsEnabled = Refresh.IsEnabled = false;
         Stop.Visibility = Visibility.Visible;
         Files.SelectedItems.Clear();
         Files.ItemsSource = null;
@@ -45,7 +46,7 @@ public sealed partial class StoragePage : Page
         try
         {
             Drives.ItemsSource = await Task.Run(DiskCleanup.Volumes);
-            var scan = await Task.Run(() => new DiskCleanup().Scan(days, source.Token));
+            var scan = await Task.Run(() => new DiskCleanup().Scan(days, source.Token, browsers));
             source.Token.ThrowIfCancellationRequested();
             _scan = scan;
             Groups.ItemsSource = scan.Files.Select(f => f.Group).Distinct().Order().Prepend("Tüm kategoriler").ToArray();
@@ -58,9 +59,20 @@ public sealed partial class StoragePage : Page
         {
             _cancel = null;
             Stop.Visibility = Visibility.Collapsed;
-            Age.IsEnabled = Refresh.IsEnabled = true;
+            Browsers.IsEnabled = Age.IsEnabled = Refresh.IsEnabled = true;
             Groups.IsEnabled = Files.ItemsSource != null;
         }
+    }
+
+    private async void History_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var records = await Task.Run(() => new CleanupHistory().Read());
+            await App.Window!.ShowErrorAsync("Temizlik geçmişi", records.Length == 0 ? "Henüz temizlik kaydı yok." :
+                string.Join("\n\n", records.Select(x => x.ToString())));
+        }
+        catch (Exception ex) { Result.Text = "Geçmiş okunamadı. " + ex.Message; }
     }
 
     private void Filter()
@@ -105,12 +117,15 @@ public sealed partial class StoragePage : Page
                 $"{g.Key} • {g.Count()} dosya • {DiskCleanup.Size(g.Sum(x => x.Length))}")
                 .Concat(selected.Take(100).Select(x => x.ToString())).ToList();
             if (selected.Length > 100) lines.Add($"… {selected.Length - 100} dosya daha. Tam listeyi ana ekranda inceleyebilirsiniz.");
+            if (selected.Any(f => f.Group.EndsWith(" önbelleği") && f.Group != "DirectX önbelleği"))
+                lines.Insert(0, "Açık tarayıcıların önbellekleri atlanır. Temizlemek için önce tarayıcıyı kapatın.");
             if (!await App.Window!.ConfirmAsync("Kalıcı silmeyi onayla",
                 $"{selected.Length} dosya ({DiskCleanup.Size(selected.Sum(x => x.Length))}) Geri Dönüşüm Kutusu’na taşınmadan silinecek. Bu işlem geri alınamaz. Çökme dökümleri tanı için gerekli olabilir. DirectX önbelleği yeniden oluşturulurken oyunlar kısa süreli takılabilir.",
                 lines, "Kalıcı olarak sil")) return;
             Result.Text = "Temizleniyor…";
             var result = await Task.Run(() => new DiskCleanup().DeleteSelected(selected, days));
-            Result.Text = $"{result.Deleted} dosya silindi • {DiskCleanup.Size(result.Bytes)} dosya boyutu • {result.Skipped} değişmiş veya erişilemeyen dosya atlandı.";
+            Result.Text = $"{result.Deleted} dosya silindi • {DiskCleanup.Size(result.Bytes)} dosya boyutu • {result.Skipped} dosya atlandı." +
+                (result.HistoryFailed ? " Geçmiş kaydedilemedi." : "");
             await ScanAsync();
         }
         catch (Exception ex) { Result.Text = "Temizlik tamamlanamadı. " + ex.Message; }

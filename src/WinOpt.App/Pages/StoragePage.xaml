@@ -12,7 +12,10 @@
         </Grid.RowDefinitions>
         <Grid>
             <TextBlock Text="Depolama" Style="{StaticResource PageTitle}"/>
-            <HyperlinkButton HorizontalAlignment="Right" NavigateUri="ms-settings:storagesense" Content="Windows depolama ayarları"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                <Button Content="Temizlik geçmişi" Click="History_Click"/>
+                <HyperlinkButton NavigateUri="ms-settings:storagesense" Content="Windows depolama ayarları"/>
+            </StackPanel>
         </Grid>
         <ScrollViewer Grid.Row="1" MaxHeight="136">
             <ItemsControl x:Name="Drives">
@@ -27,7 +30,10 @@
             </ItemsControl>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Spacing="8">
-            <TextBlock Text="Disk temizliği" Style="{ThemeResource SubtitleTextBlockStyle}"/>
+            <Grid>
+                <TextBlock Text="Disk temizliği" Style="{ThemeResource SubtitleTextBlockStyle}"/>
+                <CheckBox x:Name="Browsers" Content="Tarayıcı önbelleklerini dahil et" HorizontalAlignment="Right" Click="Refresh_Click"/>
+            </Grid>
             <TextBlock Text="Bu hesabın geçici dosyaları, çökme dökümleri ve DirectX önbelleği taranır. En büyük dosyalar önce gösterilir." TextWrapping="Wrap"/>
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <ComboBox x:Name="Age" Width="155" AutomationProperties.Name="Dosya yaşı" SelectionChanged="Age_Changed"/>
