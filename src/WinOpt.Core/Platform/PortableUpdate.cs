@@ -66,7 +66,6 @@ public sealed record PortableUpdate(Version Version, string Digest)
     public async Task<string> Prepare(Version current)
     {
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinOpt");
-        var folder = Path.Combine(root, "Versions", $"{Version}-{Guid.NewGuid():N}");
         var cache = Path.Combine(root, "Updates");
         Directory.CreateDirectory(cache);
         var package = Path.Combine(cache, Digest + ".zip");
@@ -92,7 +91,23 @@ public sealed record PortableUpdate(Version Version, string Digest)
             Verify(stream);
             stream.Position = 0;
             using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-            Validate(zip);
+            return ExtractVersion(zip, Path.Combine(root, "Versions"), current);
+        }
+        catch (InvalidDataException)
+        {
+            File.Delete(package);
+            throw;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    internal string ExtractVersion(ZipArchive zip, string versions, Version current)
+    {
+        Validate(zip);
+        var folder = Path.Combine(versions, $"{Version}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
             zip.ExtractToDirectory(folder);
             var exe = Path.Combine(folder, "WinOpt.exe");
             var v = FileVersionInfo.GetVersionInfo(exe);
@@ -101,12 +116,14 @@ public sealed record PortableUpdate(Version Version, string Digest)
             if (current < Version) File.WriteAllText(Path.Combine(folder, "previous-version"), current.ToString());
             return exe;
         }
-        catch (InvalidDataException)
+        catch
         {
-            File.Delete(package);
+            // Only remove this attempt. Preserve the original error if files are locked.
+            try { Directory.Delete(folder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             throw;
         }
-        finally { File.Delete(temp); }
     }
 
     internal static void Validate(ZipArchive zip)

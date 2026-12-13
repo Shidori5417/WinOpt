@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using WinOpt.Core.Platform;
 
 namespace WinOpt.Core.Tests;
@@ -51,5 +52,35 @@ public class PortableUpdateTests
         PortableUpdate.Validate(zip);
         zip.CreateEntry("../outside");
         Assert.Throws<InvalidDataException>(() => PortableUpdate.Validate(zip));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FailedExtractionRemovesOnlyTheIncompleteVersion(bool duplicateFile)
+    {
+        var versions = Directory.CreateTempSubdirectory();
+        try
+        {
+            var installed = versions.CreateSubdirectory("installed");
+            var existing = Path.Combine(installed.FullName, "WinOpt.exe");
+            File.WriteAllText(existing, "previous");
+            using var data = new MemoryStream();
+            using (var writer = new ZipArchive(data, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                writer.CreateEntryFromFile(typeof(PortableUpdate).Assembly.Location, "WinOpt.exe");
+                foreach (var name in new[] { "WinOpt.dll", "WinOpt.Core.dll", "WinOpt.pri", "register-command" })
+                    writer.CreateEntry(name);
+                if (duplicateFile) writer.CreateEntry("WinOpt.dll");
+            }
+            using var zip = new ZipArchive(data, ZipArchiveMode.Read);
+            var update = PortableUpdate.Parse(Data) with { Version = new Version(999, 0, 0) };
+            string Extract() => update.ExtractVersion(zip, versions.FullName, new Version(1, 0, 0));
+            if (duplicateFile) Assert.Throws<IOException>(() => Extract());
+            else Assert.Throws<InvalidDataException>(() => Extract());
+            Assert.Equal(installed.FullName, Assert.Single(versions.GetDirectories()).FullName);
+            Assert.Equal("previous", File.ReadAllText(existing));
+        }
+        finally { versions.Delete(recursive: true); }
     }
 }
