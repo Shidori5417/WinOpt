@@ -54,7 +54,7 @@ Geri alma kayıtları kişisel dosyaların yedeği değildir. Silinen dosyalar, 
 
 **Güç yönetimi** altında etkin planın işlemci Boost, PCI Express ve USB tercihlerini ayrı ayrı karşılaştırabilirsiniz. Desteklenmeyen değerler atlanabilir. Priz ve pil ayarları farklıdır.
 
-**Canlı izleme** grafikleri donanımın sunduğu verilere göre değişir. Sıcaklık için LibreHardwareMonitor sensörlerine erişim gerekir.
+**Canlı izleme** her ölçümde işlemci ve ekran kartı için ayrı ayrı en yüksek sıcaklığı gösterir. CPU için LibreHardwareMonitor veya OpenHardwareMonitor tarafından WMI üzerinden yayımlanan sensörler gerekir. GPU için bu sensörler yoksa Windows grafik sürücüsü sorgulanır. Desteklenmeyen ölçümler “Sensör okunamadı” olarak görünür.
 
 **Oyun ölçümü** ekranında [PresentMon](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1) ile kayıt alın veya CSV açın. Canlı kayıt için ek izin gerekebilir. İki kaydı karşılaştırırken aynı sahneyi, çözünürlüğü ve grafik ayarlarını kullanın.
 

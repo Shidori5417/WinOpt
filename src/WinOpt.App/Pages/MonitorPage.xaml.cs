@@ -61,7 +61,7 @@ public sealed partial class MonitorPage : Page
         else { Stop(); Summary.Text = "İzleme duraklatıldı."; }
     }
 
-    private static string Temperature(double? t) => t.HasValue ? $"{t:N1} °C" : "Veri yok";
+    private static string Temperature(double? t) => t.HasValue ? $"{t:N1} °C" : "Sensör okunamadı";
 
     private async void Start()
     {
@@ -81,7 +81,10 @@ public sealed partial class MonitorPage : Page
                     var sensors = _sensors.IsCompletedSuccessfully ? _sensors.Result : null;
                     _gpu.Add(sensors?.Gpu);
                     _sensors = null;
-                    Temperatures.Text = $"En yüksek sensör sıcaklığı     CPU  {Temperature(sensors?.CpuTemperature)}     GPU  {Temperature(sensors?.GpuTemperature)}";
+                    Temperatures.Text = $"CPU  {Temperature(sensors?.CpuTemperature)}     GPU  {Temperature(sensors?.GpuTemperature)}";
+                    SensorHelp.Visibility = sensors is { CpuTemperature: not null, GpuTemperature: not null }
+                        ? Visibility.Collapsed : Visibility.Visible;
+                    SensorHelp.Text = "Eksik ölçümler için LibreHardwareMonitor veya OpenHardwareMonitor WMI sensörlerini kontrol edin. GPU sıcaklığı desteklenen sürücülerden de okunur.";
                 }
                 if (++tick % 3 == 0) _sensors ??= Task.Run(LiveMonitor.Sensors);
                 _cpu.Add(sample.Cpu);

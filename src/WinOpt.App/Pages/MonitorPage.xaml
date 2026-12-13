@@ -19,8 +19,14 @@
             </Grid>
             <TextBlock x:Name="Summary" TextWrapping="Wrap"/>
             <StackPanel x:Name="Charts" Spacing="10"/>
-            <TextBlock x:Name="Temperatures" TextWrapping="Wrap"/>
-            <TextBlock Text="GPU yüzdesi en yoğun grafik motorunu gösterir. CPU ve GPU sıcaklıkları için LibreHardwareMonitor WMI sensörlerinin erişilebilir olması gerekir. Veriler yalnızca bu ekranda tutulur." Opacity="0.75" TextWrapping="Wrap"/>
+            <Border Style="{StaticResource Card}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="En yüksek sensör sıcaklığı" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Temperatures" Text="İlk ölçüm bekleniyor…" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="SensorHelp" Opacity=".75" TextWrapping="Wrap" Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
+            <TextBlock Text="GPU yüzdesi en yoğun grafik motorunu gösterir. Sıcaklıklar her ölçümde erişilebilen sensörlerin en yüksek değeridir." Opacity="0.75" TextWrapping="Wrap"/>
         </StackPanel>
     </ScrollViewer>
 </Page>
