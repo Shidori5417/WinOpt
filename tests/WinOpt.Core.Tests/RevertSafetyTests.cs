@@ -10,6 +10,7 @@ public sealed class RevertSafetyTests : IDisposable
         public override string Type => type;
         public readonly Dictionary<string, string> Values = new() { ["A"] = "new", ["B"] = "new" };
         public readonly List<string> Writes = [];
+        private JsonNode? _restoredDns;
         public bool IgnoreWrites;
         public override IEnumerable<string> Validate(JsonObject action) => [];
         protected override string Describe(JsonObject action) => J.Req(action, "name");
@@ -19,13 +20,14 @@ public sealed class RevertSafetyTests : IDisposable
             var value = Values[Describe(instance.Action)];
             return new(value == "new" ? DetectState.Applied : DetectState.NotApplied, value,
                 Type == "dnsServers"
-                    ? new JsonObject { ["staticV4"] = value, ["staticV6"] = "changed" }
+                    ? _restoredDns ?? new JsonObject { ["staticV4"] = value, ["staticV6"] = "changed" }
                     : new JsonObject { ["value"] = value });
         }
         public override void Revert(JsonObject action, JsonNode? before, SystemContext ctx)
         {
             var key = Describe(action);
             Writes.Add(key);
+            if (Type == "dnsServers") _restoredDns = before;
             if (!IgnoreWrites) Values[key] = J.Str(before, "value") ?? "missing";
         }
     }
@@ -91,10 +93,44 @@ public sealed class RevertSafetyTests : IDisposable
         var handler = new MemoryHandler("dnsServers");
         var path = Save(handler, "A");
         var journal = _store.Load(path);
-        journal.Entries[0].Before = new JsonObject { ["staticV4"] = "old", ["staticV6"] = "" };
+        journal.Entries[0].Before = new JsonObject { ["staticV4"] = "192.0.2.1", ["staticV6"] = "" };
         _store.Save(path, journal);
         Assert.True(Engine(handler).Revert(path).HasFailures);
         Assert.Empty(handler.Writes);
+    }
+
+    [Theory]
+    [InlineData("""{"staticV4":"192.0.2.1"}""")]
+    [InlineData("""{"staticV6":"2001:db8::1"}""")]
+    [InlineData("""{"staticV4":"","staticV6":null}""")]
+    [InlineData("""{"staticV4":false,"staticV6":""}""")]
+    [InlineData("""{"staticV4":"192.0.2.1,invalid","staticV6":""}""")]
+    [InlineData("""{"staticV4":"","staticV6":"192.0.2.1"}""")]
+    [InlineData("""{"staticV4":";","staticV6":""}""")]
+    public void InvalidDnsSnapshotNeverTriggersPartialWritesOrDhcpFallback(string snapshot)
+    {
+        var handler = new MemoryHandler("dnsServers");
+        var path = Save(handler, "A");
+        var journal = _store.Load(path);
+        journal.Entries[0].Action["ipv6"] = new JsonArray("2001:db8::2");
+        journal.Entries[0].Before = JsonNode.Parse(snapshot);
+        _store.Save(path, journal);
+        Assert.True(Engine(handler).Revert(path).HasFailures);
+        Assert.Empty(handler.Writes);
+        Assert.Single(_store.Load(path).Entries);
+    }
+
+    [Fact]
+    public void DnsSnapshotAllowsExplicitDhcpAndMultipleAddresses()
+    {
+        var handler = new MemoryHandler("dnsServers");
+        var path = Save(handler, "A");
+        var journal = _store.Load(path);
+        journal.Entries[0].Action["ipv6"] = new JsonArray("2001:db8::2");
+        journal.Entries[0].Before = new JsonObject { ["staticV4"] = "", ["staticV6"] = "2001:db8::1, 2001:db8::3" };
+        _store.Save(path, journal);
+        Assert.False(Engine(handler).Revert(path).HasFailures);
+        Assert.Single(handler.Writes);
     }
 
     [Fact]

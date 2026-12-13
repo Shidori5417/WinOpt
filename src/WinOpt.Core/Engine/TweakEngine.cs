@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using WinOpt.Core.Catalog;
 using WinOpt.Core.Handlers;
@@ -176,6 +178,10 @@ public sealed class TweakEngine
                     (e.Before["exists"] is not JsonValue flag || !flag.TryGetValue<bool>(out var exists) ||
                      exists && (e.Before["kind"] == null || e.Before["value"] == null)))
                     throw new InvalidDataException("Önceki kayıt defteri değeri eksik. Değer korunuyor.");
+                if (type == "dnsServers" &&
+                    (!ValidDnsSnapshot(e.Before["staticV4"], AddressFamily.InterNetwork) ||
+                     !ValidDnsSnapshot(e.Before["staticV6"], AddressFamily.InterNetworkV6)))
+                    throw new InvalidDataException("Önceki DNS ayarları eksik veya geçersiz. Mevcut ayarlar korundu.");
                 var handler = _handlers.Get(type);
                 var instance = new ActionInstance
                 {
@@ -223,6 +229,15 @@ public sealed class TweakEngine
         if (type == "dnsServers")
             return SameServers(current.Before, before, "staticV4") && SameServers(current.Before, before, "staticV6");
         return JsonNode.DeepEquals(current.Before, before);
+    }
+
+    private static bool ValidDnsSnapshot(JsonNode? node, AddressFamily family)
+    {
+        if (node is not JsonValue value || !value.TryGetValue<string>(out var raw)) return false;
+        // Only an explicitly empty list represents DHCP. Validate both families before netsh writes either.
+        if (raw.Length == 0) return true;
+        var servers = DnsServersHandler.Split(raw);
+        return servers.Count > 0 && servers.All(s => IPAddress.TryParse(s, out var ip) && ip.AddressFamily == family);
     }
 
     private static bool SameServers(JsonNode? current, JsonNode before, string family) =>
