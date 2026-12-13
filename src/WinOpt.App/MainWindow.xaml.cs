@@ -78,8 +78,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>Bir sonraki ayar sayfasinda secili gelecek ayar (ornegin Ag Testi onerisi).</summary>
-    public string? PendingSelection { get; set; }
+    private readonly NavigationSelection _selection = new();
 
     private readonly Dictionary<string, (NavigationViewItem Item, NavigationViewItem? Group)> _destinations = new();
     private readonly List<string> _favorites = new();
@@ -150,7 +149,7 @@ public sealed partial class MainWindow : Window
     public void NavigateTo(string tag, string? select = null)
     {
         if (!_destinations.TryGetValue(tag, out var destination)) return;
-        PendingSelection = select;
+        _selection.Set(tag, select);
         if (destination.Group != null && Nav.IsPaneOpen) destination.Group.IsExpanded = true;
         if (ReferenceEquals(destination.Item, Nav.SelectedItem))
         {
@@ -215,6 +214,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenPage(string tag)
     {
+        var target = _selection.Take(tag);
         var (page, param) = tag switch
         {
             "overview" => (typeof(OverviewPage), (object?)null),
@@ -229,7 +229,7 @@ public sealed partial class MainWindow : Window
             "drivers" => (typeof(DriversPage), null),
             "traffic" => (typeof(TrafficPage), null),
             "quality" => (typeof(LabPage), tag),
-            "lab" => (typeof(LabPage), PendingSelection),
+            "lab" => (typeof(LabPage), target.Selection),
             "smart" => (typeof(ProfilesPage), tag),
             "profiles" => (typeof(ProfilesPage), null),
             "recovery" => (typeof(RecoveryPage), null),
@@ -241,7 +241,7 @@ public sealed partial class MainWindow : Window
             "updates" => (typeof(UpdatesPage), null),
             "journals" => (typeof(JournalsPage), null),
             "bench" => (typeof(BenchmarkPage), null),
-            _ when tag.StartsWith("tweaks:") => (typeof(TweaksPage), tag["tweaks:".Length..]),
+            _ when tag.StartsWith("tweaks:") => (typeof(TweaksPage), target),
             _ => (typeof(OverviewPage), null),
         };
         if (tag != "overview" && _destinations.TryGetValue(tag, out var destination))

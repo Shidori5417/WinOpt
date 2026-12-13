@@ -53,7 +53,6 @@ public sealed partial class LabPage : Page
         }
         else if (e.Parameter as string == "game-load")
         {
-            App.Window!.PendingSelection = null;
             Options.SelectedItem = _tests.First(t => t.Read == GameLoad.Measure);
         }
     }

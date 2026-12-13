@@ -82,7 +82,8 @@ public sealed partial class TweaksPage : Page
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
-        _catalog = Services.Catalog(e.Parameter as string ?? "");
+        var request = (NavigationTarget)e.Parameter;
+        _catalog = Services.Catalog(request.Tag["tweaks:".Length..]);
         if (_catalog is null) { PageTitle.Text = "Katalog bulunamadı"; return; }
         PageTitle.Text = _catalog.Title;
         PageSubtitle.Text = _catalog.Description ?? "";
@@ -103,9 +104,8 @@ public sealed partial class TweaksPage : Page
         BindGroups();
         await AuditAsync();
 
-        if (App.Window?.PendingSelection is { } pending)
+        if (request.Selection is { } pending && ReferenceEquals(Frame?.Content, this))
         {
-            App.Window.PendingSelection = null;
             if (_items.FirstOrDefault(i => i.Def.Id == pending) is { } target)
             {
                 if (target.CanSelect)

@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\WinOpt.App\NavigationHistory.cs" Link="NavigationHistory.cs" />
+    <Compile Include="..\..\src\WinOpt.App\NavigationSelection.cs" Link="NavigationSelection.cs" />
     <ProjectReference Include="..\..\src\WinOpt.Core\WinOpt.Core.csproj" />
   </ItemGroup>
 
