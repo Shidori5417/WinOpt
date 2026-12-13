@@ -9,8 +9,8 @@
                     <ComboBox Width="210" x:Name="Themes" AutomationProperties.Name="WinOpt teması">
                         <x:String>Sistemle aynı</x:String><x:String>Açık</x:String><x:String>Koyu</x:String>
                     </ComboBox>
-                    <CheckBox x:Name="Command" Content="Kullanıcı PATH’ine winopt komutunu ekle" Click="Command_Click"/>
-                    <TextBlock Text="Yeni terminalde veya Win + R ile winopt yazın. Klasörü silmeden önce bu seçimi kaldırın." TextWrapping="Wrap"/>
+                    <CheckBox x:Name="Command" Content="winopt komutuyla bu kopyayı aç" Click="Command_Click"/>
+                    <TextBlock Text="Seçtiğinizde WinOpt kendi PATH kaydını bu klasöre taşır. Yeni terminalde veya Win + R ile winopt yazın. Klasörü silmeden önce bu seçimi kaldırın." TextWrapping="Wrap"/>
                     <Button Content="Son kullanılanları temizle" Click="ClearRecent_Click"/>
                     <TextBlock Text="Son dört sayfa yalnızca bu oturumda tutulur. Favorileriniz korunur." TextWrapping="Wrap" Opacity=".75"/>
                     <TextBlock x:Name="Status" TextWrapping="Wrap"/>

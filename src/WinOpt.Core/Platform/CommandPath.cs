@@ -8,11 +8,19 @@ public static class CommandPath
     private const string AppKey = @"Software\Microsoft\Windows\CurrentVersion\App Paths\WinOpt.exe";
     private const string Owner = "WinOptPath";
     private const string Settings = @"Software\WinOpt";
-    public static bool Enabled => Registry.CurrentUser.OpenSubKey(Settings) is { } key && ReadEnabled(key);
-    private static bool ReadEnabled(RegistryKey key)
+    public static bool Enabled
     {
-        using (key) return key.GetValue(Owner) is string;
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Settings);
+            return IsOwner(key?.GetValue(Owner) as string, AppContext.BaseDirectory);
+        }
     }
+
+    internal static bool IsOwner(string? registered, string directory) =>
+        !string.IsNullOrWhiteSpace(registered) &&
+        string.Equals(Path.TrimEndingDirectorySeparator(registered), Path.TrimEndingDirectorySeparator(directory),
+            StringComparison.OrdinalIgnoreCase);
 
     internal static string Merge(string path, string? previous, string? next)
     {
@@ -36,6 +44,8 @@ public static class CommandPath
             throw new InvalidOperationException("WinOpt’u yerel bir klasöre çıkarın.");
         using var settings = Registry.CurrentUser.CreateSubKey(Settings);
         var previous = settings.GetValue(Owner) as string;
+        if (!enabled && !IsOwner(previous, dir))
+            throw new InvalidOperationException("Komut kaydı değişti. Görünüm ve sürüm sayfasını yeniden açın.");
         if (automatic && (settings.GetValue("PathDisabled") is 1 ||
             (previous != null && !dir.Equals(previous, StringComparison.OrdinalIgnoreCase) &&
              File.Exists(Path.Combine(previous, "WinOpt.exe")) &&

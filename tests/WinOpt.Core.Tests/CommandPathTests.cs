@@ -3,6 +3,15 @@ namespace WinOpt.Core.Tests;
 
 public class CommandPathTests
 {
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(@"C:\WinOpt-Old", false)]
+    [InlineData(@"D:\WinOpt", false)]
+    [InlineData(@"c:\winopt", true)]
+    [InlineData(@"C:\WinOpt\", true)]
+    public void CommandBelongsOnlyToTheRegisteredCopy(string? registered, bool expected) =>
+        Assert.Equal(expected, CommandPath.IsOwner(registered, @"C:\WinOpt\"));
+
     [Fact]
     public void PreservesVariablesAndUnrelatedPaths()
     {

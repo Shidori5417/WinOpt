@@ -12,7 +12,9 @@ Windows için Türkçe, taşınabilir sistem izleme ve ayar aracı. Bilgisayarı
 2. **Bilgisayarımı analiz et** ile önerileri inceleyin. İlk değişiklikten önce **Kurtarma merkezi** üzerinden desteklenen ayarları yedekleyin.
 3. **Ctrl+K** ile bir sayfa veya ayar arayın. Sık kullandığınız araçları başlık çubuğundaki yıldızla favorilere ekleyin.
 
-İlk normal açılışta WinOpt klasörü kullanıcı PATH’ine eklenir. Yeni bir terminalde veya **Win + R** penceresinde `winopt` yazabilirsiniz. Kaydı **Görünüm ve sürüm** ekranından kaldırabilirsiniz.
+İlk normal açılışta WinOpt klasörü kullanıcı PATH’ine eklenir. Yeni bir terminalde veya **Win + R** penceresinde `winopt` yazabilirsiniz.
+
+Birden fazla kopyanız varsa kullanmak istediğiniz klasörden `WinOpt.exe` dosyasını açın. **Görünüm ve sürüm → winopt komutuyla bu kopyayı aç** seçeneğini işaretleyin. Komutun kaydını kaldırmak için aynı kopyada işareti kaldırın.
 
 ## Hangi araçla başlamalı?
 
