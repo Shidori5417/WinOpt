@@ -54,7 +54,11 @@ Geri alma kayıtları kişisel dosyaların yedeği değildir. Silinen dosyalar, 
 
 **Güç yönetimi** altında etkin planın işlemci Boost, PCI Express ve USB tercihlerini ayrı ayrı karşılaştırabilirsiniz. Desteklenmeyen değerler atlanabilir. Priz ve pil ayarları farklıdır.
 
-**Canlı izleme** her ölçümde işlemci ve ekran kartı için ayrı ayrı en yüksek sıcaklığı gösterir. CPU için LibreHardwareMonitor veya OpenHardwareMonitor tarafından WMI üzerinden yayımlanan sensörler gerekir. GPU için bu sensörler yoksa Windows grafik sürücüsü sorgulanır. Desteklenmeyen ölçümler “Sensör okunamadı” olarak görünür.
+**Canlı izleme** her ölçümde işlemci ve ekran kartı için ayrı ayrı en yüksek sıcaklığı gösterir. WinOpt, işlemciyi yerleşik [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6) ile sorgular. Ayrı bir izleme uygulaması açmanız gerekmez. Bazı işlemcilerde PawnIO sürücüsü ve uygun erişim izinleri gerekir. WinOpt sürücü kurmaz.
+
+[PawnIO](https://pawnio.eu/) yüklüyken CPU sıcaklığı görünmüyorsa **Yönetici olarak yeniden başlat** düğmesini kullanıp **Canlı izleme** sayfasını tekrar açın.
+
+LibreHardwareMonitor veya OpenHardwareMonitor tarafından WMI üzerinden yayımlanan sensörler de okunur. GPU için bu sensörler yoksa Windows grafik sürücüsü sorgulanır. İşlemcinin sıcaklık sınırına kalan fark ölçüme katılmaz. Duraklattığınızda veya sayfadan çıktığınızda son sorgu tamamlanınca sensör bağlantısı kapanır.
 
 **Oyun ölçümü** ekranında [PresentMon](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1) ile kayıt alın veya CSV açın. Canlı kayıt için ek izin gerekebilir. İki kaydı karşılaştırırken aynı sahneyi, çözünürlüğü ve grafik ayarlarını kullanın.
 

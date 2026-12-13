@@ -36,7 +36,6 @@ public sealed partial class MonitorPage : Page
 
     private readonly Chart _cpu, _ram, _gpu;
     private CancellationTokenSource? _source;
-    private Task<SensorSample>? _sensors;
 
     public MonitorPage()
     {
@@ -69,24 +68,28 @@ public sealed partial class MonitorPage : Page
         _source = source;
         Toggle.Content = "Duraklat";
         Summary.Text = "İlk ölçüm bekleniyor…";
+        Temperatures.Text = "İlk ölçüm bekleniyor…";
+        SensorHelp.Visibility = Visibility.Collapsed;
+        var reader = new CpuSensors();
+        Task<(SensorSample Sample, string? CpuHint)>? pending = Task.Run(reader.Read);
         int tick = 0;
         try
         {
-            _sensors ??= Task.Run(LiveMonitor.Sensors);
             await foreach (var sample in LiveMonitor.Samples(source.Token))
             {
                 if (source.IsCancellationRequested) return;
-                if (_sensors?.IsCompleted == true)
+                if (pending?.IsCompleted == true)
                 {
-                    var sensors = _sensors.IsCompletedSuccessfully ? _sensors.Result : null;
-                    _gpu.Add(sensors?.Gpu);
-                    _sensors = null;
-                    Temperatures.Text = $"CPU  {Temperature(sensors?.CpuTemperature)}     GPU  {Temperature(sensors?.GpuTemperature)}";
-                    SensorHelp.Visibility = sensors is { CpuTemperature: not null, GpuTemperature: not null }
-                        ? Visibility.Collapsed : Visibility.Visible;
-                    SensorHelp.Text = "Eksik ölçümler için LibreHardwareMonitor veya OpenHardwareMonitor WMI sensörlerini kontrol edin. GPU sıcaklığı desteklenen sürücülerden de okunur.";
+                    var (sensors, hint) = await pending;
+                    pending = null;
+                    _gpu.Add(sensors.Gpu);
+                    Temperatures.Text = $"CPU  {Temperature(sensors.CpuTemperature)}     GPU  {Temperature(sensors.GpuTemperature)}";
+                    if (sensors.GpuTemperature == null)
+                        hint = (hint + " GPU sıcaklığı için sürücü veya WMI sensörü gerekiyor.").Trim();
+                    SensorHelp.Visibility = hint == null ? Visibility.Collapsed : Visibility.Visible;
+                    SensorHelp.Text = hint ?? "";
                 }
-                if (++tick % 3 == 0) _sensors ??= Task.Run(LiveMonitor.Sensors);
+                if (++tick % 3 == 0) pending ??= Task.Run(reader.Read);
                 _cpu.Add(sample.Cpu);
                 _ram.Add(100 * sample.UsedGiB / sample.TotalGiB, $"{sample.UsedGiB:N1} / {sample.TotalGiB:N1} GiB");
                 Summary.Text = $"{sample.TakenAt:T} • Son 60 ölçüm • CPU ve RAM yaklaşık 1 saniyede, GPU yaklaşık 3 saniyede yenilenir.";
@@ -94,5 +97,14 @@ public sealed partial class MonitorPage : Page
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested) { }
         catch (Exception ex) { if (_source == source) { Summary.Text = ex.Message; Stop(); } }
+        finally
+        {
+            if (pending != null)
+            {
+                try { await pending.ConfigureAwait(false); }
+                catch (Exception ex) { Services.Log(ex.Message); }
+            }
+            await Task.Run(reader.Dispose);
+        }
     }
 }

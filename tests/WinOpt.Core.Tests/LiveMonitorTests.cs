@@ -5,6 +5,16 @@ namespace WinOpt.Core.Tests;
 public class LiveMonitorTests
 {
     [Fact]
+    public void ThermalMarginIsNotACoreTemperature()
+    {
+        Assert.Equal(52.5, LiveMonitor.HighestCpuTemperature([
+            ("CPU Package", 49), ("CPU Core #1", 52.5f), ("CPU Core #2 Distance to TjMax", 76),
+            ("CPU Core #3", null), ("CPU Core #4", float.NaN), ("CPU Core #5", 151)]));
+        Assert.Null(LiveMonitor.HighestCpuTemperature([("Distance to TjMax", 73), ("CPU Package", null)]));
+        Assert.Null(LiveMonitor.HighestCpuTemperature([]));
+    }
+
+    [Fact]
     public void DriverTemperatureIsInTenthsAndRejectsUnsupportedReadings()
     {
         Assert.Equal(48.3, DisplayTemperature.Celsius(483));

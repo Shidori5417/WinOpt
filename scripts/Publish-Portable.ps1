@@ -43,7 +43,9 @@ try {
         $entries[$name] = $entry
     }
     $required = @('WinOpt.exe','WinOpt.dll','WinOpt.Core.dll','WinOpt.pri','App.xbf','MainWindow.xbf',
-        'Assets/WinOpt.ico','Assets/WinOpt.png','coreclr.dll','Microsoft.ui.xaml.dll')
+        'Assets/WinOpt.ico','Assets/WinOpt.png','coreclr.dll','Microsoft.ui.xaml.dll',
+        'LibreHardwareMonitorLib.dll','Licenses/LibreHardwareMonitor/LICENSE.txt',
+        'Licenses/LibreHardwareMonitor/SOURCE.txt','Licenses/LibreHardwareMonitor/THIRD-PARTY-NOTICES.txt')
     foreach ($page in Get-ChildItem "$app\Pages" -Filter *.xaml) {
         $required += "Pages/$($page.BaseName).xbf"
     }

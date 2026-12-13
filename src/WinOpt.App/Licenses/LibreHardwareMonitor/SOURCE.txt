@@ -1,0 +1,4 @@
+WinOpt uses the unmodified LibreHardwareMonitorLib 0.9.6 package (MPL 2.0).
+Source code for this version is available at
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6
+See LICENSE.txt and THIRD-PARTY-NOTICES.txt in this directory.

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <ApplicationIcon>Assets\WinOpt.ico</ApplicationIcon>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -24,11 +24,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Licenses\LibreHardwareMonitor\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\WinOpt.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\WinOpt.ico" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\WinOpt.Core\WinOpt.Core.csproj" />
