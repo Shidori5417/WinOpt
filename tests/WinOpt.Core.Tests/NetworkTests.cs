@@ -185,9 +185,13 @@ public sealed class NetworkTests
     public void Candidates_ComeFromDnsGroupInCatalog()
     {
         var load = CatalogLoader.LoadDirectory(Path.Combine(AppContext.BaseDirectory, "catalogs"), HandlerRegistry.CreateDefault());
-        var c = NetworkBenchmark.Candidates(load.AllTweaks).Where(x => !x.IsCurrent || x.TweakId is not null).ToList();
+        var c = NetworkBenchmark.Candidates(load.AllTweaks, []);
         Assert.Contains(c, x => x.TweakId == "dns.cloudflare" && x.Name == "Cloudflare" && x.Address.ToString() == "1.1.1.1");
         Assert.Contains(c, x => x.TweakId == "dns.adguard" && x.Address.ToString() == "94.140.14.14");
+
+        var active = IPAddress.Parse("1.1.1.1");
+        var withCurrent = NetworkBenchmark.Candidates(load.AllTweaks, [active]);
+        Assert.True(Assert.Single(withCurrent, x => x.Address.Equals(active)).IsCurrent);
     }
 
     /// <summary>Yerel sahte DNS sunucusu: once yanlis ID'li bir paket, sonra dogru yanit gonderir.</summary>

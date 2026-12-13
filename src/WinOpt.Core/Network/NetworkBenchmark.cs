@@ -112,10 +112,13 @@ public static partial class NetworkBenchmark
     public static readonly IPAddress BlackholeAddress = IPAddress.Parse("192.0.2.53");
 
     /// <summary>Katalogdaki "dns" grubundan adaylar (ilk IPv4 adresi) + sistemin su anki DNS sunuculari.</summary>
-    public static List<DnsCandidate> Candidates(IEnumerable<TweakDef> tweaks)
+    public static List<DnsCandidate> Candidates(IEnumerable<TweakDef> tweaks) =>
+        Candidates(tweaks, CurrentDnsServers());
+
+    internal static List<DnsCandidate> Candidates(IEnumerable<TweakDef> tweaks, IEnumerable<IPAddress> currentServers)
     {
         var list = new List<DnsCandidate>();
-        foreach (var ip in CurrentDnsServers())
+        foreach (var ip in currentServers)
             list.Add(new DnsCandidate($"Mevcut ({ip})", ip, null, true));
         foreach (var t in tweaks.Where(t => t.ExclusiveGroup == "dns"))
         {
