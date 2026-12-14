@@ -270,7 +270,7 @@ pub fn expand(a: &Value) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-fn servers(v: &Value, v6: bool) -> Result<Vec<String>, String> {
+pub(crate) fn servers(v: &Value, v6: bool) -> Result<Vec<String>, String> {
     let values: Vec<&str> = match v {
         Value::String(s) => s.split([',', ';', ' ']).filter(|s| !s.is_empty()).collect(),
         Value::Array(a) => a
@@ -466,9 +466,17 @@ fn set_servers(index: u32, family: &str, list: &[String]) -> Result<(), String> 
     Ok(())
 }
 
-fn write_dns(a: &Value, before: Option<&Value>) -> Result<(), String> {
+pub(crate) fn write_dns(
+    a: &Value,
+    before: Option<&Value>,
+    expected: Option<&Value>,
+) -> Result<(), String> {
+    validate(a)?;
     let index = adapter::index(a)?;
     let old = adapter::dns(a)?;
+    if expected.is_some_and(|v| v != &old) {
+        return Err("DNS ayarları değişti. Yeniden inceleyin.".into());
+    }
     let mut changes = Vec::new();
     for (key, snapshot, v6) in [("ipv4", "staticV4", false), ("ipv6", "staticV6", true)] {
         if v6 && a[key].as_array().is_none_or(Vec::is_empty) {
@@ -616,7 +624,7 @@ pub fn write(a: &Value, before: Option<&Value>) -> Result<(), String> {
                 ],
             )
         }
-        "dnsServers" => write_dns(a, before),
+        "dnsServers" => write_dns(a, before, None),
         "dohServer" => write_doh(a, before),
         k => Err(format!("Desteklenmeyen işlem: {k}")),
     }

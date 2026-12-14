@@ -801,7 +801,27 @@ fn gpu_target(a: &Value, b: &Value) -> Result<Value> {
     )
 }
 
-fn undo_target(e: &Entry) -> Result<Option<Value>> {
+// netsh sets the first address, then appends the rest. An interrupted
+// write can leave either family unchanged or at a prefix of the target.
+fn partial_dns(a: &Value, before: &Value, current: &Value) -> Result<bool> {
+    let mut changed = false;
+    for (key, old, v6) in [("ipv4", "staticV4", false), ("ipv6", "staticV6", true)] {
+        let actual = actions::servers(&current[old], v6)?;
+        if actual == actions::servers(&before[old], v6)? {
+            continue;
+        }
+        if actual.is_empty()
+            || !a[key].is_array()
+            || !actions::servers(&a[key], v6)?.starts_with(&actual)
+        {
+            return Ok(false);
+        }
+        changed = true;
+    }
+    Ok(changed)
+}
+
+fn undo_target(e: &Entry) -> Result<Option<(Value, Value)>> {
     let a = &e.action;
     validate_before(a, &e.before)?;
     let gpu;
@@ -815,22 +835,33 @@ fn undo_target(e: &Entry) -> Result<Option<Value>> {
     if restored(a, &current, &e.before) {
         return Ok(None);
     }
-    if !applied
+    let partial = !applied
+        && !e.verified
+        && a["type"] == "dnsServers"
+        && partial_dns(a, &e.before, &current)?;
+    if (!applied && !partial)
         || (a["type"] == "dnsServers"
             && a["ipv6"].as_array().is_none_or(Vec::is_empty)
             && !same_servers(&current["staticV6"], &e.before["staticV6"]))
     {
         return Err("Değer sonradan değişti, üzerine yazılmadı".into());
     }
-    Ok(Some(a.clone()))
+    Ok(Some((a.clone(), current)))
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
 enum UndoState {
     Restored,
     Admin,
-    Ready,
+    Ready([u8; 32]),
     Conflict,
+}
+
+fn ready_state(current: &Value) -> Result<UndoState> {
+    use sha2::{Digest, Sha256};
+    Ok(UndoState::Ready(
+        Sha256::digest(serde_json::to_vec(current).map_err(err)?).into(),
+    ))
 }
 
 fn undo(e: &Entry, reviewed: Option<UndoState>) -> Result<bool> {
@@ -839,13 +870,19 @@ fn undo(e: &Entry, reviewed: Option<UndoState>) -> Result<bool> {
         Some(UndoState::Conflict) => return Err("Önizlemede engellenen adım atlandı".into()),
         _ => {}
     }
-    let Some(a) = undo_target(e)? else {
+    let Some((a, current)) = undo_target(e)? else {
         return Ok(false);
     };
-    if matches!(reviewed, Some(UndoState::Restored)) {
+    if let Some(state) = reviewed
+        && state != ready_state(&current)?
+    {
         return Err("Değer önizlemeden sonra değişti".into());
     }
-    write(&a, Some(&e.before))?;
+    if a["type"] == "dnsServers" {
+        actions::write_dns(&a, Some(&e.before), Some(&current))?;
+    } else {
+        write(&a, Some(&e.before))?;
+    }
     if !restored(&a, &detect(&a)?.1, &e.before) {
         return Err("Geri alma doğrulanamadı".into());
     }
@@ -958,10 +995,10 @@ fn undo_review(j: &Journal) -> Result<(String, String, Vec<UndoState>)> {
                 blocked += 1;
                 (UndoState::Admin, "Yönetici izni gerekiyor".into())
             }
-            Ok(Some(_)) => {
+            Ok(Some((_, current))) => {
                 ready += 1;
                 adapters.include(&e.action);
-                (UndoState::Ready, "Geri alınabilir".into())
+                (ready_state(&current)?, "Geri alınabilir".into())
             }
             Err(error) => {
                 blocked += 1;
@@ -1468,6 +1505,29 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupted_dns_accepts_only_known_steps_and_binds_the_review() {
+        let action = json!({"type":"dnsServers","ipv4":["1.1.1.1","1.0.0.1"],"ipv6":["2606:4700:4700::1111","2606:4700:4700::1001"]});
+        let old = json!({"staticV4":"9.9.9.9","staticV6":""});
+        let first = json!({"staticV4":"1.1.1.1","staticV6":""});
+        let both = json!({"staticV4":"1.1.1.1,1.0.0.1","staticV6":"2606:4700:4700:0:0:0:0:1111"});
+        assert!(partial_dns(&action, &old, &first).unwrap());
+        assert!(partial_dns(&action, &old, &both).unwrap());
+        assert!(ready_state(&first).unwrap() != ready_state(&both).unwrap());
+        for changed in [
+            json!({"staticV4":"1.0.0.1","staticV6":""}),
+            json!({"staticV4":"1.1.1.1,8.8.8.8","staticV6":""}),
+            json!({"staticV4":"1.1.1.1","staticV6":"::1"}),
+            json!({"staticV4":"","staticV6":""}),
+            old.clone(),
+        ] {
+            assert!(!partial_dns(&action, &old, &changed).unwrap());
+        }
+        assert!(partial_dns(&action, &old, &json!({"staticV4":"1.1.1.1"})).is_err());
+        let v4 = json!({"type":"dnsServers","ipv4":["1.1.1.1","1.0.0.1"]});
+        assert!(!partial_dns(&v4, &old, &both).unwrap());
+        assert!(partial_dns(&v4, &old, &first).unwrap());
+    }
     #[test]
     fn approval_is_bound_to_plan_target_and_original_state() {
         let mut entries = vec![Entry {

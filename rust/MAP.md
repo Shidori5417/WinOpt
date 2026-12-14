@@ -167,6 +167,8 @@ Karşılaştırma ve onay ekranları, değişen ayarlara göre fare yenilemesini
 
 Geri alma ekranı etkin kayıtları otomatik listeler. **İncele ve geri al** düğmesi önce adımları Windows'taki güncel değerlerle karşılaştırır. Önizleme geri alınabilecek adımları, zaten eski değerinde olanları ve engellenenleri gösterir. Engellenen adımlar yeniden denemek için kayıtta kalır.
 
+Yarım kalan DNS işlemlerinde WinOpt, her adres ailesini ayrı denetler. Doğrulanmamış bir kayıtta önceki adresler veya hedef listenin başından itibaren yazılmış adresler tanınır. Farklı bir adres, beklenmedik DHCP geçişi ya da okunamayan değer varsa işlem durur. Önizlemeden sonra değişen değerler yeniden incelenmelidir.
+
 İlk uygulaması doğrulanmamış adımlar ayrıca işaretlenir. Bu durum yazma veya doğrulama sırasında kesinti yaşandığında ortaya çıkabilir. WinOpt her adımı yeniden okur. Bir değer başka bir uygulama tarafından değiştirilmişse üzerine yazmaz.
 
 Masaüstü ayarları uygulandığında ve geri alındığında ilgili değişiklikler Windows kabuğuna bildirilir. Fare ivmesi ayarları kayıt defterinden okunarak açık oturuma aktarılır. Bir değer eksik veya hatalıysa WinOpt varsayılan değer atamaz.
