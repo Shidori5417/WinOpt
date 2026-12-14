@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using WinOpt.Core.Catalog;
 using WinOpt.Core.Engine;
+using WinOpt.Core.Handlers;
 
 namespace WinOpt.Core.Tests;
 
@@ -12,11 +14,20 @@ public sealed class RevertSafetyTests : IDisposable
         public readonly List<string> Writes = [];
         private JsonNode? _restoredDns;
         public bool IgnoreWrites;
+        public bool Unreadable;
+        /// <summary>Apply, çok adımlı bir eylemin ilk adımını yazıp ikincisinde hata verir (yarım kalan değişiklik).</summary>
+        public bool ApplyHalfway;
         public override IEnumerable<string> Validate(JsonObject action) => [];
         protected override string Describe(JsonObject action) => J.Req(action, "name");
-        public override void Apply(ActionInstance instance, SystemContext ctx) => throw new NotSupportedException();
+        public override void Apply(ActionInstance instance, SystemContext ctx)
+        {
+            if (!ApplyHalfway) throw new NotSupportedException();
+            Values[Describe(instance.Action)] = "half";
+            throw new IOException("ikinci adım başarısız");
+        }
         public override DetectResult Detect(ActionInstance instance, SystemContext ctx)
         {
+            if (Unreadable) return DetectResult.NotApplicable("okunamadı");
             var value = Values[Describe(instance.Action)];
             return new(value == "new" ? DetectState.Applied : DetectState.NotApplied, value,
                 Type == "dnsServers"
@@ -37,7 +48,10 @@ public sealed class RevertSafetyTests : IDisposable
     private TweakEngine Engine(MemoryHandler handler) =>
         new(new HandlerRegistry().Register(handler), new SystemContext(), _store) { SideEffects = false };
 
-    private string Save(MemoryHandler handler, params string[] names)
+    private string Save(MemoryHandler handler, params string[] names) => Save(handler, true, names);
+
+    // verified=true: Apply tamamlandı ve doğrulandı. verified=false: Apply yarıda kaldı veya doğrulanamadı.
+    private string Save(MemoryHandler handler, bool verified, params string[] names)
     {
         var path = _store.NewPath("test");
         var journal = new JournalFile();
@@ -45,7 +59,7 @@ public sealed class RevertSafetyTests : IDisposable
             journal.Entries.Add(new JournalEntry
             {
                 Key = name, Action = new JsonObject { ["type"] = handler.Type, ["name"] = name },
-                Before = new JsonObject { ["value"] = "old" }
+                Before = new JsonObject { ["value"] = "old" }, Verified = verified
             });
         _store.Save(path, journal);
         return path;
@@ -65,6 +79,68 @@ public sealed class RevertSafetyTests : IDisposable
         Assert.Equal("new", handler.Values["B"]);
         Assert.Equal(new[] { "B", "A" }, handler.Writes);
         Assert.Equal(2, _store.Load(path + ".reverted").RevertedEntries.Count);
+    }
+
+    [Fact]
+    public void PartiallyAppliedEntryCanBeRolledBackFromJournal()
+    {
+        var handler = new MemoryHandler("memory");
+        var path = Save(handler, false, "A");
+        handler.Values["A"] = "half"; // yarım kalan değişiklik: ne eski ne yeni
+        Assert.False(Engine(handler).Revert(path).HasFailures);
+        Assert.Equal("old", handler.Values["A"]);
+        Assert.Equal(new[] { "A" }, handler.Writes);
+        Assert.Single(_store.Load(path + ".reverted").RevertedEntries);
+    }
+
+    [Fact]
+    public void VerifiedEntryStillRefusesToOverwriteExternalChange()
+    {
+        var handler = new MemoryHandler("memory");
+        var path = Save(handler, true, "A");
+        handler.Values["A"] = "half";
+        Assert.True(Engine(handler).Revert(path).HasFailures);
+        Assert.Empty(handler.Writes);
+        Assert.Equal("half", handler.Values["A"]);
+    }
+
+    [Fact]
+    public void UnreadablePartialEntryIsNeverOverwritten()
+    {
+        var handler = new MemoryHandler("memory") { Unreadable = true };
+        var path = Save(handler, false, "A");
+        Assert.True(Engine(handler).Revert(path).HasFailures);
+        Assert.Empty(handler.Writes);
+        Assert.Single(_store.Load(path).Entries);
+    }
+
+    [Fact]
+    public void ApplyThatFailsHalfwayLeavesAnUnverifiedEntryThatRevertRestores()
+    {
+        var handler = new MemoryHandler("memory") { ApplyHalfway = true };
+        handler.Values["A"] = "old";
+        var tweak = new TweakDef { Id = "t.partial", Actions = [new JsonObject { ["type"] = "memory", ["name"] = "A" }] };
+        var engine = Engine(handler);
+        var applied = engine.Apply([tweak], new() { CreateRestorePoint = false, Label = "partial" });
+        Assert.True(applied.HasFailures);
+        Assert.Equal("half", handler.Values["A"]);
+        var entry = Assert.Single(_store.Load(applied.JournalPath!).Entries);
+        Assert.False(entry.Verified);
+        Assert.False(engine.Revert(applied.JournalPath!).HasFailures);
+        Assert.Equal("old", handler.Values["A"]);
+    }
+
+    [Fact]
+    public void PartialDnsRollbackStillProtectsLaterIPv6Preferences()
+    {
+        var handler = new MemoryHandler("dnsServers");
+        var path = Save(handler, false, "A");
+        var journal = _store.Load(path);
+        journal.Entries[0].Before = new JsonObject { ["staticV4"] = "192.0.2.1", ["staticV6"] = "" };
+        _store.Save(path, journal);
+        handler.Values["A"] = "half"; // NotApplied
+        Assert.True(Engine(handler).Revert(path).HasFailures);
+        Assert.Empty(handler.Writes);
     }
 
     [Fact]
@@ -131,6 +207,24 @@ public sealed class RevertSafetyTests : IDisposable
         _store.Save(path, journal);
         Assert.False(Engine(handler).Revert(path).HasFailures);
         Assert.Single(handler.Writes);
+    }
+
+    [Fact]
+    public void DnsRevertResolvesRenamedAdapterByGuid()
+    {
+        var nics = new[] { ("{AAAA-1}", "Ethernet 2"), ("{BBBB-2}", "Wi-Fi") };
+        // Günlükte "Ethernet" yazıyor ama kart sonradan "Ethernet 2" olarak yeniden adlandırıldı.
+        Assert.Equal("Ethernet 2", DnsServersHandler.ResolveAdapterName("{aaaa-1}", "Ethernet", nics));
+        Assert.Equal("Wi-Fi", DnsServersHandler.ResolveAdapterName("BBBB-2", "Eski ad", nics));
+    }
+
+    [Fact]
+    public void DnsAdapterNameFallsBackToCachedNameOnlyWithoutGuidMatch()
+    {
+        var nics = new[] { ("{AAAA-1}", "Ethernet") };
+        Assert.Equal("Eski", DnsServersHandler.ResolveAdapterName("{CCCC-3}", "Eski", nics));
+        Assert.Equal("Eski", DnsServersHandler.ResolveAdapterName(null, "Eski", nics));
+        Assert.Throws<InvalidOperationException>(() => DnsServersHandler.ResolveAdapterName("{CCCC-3}", null, nics));
     }
 
     [Fact]
