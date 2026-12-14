@@ -1,4 +1,4 @@
-//! Optional package thermometer for Intel Alder Lake desktop CPUs.
+//! Optional package thermometer for Intel Alder Lake and Raptor Lake CPUs.
 //! No arbitrary register interface, driver setup or elevation. The installed
 //! library and the official, separately distributed module must both match.
 use sha2::{Digest, Sha256};
@@ -56,9 +56,20 @@ fn supported() -> bool {
     if cpu.eax < 6 || [cpu.ebx, cpu.edx, cpu.ecx] != [0x756e6547, 0x49656e69, 0x6c65746e] {
         return false;
     }
-    let signature = __cpuid(1).eax;
-    // Family 6, model 0x97, package thermal management available.
-    signature & 0x0fff_0ff0 == 0x0009_0670 && __cpuid(6).eax & (1 << 6) != 0
+    let features = __cpuid(1);
+    supports_package(features.eax, features.edx, __cpuid(6).eax)
+}
+
+#[cfg(any(target_arch = "x86_64", test))]
+fn supports_package(signature: u32, features: u32, thermal: u32) -> bool {
+    // CPUID.01H:EDX.MSR and CPUID.06H:EAX.PTM are both required.
+    // Ignore stepping, but match the entire extended family and model.
+    features & (1 << 5) != 0
+        && thermal & (1 << 6) != 0
+        && matches!(
+            signature & 0x0fff_0ff0,
+            0x0009_0670 | 0x0009_06a0 | 0x000b_0670 | 0x000b_06a0 | 0x000b_06f0
+        )
 }
 #[cfg(not(target_arch = "x86_64"))]
 fn supported() -> bool {
@@ -193,6 +204,16 @@ pub(super) fn temperature() -> Result<f64, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn family_and_thermal_capabilities_are_required() {
+        for signature in [0x90672, 0x906af, 0xb0671, 0xb06a2, 0xb06f5] {
+            assert!(supports_package(signature, 32, 64));
+            assert!(!supports_package(signature, 0, 64));
+            assert!(!supports_package(signature, 32, 1));
+            assert!(!supports_package(signature | (1 << 20), 32, 64));
+        }
+        assert!(!supports_package(0x906e0, 32, 64));
+    }
     #[test]
     fn package_temperature_rejects_invalid_status() {
         assert_eq!(
