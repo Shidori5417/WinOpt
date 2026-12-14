@@ -1,8 +1,8 @@
 //! Curated package selection, WinGet inventory, installation queue and verification.
 use chrono::Local;
-use sha2::{Digest,Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     env,
@@ -52,8 +52,8 @@ struct Options {
     all: bool,
     unknown: bool,
     others: bool,
-    snapshot:Option<String>,
-    file_hash:Option<String>,
+    snapshot: Option<String>,
+    file_hash: Option<String>,
 }
 fn parse(args: &[String]) -> Result<Options> {
     let mut o = Options::default();
@@ -66,7 +66,7 @@ fn parse(args: &[String]) -> Result<Options> {
                 .ok_or_else(|| format!("{arg} bir değer bekliyor"))
         };
         match arg.as_str() {
-            "--snapshot" if o.snapshot.is_none()=>o.snapshot=Some(value()?),
+            "--snapshot" if o.snapshot.is_none() => o.snapshot = Some(value()?),
             "--preset" => o.preset = Some(value()?),
             "--category" => o.category = Some(value()?),
             "--search" => o.search = Some(value()?),
@@ -100,7 +100,12 @@ fn parse(args: &[String]) -> Result<Options> {
         }
     }
     let cmd = o.cmd.as_str();
-    if let Some(hash)=&o.snapshot && (!matches!(cmd,"install"|"import"|"uninstall"|"upgrade") || (hash=="new" && (!o.dry||o.yes)) || (hash!="new" && (hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_hexdigit())))){
+    if let Some(hash) = &o.snapshot
+        && (!matches!(cmd, "install" | "import" | "uninstall" | "upgrade")
+            || (hash == "new" && (!o.dry || o.yes))
+            || (hash != "new"
+                && (hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()))))
+    {
         return Err("Önizleme özeti geçersiz.".into());
     }
     if (o.all && (cmd != "upgrade" || !o.ids.is_empty()))
@@ -689,17 +694,33 @@ fn verified(op: &str, old: Option<&Package>, now: Option<&Package>) -> bool {
     }
 }
 
-fn verify_plan(op:&str,jobs:&[Job<'_>],o:&Options,before:&Inventory)->Result<()>{
-    let Some(expected)=&o.snapshot else{return Ok(())};
-    let plan:Vec<_>=jobs.iter().map(|j|{
-        let installed=before.get(&j.pkg.id.to_ascii_lowercase());
-        (&j.pkg.id,&j.pkg.source,&j.pkg.version,j.app.map(|a|(&a.id,&a.scope,&a.note)),installed.map(|p|(&p.id,&p.source,&p.version)))
-    }).collect();
-    let data=serde_json::to_vec(&(op,&o.cmd,&o.scope,o.unknown,&o.file_hash,plan)).map_err(|e|e.to_string())?;
-    let digest=format!("{:x}",Sha256::digest(data));
-    if expected=="new" && o.dry&&!o.yes{
+fn plan_digest(op: &str, jobs: &[Job<'_>], o: &Options, before: &Inventory) -> Result<String> {
+    let plan: Vec<_> = jobs
+        .iter()
+        .map(|j| {
+            let installed = before.get(&j.pkg.id.to_ascii_lowercase());
+            (
+                &j.pkg.id,
+                &j.pkg.source,
+                &j.pkg.version,
+                j.app.map(|a| (&a.id, &a.scope, &a.note)),
+                installed.map(|p| (&p.id, &p.source, &p.version)),
+            )
+        })
+        .collect();
+    let data = serde_json::to_vec(&(op, &o.cmd, &o.scope, o.unknown, &o.file_hash, plan))
+        .map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(data)))
+}
+
+fn verify_plan(op: &str, jobs: &[Job<'_>], o: &Options, before: &Inventory) -> Result<()> {
+    let Some(expected) = &o.snapshot else {
+        return Ok(());
+    };
+    let digest = plan_digest(op, jobs, o, before)?;
+    if expected == "new" && o.dry && !o.yes {
         println!("Önizleme özeti • {digest}");
-    }else if expected!=&digest{
+    } else if expected != &digest {
         return Err("Dosya, paket listesi veya kurulu sürümler değişti. Tekrar önizleyin.".into());
     }
     Ok(())
@@ -707,12 +728,12 @@ fn verify_plan(op:&str,jobs:&[Job<'_>],o:&Options,before:&Inventory)->Result<()>
 
 fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
     if jobs.is_empty() {
-        verify_plan(op,&jobs,o,&Inventory::new())?;
+        verify_plan(op, &jobs, o, &Inventory::new())?;
         println!("Yapılacak bir şey yok.");
         return Ok(());
     }
     let before = inventory()?;
-    verify_plan(op,&jobs,o,&before)?;
+    verify_plan(op, &jobs, o, &before)?;
     let mut pending = Vec::new();
     let verb = match op {
         "install" => "KURULACAK",
@@ -734,8 +755,26 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
             );
             continue;
         }
-        let scope=if op=="install"&&pkg.source=="winget" {match o.scope.as_deref().or_else(||job.app.and_then(|a|a.scope.as_deref())){Some("user")=>" • Bu hesap",Some("machine")=>" • Tüm kullanıcılar",_=>""}}else{""};
-        println!("{verb} • {} ({}){scope}", pkg.id, pkg.source);
+        let scope = if op == "install" && pkg.source == "winget" {
+            match o
+                .scope
+                .as_deref()
+                .or_else(|| job.app.and_then(|a| a.scope.as_deref()))
+            {
+                Some("user") => " • Bu hesap",
+                Some("machine") => " • Tüm kullanıcılar",
+                _ => "",
+            }
+        } else {
+            ""
+        };
+        let target = pkg
+            .version
+            .as_deref()
+            .filter(|_| op == "upgrade")
+            .map(|v| format!(" • {v}"))
+            .unwrap_or_default();
+        println!("{verb} • {} ({}){scope}{target}", pkg.id, pkg.source);
         if let Some(note) = job.app.and_then(|a| a.note.as_ref()) {
             println!(" ! {note}");
         }
@@ -874,15 +913,20 @@ pub fn run(args: &[String]) -> Result<()> {
             let file =
                 fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
             serde_json::to_writer_pretty(file, &set).map_err(|e| e.to_string())?;
-            println!("{} katalog uygulaması • {} ek paket",set["apps"].as_array().map_or(0,Vec::len),set["packages"].as_array().map_or(0,Vec::len));
+            println!(
+                "{} katalog uygulaması • {} ek paket",
+                set["apps"].as_array().map_or(0, Vec::len),
+                set["packages"].as_array().map_or(0, Vec::len)
+            );
             println!("Uygulama listesi yazıldı: {}", path.display());
         }
         "import" => {
             let path = Path::new(o.input.as_ref().ok_or("import için -i DOSYA gerekli")?);
-            let raw=fs::read_to_string(path).map_err(|e|format!("{}: {e}",path.display()))?;
-            let value=serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e|e.to_string())?;
-            o.file_hash=Some(format!("{:x}",Sha256::digest(raw.as_bytes())));
-            let ids = import(&cat,&value)?;
+            let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+                .map_err(|e| e.to_string())?;
+            o.file_hash = Some(format!("{:x}", Sha256::digest(raw.as_bytes())));
+            let ids = import(&cat, &value)?;
             return queue("install", cat.resolve(&ids)?, &o);
         }
         "install" | "uninstall" => {
@@ -913,10 +957,15 @@ pub fn run(args: &[String]) -> Result<()> {
                     })
                     .collect();
             } else {
-                jobs.retain(|j| {
-                    available
+                jobs.retain_mut(|j| {
+                    let Some(pkg) = available
                         .get(&j.pkg.id.to_ascii_lowercase())
-                        .is_some_and(|p| p.source == j.pkg.source)
+                        .filter(|p| p.source == j.pkg.source)
+                    else {
+                        return false;
+                    };
+                    j.pkg.version.clone_from(&pkg.version);
+                    true
                 });
             }
             return queue("upgrade", jobs, &o);
@@ -969,6 +1018,64 @@ mod tests {
             ["uninstall", "--preset", "temel"],
         ] {
             assert!(parse(&args.map(str::to_owned)).is_err());
+        }
+    }
+    #[test]
+    fn approval_covers_operation_source_scope_file_and_installed_version() {
+        let mut options = Options {
+            cmd: "import".into(),
+            file_hash: Some("a".into()),
+            ..Default::default()
+        };
+        let mut jobs = catalog_for_test_jobs();
+        let mut before = Inventory::new();
+        let mut installed = jobs[0].pkg.clone();
+        installed.version = Some("1".into());
+        before.insert("example.app".into(), installed);
+        options.snapshot = Some(plan_digest("install", &jobs, &options, &before).unwrap());
+        assert!(verify_plan("install", &jobs, &options, &before).is_ok());
+        assert!(verify_plan("uninstall", &jobs, &options, &before).is_err());
+        assert!(verify_plan("install", &[], &options, &before).is_err());
+        options.scope = Some("user".into());
+        assert!(verify_plan("install", &jobs, &options, &before).is_err());
+        options.scope = None;
+        options.file_hash = Some("b".into());
+        assert!(verify_plan("install", &jobs, &options, &before).is_err());
+        options.file_hash = Some("a".into());
+        jobs[0].pkg.source = "msstore".into();
+        assert!(verify_plan("install", &jobs, &options, &before).is_err());
+        jobs[0].pkg.source = "winget".into();
+        before.get_mut("example.app").unwrap().version = Some("2".into());
+        assert!(verify_plan("install", &jobs, &options, &before).is_err());
+    }
+    fn catalog_for_test_jobs() -> Vec<Job<'static>> {
+        vec![Job {
+            app: None,
+            pkg: Package {
+                id: "Example.App".into(),
+                source: "winget".into(),
+                version: None,
+            },
+        }]
+    }
+    #[test]
+    fn snapshots_must_be_unambiguous() {
+        for args in [
+            "import --snapshot new --yes",
+            "import --snapshot new",
+            "import --snapshot wrong --dry-run",
+            "export --snapshot new --dry-run",
+            "install --snapshot new --snapshot new --dry-run",
+        ] {
+            assert!(
+                parse(
+                    &args
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                )
+                .is_err()
+            );
         }
     }
     #[test]

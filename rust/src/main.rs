@@ -32,6 +32,7 @@ mod sensor_sources;
 mod theme;
 mod thermals;
 mod traffic_view;
+mod transfer_view;
 #[cfg(feature = "image")]
 mod visual_test;
 mod wmi;

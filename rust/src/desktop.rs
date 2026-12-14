@@ -92,6 +92,7 @@ struct Request {
 }
 struct App {
     programs: crate::installed_view::Programs,
+    transfer: crate::transfer_view::Transfer,
     security: crate::security_view::SecurityView,
     power: crate::power_view::PowerView,
     tools: crate::maintenance_view::Tools,
@@ -194,6 +195,9 @@ fn preview(args: &[String]) -> Option<Vec<String>> {
             ) =>
         {
             *a.last_mut()? = "--dry-run".into();
+            if a[1] != "remove-installed" {
+                a.extend(["--snapshot".into(), "new".into()]);
+            }
         }
         _ => return None,
     }
@@ -221,6 +225,7 @@ impl App {
             journals: Default::default(),
             backups: Default::default(),
             programs: Default::default(),
+            transfer: Default::default(),
             security: Default::default(),
             power: Default::default(),
             tools: Default::default(),
@@ -490,6 +495,9 @@ impl App {
                 ctx.request_repaint()
             } else if i == 28 {
                 self.health.receive(r)
+            } else if i == 32 {
+                self.transfer.receive(&job.args, r);
+                ctx.request_repaint()
             } else if i == 31 {
                 self.programs.receive(&job.args, job.write, r);
                 ctx.request_repaint()
@@ -909,6 +917,26 @@ impl App {
     fn page(&mut self, ui: &mut Ui, p: Palette) {
         let i = self.page;
         let page = &PAGES[i];
+        if i == 32 {
+            use crate::transfer_view::Action;
+            match self
+                .transfer
+                .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                Some(Action::Read(args)) => self.start(ui.ctx(), i, args, false),
+                Some(Action::Save(args)) => self.start(ui.ctx(), i, args, true),
+                Some(Action::Confirm(args, summary)) => {
+                    self.pending = Some(Request {
+                        page: i,
+                        label: "Paketleri kur".into(),
+                        args,
+                        preview: Some(summary),
+                    })
+                }
+                None => (),
+            }
+            return;
+        }
         if i == 31 {
             if self.programs.refresh && self.task.is_none() && self.pending.is_none() {
                 self.programs.start();
@@ -1411,6 +1439,7 @@ impl App {
         ui.set_width(510.);ui.label(bold(format!("{}  /  {}",PAGES[r.page].name,r.label),21.));
         ui.colored_label(p.warn,match r.page{
             12|16|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
+            10|11|32 if matches!(r.args[1].as_str(),"install"|"upgrade"|"import")=>"WinGet kaynak ve paket lisansları kabul edilir. Windows yönetici izni isteyebilir.",
             17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
             18=>"İlk kayıtta doğrulanmış PresentMon indirilir.",
             19 if r.args[1]=="--install"=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",

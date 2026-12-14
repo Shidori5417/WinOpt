@@ -375,6 +375,45 @@ fn power_report_and_snapshot_validation_are_read_only() {
     assert!(!cli(&args(id, "invalid")).status.success());
 }
 #[test]
+fn transfer_rechecks_file_bytes_and_scope_without_running_winget() {
+    let path = std::env::temp_dir().join(format!(
+        "Örnek liste {}-{}.json",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    let original = "\u{feff}{\"format\":\"winopt-appset/1\",\"apps\":[],\"packages\":[]}";
+    let mut file = fs::File::create_new(&path).unwrap();
+    std::io::Write::write_all(&mut file, original.as_bytes()).unwrap();
+    drop(file);
+    let preview = |scope: &str, hash: &str| {
+        cli(&[
+            "apps",
+            "import",
+            "-i",
+            path.to_str().unwrap(),
+            "--scope",
+            scope,
+            "--dry-run",
+            "--snapshot",
+            hash,
+        ])
+    };
+    let out = preview("user", "new");
+    assert!(out.status.success());
+    let summary = String::from_utf8(out.stdout).unwrap();
+    let hash = summary
+        .lines()
+        .find_map(|line| line.strip_prefix("Önizleme özeti • "))
+        .unwrap();
+    assert!(preview("user", hash).status.success());
+    assert!(!preview("machine", hash).status.success());
+    fs::write(&path, format!("{original} ")).unwrap();
+    let stale = preview("user", hash);
+    fs::remove_file(&path).unwrap();
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Tekrar önizleyin"));
+}
+#[test]
 fn legacy_journal_preview_is_read_only() {
     let dir = std::env::temp_dir().join(format!(
         "winopt-journal-{}-{}",

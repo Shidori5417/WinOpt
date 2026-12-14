@@ -48,6 +48,7 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     let driver = std::env::var_os("WINOPT_TEST_DRIVER").is_some();
     let journals = std::env::var_os("WINOPT_TEST_JOURNALS").is_some();
     let next = [
+        (32, compact),
         (31, compact),
         (21, compact),
         (20, compact),
@@ -66,7 +67,9 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     ]
     .into_iter()
     .filter(|(id, _)| {
-        if std::env::var_os("WINOPT_TEST_PROGRAMS").is_some() {
+        if std::env::var_os("WINOPT_TEST_TRANSFER").is_some() {
+            *id == 32
+        } else if std::env::var_os("WINOPT_TEST_PROGRAMS").is_some() {
             *id == 31
         } else if std::env::var_os("WINOPT_TEST_SECURITY").is_some() {
             *id == 21

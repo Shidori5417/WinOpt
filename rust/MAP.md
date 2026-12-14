@@ -47,6 +47,8 @@ Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerl
 
 ## Rust arayüzünde kullanım
 
+**Paket aktarımı** WinOpt ve WinGet JSON dosyalarını önizler. Önizlemede kurulu paketler ayrılır. Kurulumdan önce WinOpt dosya içeriğini, kapsamı, paket kaynaklarını ve ilgili yüklü sürümleri yeniden denetler. Bir fark varsa yeni önizleme ister. Dışa aktarım, program listesini yeni bir dosyaya kaydeder. Uygulama verilerini veya belirli sürümleri yedeklemez. Komut satırında `apps import -i liste.json --dry-run --snapshot new` ile alınan özet `apps import -i liste.json --yes --snapshot ÖZET` ile kullanılabilir.
+
 **Yüklü programlar** açıldığında Win32, MSI ve Store kayıtlarını listeler. Program adı, yayıncı veya paket anahtarı ile arayın. Boyuta göre sıralama ve filtreleme diski tekrar taramaz. Kayıt değişirse seçimi yenileyin. **Kaldırmayı incele** önce salt okunur bir önizleme çalıştırır. Onay sonrasında paket kimliği, sürümü, kapsamı ve kaldırma izni yeniden kontrol edilir. Kaldırma geri alınamaz. Komut satırından yapılandırılmış liste için `apps installed --json` kullanın.
 
 **Güvenlik** açıldığında Defender, imza güncellemesi, gerçek zamanlı koruma, Güvenli Önyükleme, TPM sürümü, ağ türleri ve güvenlik duvarı profillerini okur. `security --json` aynı satırları döndürür. TPM sürümü Windows TBS üzerinden sorgulanır. Ayrıntılar için WMI okuması yapılamasa bile algılanan sürüm gösterilir. Bilinmeyen durumlar kapalı sayılmaz. Üçüncü taraf antivirüsleri değerlendirilmez.
