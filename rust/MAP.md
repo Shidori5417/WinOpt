@@ -1,5 +1,7 @@
 # WinOpt • Rust geliştirme sürümü
 
+[Arayüz önerileri ve kabul ölçütleri](ARAYUZ.md)
+
 Yönetici izni gereken ve gerekmeyen ayarları birlikte seçtiğinizde **Diğerlerini önizle** ile yalnızca mevcut oturumda uygulanabilecek değişiklikleri inceleyebilirsiniz. **Yönetici olarak aç** seçeneği yalnızca açık kataloğun seçimlerini ve varsa seçilen oyun yolunu taşır. Yeni pencere ayarları tekrar tarar ve uygulamadan önce yeniden onay ister. Güç planını diğer ayarlardan ayrı uygulayın.
 
 ZIP dosyasını bir klasöre çıkarın ve **winopt.exe** dosyasını açın. Yanındaki **winopt-cli.exe**, kataloglar ve lisans klasörü aynı yerde kalmalı. Rust arayüzü ve komut motoru C# uygulaması, .NET 10 veya PowerShell başlatmadan çalışır. Bazı işlemler Windows'un yerleşik araçlarını kullanır. Uygulama kurulumu için WinGet gerekir.
