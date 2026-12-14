@@ -1968,33 +1968,25 @@ impl App {
             self.states[i].profile_toolbar(ui, &ids);
         }
         if i == 18 {
-            ui.label(bold("Canlı ölçüm", 15.).color(p.accent));
-            if let Some((label, args)) = ui
-                .add_enabled_ui(self.task.is_none(), |ui| self.frames.picker(ui, p))
-                .inner
-            {
-                self.pending = Some(Request {
-                    page: i,
-                    label,
-                    args,
-                    preview: None,
+            self.frames.summary(ui, p);
+            if ui.available_width() >= 820. {
+                ui.columns(2, |col| {
+                    p.card().show(&mut col[0], |ui| self.frame_live(ui, p));
+                    p.card().show(&mut col[1], |ui| self.frame_csv(ui, p));
                 });
-            }
-            if let Some(args) = ui
-                .add_enabled_ui(self.task.is_none(), |ui| self.frames.session(ui, p))
-                .inner
-            {
-                let label = if args[1] == "--stop" {
-                    "İzlemeyi durdur"
+            } else {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.frames.history_tab, false, "Canlı ölçüm");
+                    ui.selectable_value(&mut self.frames.history_tab, true, "CSV ve geçmiş");
+                });
+                if self.frames.history_tab {
+                    self.frame_csv(ui, p);
                 } else {
-                    "Tek oturumluk oyun profili"
-                };
-                self.dispatch(ui.ctx(), i, label, "games", args);
+                    self.frame_live(ui, p);
+                }
             }
-            ui.add_space(6.);
-            ui.label(bold("CSV ve ölçüm geçmişi", 15.).color(p.muted));
         }
-        if !cat && i != 9 {
+        if !cat && !matches!(i, 9 | 18) {
             self.states[i].options(ui, i, p);
         }
         if matches!(i, 4 | 17 | 18 | 7..=9) {
@@ -2048,7 +2040,7 @@ impl App {
         ui.add_enabled_ui(self.task.is_none(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for &(label, t) in page.actions {
-                    if i == 1 {
+                    if matches!(i, 1 | 18) {
                         continue;
                     }
                     if (2..=7).contains(&i) && t.starts_with("apply ") && t.contains("--yes") {
@@ -2117,6 +2109,45 @@ impl App {
         if let Some(cat) = &self.cats[i] {
             self.states[i].catalog(ui, p, cat, i);
         }
+    }
+    fn frame_live(&mut self, ui: &mut Ui, p: Palette) {
+        let i = 18;
+        ui.label(bold("Canlı ölçüm", 15.).color(p.accent));
+        if let Some((label, args)) = ui
+            .add_enabled_ui(self.task.is_none(), |ui| self.frames.picker(ui, p))
+            .inner
+        {
+            self.pending = Some(Request {
+                page: i,
+                label,
+                args,
+                preview: None,
+            });
+        }
+        if let Some(args) = ui
+            .add_enabled_ui(self.task.is_none(), |ui| self.frames.session(ui, p))
+            .inner
+        {
+            let label = if args[1] == "--stop" {
+                "İzlemeyi durdur"
+            } else {
+                "Tek oturumluk oyun profili"
+            };
+            self.dispatch(ui.ctx(), i, label, "games", args);
+        }
+    }
+    fn frame_csv(&mut self, ui: &mut Ui, p: Palette) {
+        ui.label(bold("CSV ve geçmiş", 15.).color(p.accent));
+        ui.add_enabled_ui(self.task.is_none(), |ui| {
+            self.states[18].options(ui, 18, p);
+            ui.horizontal_wrapped(|ui| {
+                for &(label, t) in PAGES[18].actions {
+                    if p.button(ui, label, label == "CSV incele").clicked() {
+                        self.action(ui.ctx(), label, t);
+                    }
+                }
+            });
+        });
     }
     fn links(&mut self, ui: &mut Ui, i: usize) {
         ui.horizontal_wrapped(|ui| self.inline_links(ui, i));

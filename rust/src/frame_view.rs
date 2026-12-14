@@ -8,6 +8,7 @@ use crate::{
 use eframe::egui::*;
 #[derive(Default)]
 pub struct Frames {
+    pub history_tab: bool,
     competitive: bool,
     pub refresh: bool,
     targets: Vec<CaptureTarget>,
@@ -73,7 +74,7 @@ impl Frames {
         ui.horizontal_wrapped(|ui| {
             let label = |row: &CaptureTarget| format!("{}  ·  {}", row.name, row.pid);
             ComboBox::from_id_salt("frame-process")
-                .width(290.)
+                .width(ui.available_width().min(290.))
                 .truncate()
                 .selected_text(
                     self.selection()
@@ -143,6 +144,41 @@ impl Frames {
             Some(reports::render(report, None))
         }
     }
+    pub fn summary(&self, ui: &mut Ui, p: Palette) {
+        let Some(report) = self.reports.get(self.current) else {
+            return;
+        };
+        let m = &report.metrics;
+        let prior = self
+            .reference
+            .and_then(|j| self.reports.get(j))
+            .map(|r| &r.metrics);
+        p.card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(Label::new(bold(self.label(self.current), 14.).color(p.accent)).truncate());
+            ui.columns(3, |cols| {
+                for (col, (title, value, old, unit, lower)) in cols.iter_mut().zip([
+                    ("Ortalama", m.fps, prior.map(|x| x.fps), "FPS", false),
+                    ("%1 düşük", m.low, prior.map(|x| x.low), "FPS", false),
+                    ("P99 kare süresi", m.p99, prior.map(|x| x.p99), "ms", true),
+                ]) {
+                    col.colored_label(p.muted, title);
+                    col.label(bold(format!("{value:.2} {unit}").replace('.', ","), 22.));
+                    if let Some(base) = old {
+                        let diff = value - base;
+                        let c = if diff.abs() < 0.005 {
+                            p.muted
+                        } else if (diff < 0.) == lower {
+                            p.green
+                        } else {
+                            p.warn
+                        };
+                        col.colored_label(c, format!("{diff:+.2} {unit}").replace('.', ","));
+                    }
+                }
+            });
+        });
+    }
     pub fn draw(&mut self, ui: &mut Ui, p: Palette, idle: bool) -> Option<(String, String)> {
         if self.reports.is_empty() {
             return None;
@@ -173,20 +209,6 @@ impl Frames {
             self.reference=reference;
             let prior=reference.map(|j|&self.reports[j].metrics);
             ui.separator();
-            ui.columns(3,|cols|{
-                for (col,(title,value,old,unit,lower)) in cols.iter_mut().zip([
-                    ("Ortalama",m.fps,prior.map(|x|x.fps),"FPS",false),
-                    ("%1 düşük",m.low,prior.map(|x|x.low),"FPS",false),
-                    ("P99 kare süresi",m.p99,prior.map(|x|x.p99),"ms",true)]){
-                    col.colored_label(p.muted,title);
-                    col.label(bold(format!("{value:.2} {unit}").replace('.',","),22.));
-                    if let Some(base)=old{
-                        let diff=value-base;
-                        let c=if diff.abs()<0.005{p.muted}else if (diff<0.)==lower{p.green}else{p.warn};
-                        col.colored_label(c,format!("{diff:+.2} {unit}").replace('.',","));
-                    }
-                }
-            });
             ui.add_space(5.);
             timeline(ui,p,m,prior);
             ui.horizontal_wrapped(|ui|{
