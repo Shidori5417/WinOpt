@@ -100,20 +100,10 @@ impl Overview {
             .and_then(|map| map.catalogs.get(key));
         let response = p
             .card()
-            .inner_margin(12)
+            .inner_margin(Margin::symmetric(11, 8))
             .show(col, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(bold(PAGES[id].name, 15.));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(s) = stats {
-                            ui.label(
-                                bold(format!("{} / {}", s.matched, s.applicable), 14.)
-                                    .color(p.accent),
-                            );
-                        }
-                    });
-                });
+                ui.label(bold(PAGES[id].name, 15.));
                 let (ratio, hint, tint) = match stats {
                     Some(s) => {
                         let hint = if s.errors > 0 {
@@ -123,12 +113,18 @@ impl Overview {
                         } else if s.applicable == 0 {
                             "Uygun ayar yok".into()
                         } else {
-                            "Ayarları incele".into()
+                            String::new()
                         };
                         (
                             s.matched as f32 / s.applicable.max(1) as f32,
                             hint,
-                            if s.errors > 0 { p.warn } else { p.accent },
+                            if s.errors > 0 {
+                                p.warn
+                            } else if s.applicable > 0 && s.matched == s.applicable {
+                                p.green
+                            } else {
+                                p.accent
+                            },
                         )
                     }
                     None => (
@@ -148,12 +144,28 @@ impl Overview {
                         .fill(tint)
                         .animate(false),
                 );
-                ui.colored_label(if tint == p.warn { p.warn } else { p.muted }, hint);
+                if let Some(s) = stats.filter(|s| s.applicable > 0) {
+                    let mut line = format!("{}/{} grup eşleşiyor", s.matched, s.applicable);
+                    if !hint.is_empty() {
+                        line.push_str(&format!("  ·  {hint}"));
+                    }
+                    ui.label(RichText::new(line).size(13.).color(tint));
+                } else {
+                    ui.colored_label(tint, hint);
+                }
             })
             .response;
 
+        let response = response.interact(Sense::click());
+        if response.hovered() || response.has_focus() {
+            col.painter().rect_stroke(
+                response.rect,
+                13,
+                Stroke::new(1_f32, p.accent),
+                StrokeKind::Inside,
+            );
+        }
         response
-            .interact(Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(
                 "Eşleşen grup / uygulanabilir grup. Alternatif seçenekler bir kez sayılır.",
@@ -190,34 +202,6 @@ impl Overview {
             self.cats.poll(ui.ctx(), false);
             self.apps.poll(ui.ctx(), true);
         }
-        let scanning = self.cats.job.is_some() || self.apps.job.is_some();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(bold("Ayar denetimi", 19.));
-            if let Some(data) = &self.cats.value {
-                ui.colored_label(
-                    p.muted,
-                    format!(
-                        "{} ayar",
-                        data.catalogs.values().map(|s| s.tweaks).sum::<usize>()
-                    ),
-                );
-            }
-            if scanning {
-                ui.spinner();
-                if ui.link("Durdur").clicked() {
-                    self.cancel();
-                    self.paused = true;
-                }
-            } else if ui.add_enabled(!busy, Button::new("Yenile")).clicked() {
-                self.paused = false;
-                self.cats.done = None;
-                self.apps.done = None;
-                ui.ctx().request_repaint();
-            }
-        });
-        if let Some(err) = &self.cats.error {
-            ui.colored_label(p.warn, err);
-        }
         if let Some(data) = &self.cats.value {
             ui.horizontal_wrapped(|ui| {
                 if ui.link("Sistem diski").clicked() {
@@ -250,7 +234,35 @@ impl Overview {
                 }
             });
         }
-        let n = if ui.available_width() < 680. { 2 } else { 3 };
+        let scanning = self.cats.job.is_some() || self.apps.job.is_some();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(bold("Ayar denetimi", 19.));
+            if let Some(data) = &self.cats.value {
+                ui.colored_label(
+                    p.muted,
+                    format!(
+                        "{} ayar",
+                        data.catalogs.values().map(|s| s.tweaks).sum::<usize>()
+                    ),
+                );
+            }
+            if scanning {
+                ui.spinner();
+                if ui.link("Durdur").clicked() {
+                    self.cancel();
+                    self.paused = true;
+                }
+            } else if ui.add_enabled(!busy, Button::new("Yenile")).clicked() {
+                self.paused = false;
+                self.cats.done = None;
+                self.apps.done = None;
+                ui.ctx().request_repaint();
+            }
+        });
+        if let Some(err) = &self.cats.error {
+            ui.colored_label(p.warn, err);
+        }
+        let n = if ui.available_width() < 610. { 2 } else { 3 };
         for row in PAGES_BY_ID.chunks(n) {
             ui.columns(n, |cols| {
                 for (col, (key, id)) in cols.iter_mut().zip(row) {

@@ -68,19 +68,37 @@ impl Series {
             let unit = if traffic { " Mbit/sn" } else { "%" };
             ui.label(
                 bold(
-                    self.value().map_or("—".into(), |v| {
-                        format!(
-                            "{v:.precision$}{unit}",
-                            precision = if traffic { 2 } else { 1 }
-                        )
-                        .replace('.', ",")
-                    }),
-                    29.,
+                    self.value().map_or_else(
+                        || {
+                            if self.0.len() < 2 {
+                                "Ölçülüyor…".into()
+                            } else {
+                                "Veri yok".into()
+                            }
+                        },
+                        |v| {
+                            format!(
+                                "{v:.precision$}{unit}",
+                                precision = if traffic { 2 } else { 1 }
+                            )
+                            .replace('.', ",")
+                        },
+                    ),
+                    if self.value().is_some() { 26. } else { 19. },
                 )
                 .color(c),
             );
             let (r, resp) = ui.allocate_exact_size(
-                vec2(ui.available_width(), if traffic { 106. } else { 64. }),
+                vec2(
+                    ui.available_width(),
+                    if traffic {
+                        106.
+                    } else if ui.ctx().content_rect().height() < 700. {
+                        34.
+                    } else {
+                        54.
+                    },
+                ),
                 Sense::hover(),
             );
             let painter = ui.painter();

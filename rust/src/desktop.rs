@@ -1115,7 +1115,7 @@ impl App {
 
     fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
         ui.horizontal(|ui| {
-            ui.label(bold("Genel bakış", 29.));
+            ui.label(bold("Genel bakış", 24.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if p.button(ui, "Sistem analizi", true).clicked() {
                     self.open(26)
@@ -1131,7 +1131,6 @@ impl App {
             ))
             .color(p.muted),
         );
-        ui.add_space(9.);
         self.metrics.draw(ui, p);
         ui.horizontal(|ui| {
             ui.label(
@@ -1145,7 +1144,6 @@ impl App {
                 }
             });
         });
-        ui.add_space(13.);
         if let Some(i) = self
             .overview
             .draw(ui, p, self.task.is_some() || self.pending.is_some())
