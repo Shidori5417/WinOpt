@@ -1,0 +1,35 @@
+[package]
+name = "winopt"
+version = "1.1.0-dev"
+edition = "2024"
+default-run = "winopt"
+
+[[bin]]
+name = "winopt"
+path = "src/main.rs"
+
+[[bin]]
+name = "winopt-cli"
+path = "src/cli.rs"
+
+[dependencies]
+roxmltree = "0.20"
+base64 = "0.22"
+csv = "1"
+chrono = "0.4"
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+sha2 = "0.10"
+winreg = "0.55"
+windows-sys = {version="0.61",features=[
+ "Win32_Foundation","Win32_Storage_FileSystem","Win32_NetworkManagement_IpHelper",
+ "Win32_NetworkManagement_Ndis","Win32_Networking_WinSock","Win32_Security_Cryptography",
+ "Win32_System_Power","Win32_System_Registry","Win32_System_SystemInformation",
+ "Win32_System_LibraryLoader","Win32_System_Threading","Win32_UI_WindowsAndMessaging",
+ "Win32_UI_Controls","Win32_UI_HiDpi","Win32_Graphics_Gdi","Win32_System_Console",
+ "Win32_UI_Input_KeyboardAndMouse"
+]}
+
+[profile.release]
+strip = true
+lto = "thin"

@@ -2,6 +2,8 @@
 
 Windows için Türkçe, taşınabilir sistem izleme ve ayar aracı. Bilgisayarınızın performansını ölçün, değişiklikleri önceden inceleyin ve desteklenen ayarları geri alın.
 
+**Rust geliştirme sürümü** · [Derleme, komutlar ve bilinen farklar](rust/MAP.md). Bu kopyadaki `winopt.cmd` Rust sürümünü açar. Aşağıdaki indirme bağlantısı, ekran görüntüsü ve kullanım bilgileri yayımlanan 1.0.3 sürümüne aittir.
+
 [**Windows x64 için indir**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-win-x64.zip) · [Sürüm notları](https://github.com/Shidori5417/WinOpt/releases/latest) · [Kullanım rehberi](docs/KULLANIM.md) · [Derleme ve testler](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml)
 
 ![WinOpt 1.0 genel bakış ekranında canlı grafikler, sekiz hızlı erişim düğmesi ve ayarların durumu](docs/genel-bakis-100.jpg)

@@ -1,0 +1,18 @@
+PawnIO.Modules 0.1.6 - IntelMSR.bin
+Copyright (C) 2025 namazso <admin@namazso.eu>
+GNU Lesser General Public License version 2.1 or later. See COPYING.
+
+The signed, unmodified module is loaded separately at runtime. Its matching
+source, headers and build workflow are in IntelMSR-source.zip.
+https://github.com/namazso/PawnIO.Modules/tree/0.1.6
+https://github.com/namazso/PawnIO.Modules/releases/tag/0.1.6
+
+SHA-256 of release_0_1_6.zip
+c98af6620d3e7d840bc3c59094bf924ba92cdb9972d50584c814ed69942b248d
+SHA-256 of IntelMSR.bin
+f3ab69f0a2686813de2f47efcda6271e176c4ee50fab5f107254f7d6a4e77361
+
+The external PawnIO driver and PawnIOLib 2.2.0 are not distributed here.
+The optional package sensor uses only the two Intel thermal readings.
+To rebuild with a different trusted, signed module, update MODULE_HASH
+in rust/src/cpu.rs and rebuild WinOpt. The driver enforces module signing.

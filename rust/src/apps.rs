@@ -1,0 +1,951 @@
+//! Curated package selection, WinGet inventory, installation queue and verification.
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env,
+    fs::{self, OpenOptions},
+    io::{self, IsTerminal, Write},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    time::{Duration, Instant},
+};
+
+type Result<T> = std::result::Result<T, String>;
+const USAGE: &str = "winopt apps
+  list [--category AD] [--preset AD] [--search METİN] [--installed] [--no-status]
+  presets | validate | history [--log-dir KLASÖR]
+  install KİMLİK... [--preset AD] [--scope user|machine]
+  uninstall KİMLİK...
+  upgrade [KİMLİK... | --all] [--include-unknown]
+  export -o DOSYA [--others]
+  import -i DOSYA [--scope user|machine]
+İşlem seçenekleri: --dry-run (yalnızca önizleme), --yes (onay), --log-dir KLASÖR
+Katalog dışı kimlikler: winget:Üretici.Uygulama veya msstore:9XXXXXXXXXXX";
+
+#[derive(Default)]
+struct Options {
+    cmd: String,
+    ids: Vec<String>,
+    preset: Option<String>,
+    category: Option<String>,
+    search: Option<String>,
+    scope: Option<String>,
+    output: Option<String>,
+    input: Option<String>,
+    catalog: Option<PathBuf>,
+    logs: Option<PathBuf>,
+    installed: bool,
+    no_status: bool,
+    dry: bool,
+    yes: bool,
+    all: bool,
+    unknown: bool,
+    others: bool,
+}
+fn parse(args: &[String]) -> Result<Options> {
+    let mut o = Options::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || {
+            it.next()
+                .filter(|s| !s.starts_with('-') && !s.trim().is_empty())
+                .cloned()
+                .ok_or_else(|| format!("{arg} bir değer bekliyor"))
+        };
+        match arg.as_str() {
+            "--preset" => o.preset = Some(value()?),
+            "--category" => o.category = Some(value()?),
+            "--search" => o.search = Some(value()?),
+            "--scope" => {
+                let scope = value()?.to_ascii_lowercase();
+                if !matches!(scope.as_str(), "user" | "machine") {
+                    return Err("--scope machine veya user olmalı".into());
+                }
+                o.scope = Some(scope);
+            }
+            "--log-dir" => o.logs = Some(value()?.into()),
+            "--catalog-dir" => o.catalog = Some(value()?.into()),
+            "--input" | "-i" => o.input = Some(value()?),
+            "--output" | "-o" => o.output = Some(value()?),
+            "--installed" => o.installed = true,
+            "--no-status" => o.no_status = true,
+            "--dry-run" => o.dry = true,
+            "--yes" | "-y" => o.yes = true,
+            "--all" => o.all = true,
+            "--include-unknown" => o.unknown = true,
+            "--others" => o.others = true,
+            "--help" | "-h" => o.cmd = "help".into(),
+            s if s.starts_with('-') => return Err(format!("Bilinmeyen seçenek: {s}")),
+            s if o.cmd.is_empty() => o.cmd = s.to_ascii_lowercase(),
+            s => o.ids.extend(
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            ),
+        }
+    }
+    let cmd = o.cmd.as_str();
+    if (o.all && (cmd != "upgrade" || !o.ids.is_empty()))
+        || (o.unknown && cmd != "upgrade")
+        || (o.preset.is_some() && !matches!(cmd, "list" | "install"))
+        || (o.scope.is_some() && !matches!(cmd, "install" | "import"))
+        || ((o.installed || o.no_status || o.category.is_some() || o.search.is_some())
+            && cmd != "list")
+        || ((o.others || o.output.is_some()) && cmd != "export")
+        || (o.input.is_some() && cmd != "import")
+        || (!o.ids.is_empty() && !matches!(cmd, "install" | "uninstall" | "upgrade"))
+        || ((o.yes || o.dry) && !matches!(cmd, "install" | "uninstall" | "upgrade" | "import"))
+    {
+        return Err(format!("Seçenekler uyuşmuyor.\n{USAGE}"));
+    }
+    Ok(o)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct App {
+    id: String,
+    name: String,
+    category: String,
+    winget: Option<String>,
+    msstore: Option<String>,
+    homepage: Option<String>,
+    note: Option<String>,
+    scope: Option<String>,
+    description: Option<String>,
+    exclusive_group: Option<String>,
+}
+#[derive(Deserialize)]
+struct Preset {
+    id: String,
+    title: String,
+    description: Option<String>,
+    apps: Vec<String>,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Catalog {
+    apps: Vec<App>,
+    presets: Vec<Preset>,
+}
+#[derive(Deserialize, Serialize, Clone, Debug)]
+struct Package {
+    id: String,
+    source: String,
+    #[serde(skip)]
+    version: Option<String>,
+}
+fn valid(id: &str, source: &str) -> bool {
+    match source {
+        "winget" => {
+            id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+        }
+        "msstore" => {
+            id.len() == 12
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+impl App {
+    fn packages(&self) -> impl Iterator<Item = Package> + '_ {
+        [("winget", &self.winget), ("msstore", &self.msstore)]
+            .into_iter()
+            .filter_map(|(source, id)| {
+                Some(Package {
+                    id: id.clone()?,
+                    source: source.into(),
+                    version: None,
+                })
+            })
+    }
+}
+impl Catalog {
+    fn load(dir: Option<&Path>) -> Result<Self> {
+        let mut out = Self::default();
+        let default = env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("catalogs")
+            .join("apps");
+        if let Some(dir) = dir.or_else(|| default.is_dir().then_some(default.as_path())) {
+            let mut paths = fs::read_dir(dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?
+                .map(|e| e.map(|e| e.path()))
+                .collect::<io::Result<Vec<_>>>()
+                .map_err(|e| e.to_string())?;
+            paths.sort();
+            for path in paths.iter().filter(|p| {
+                p.extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+            }) {
+                let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+                let cat: Catalog = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                out.apps.extend(cat.apps);
+                out.presets.extend(cat.presets);
+            }
+        } else {
+            out = serde_json::from_str(include_str!("../../catalogs/apps/uygulamalar.json"))
+                .map_err(|e| e.to_string())?;
+        }
+        out.validate()?;
+        Ok(out)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let (mut ids, mut packages, mut presets) = (HashSet::new(), HashSet::new(), HashSet::new());
+        if self.apps.is_empty() {
+            return Err("Uygulama kataloğu boş.".into());
+        }
+        for a in &self.apps {
+            if !valid(&a.id, "winget")
+                || !ids.insert(a.id.to_ascii_lowercase())
+                || a.name.trim().is_empty()
+                || a.category.trim().is_empty()
+                || (a.packages().next().is_none()
+                    && a.homepage.as_deref().is_none_or(|s| s.trim().is_empty()))
+                || !matches!(a.scope.as_deref(), None | Some("user" | "machine" | "any"))
+                || a.packages().any(|p| {
+                    !valid(&p.id, &p.source) || !packages.insert(p.id.to_ascii_lowercase())
+                })
+            {
+                return Err(format!("Geçersiz veya yinelenen uygulama: {}", a.id));
+            }
+        }
+        for p in &self.presets {
+            if p.id.is_empty()
+                || !presets.insert(p.id.to_ascii_lowercase())
+                || p.apps
+                    .iter()
+                    .any(|id| !ids.contains(&id.to_ascii_lowercase()))
+            {
+                return Err(format!("Geçersiz hazır paket: {}", p.id));
+            }
+            self.resolve(&p.apps)?;
+        }
+        Ok(())
+    }
+
+    fn preset(&self, id: &str) -> Result<&Preset> {
+        self.presets
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(id))
+            .ok_or_else(|| format!("Bilinmeyen hazır paket: {id}"))
+    }
+    fn by_package(&self, id: &str) -> Option<&App> {
+        self.apps
+            .iter()
+            .find(|a| a.packages().any(|p| p.id.eq_ignore_ascii_case(id)))
+    }
+    fn resolve(&self, ids: &[String]) -> Result<Vec<Job<'_>>> {
+        let mut jobs = Vec::new();
+        let (mut seen, mut groups) = (HashSet::new(), HashSet::new());
+        for id in ids {
+            let (src, key) = id.split_once(':').map_or((None, id.as_str()), |(s, k)| {
+                (Some(s.to_ascii_lowercase()), k)
+            });
+            if let Some(s) = &src
+                && !valid(key, s)
+            {
+                return Err(format!("Geçersiz paket: {id}"));
+            }
+            let app = if src.is_none() {
+                self.apps.iter().find(|a| a.id.eq_ignore_ascii_case(key))
+            } else {
+                None
+            }
+            .or_else(|| self.by_package(key));
+            let package = if let Some(source) = src {
+                Some(Package {
+                    id: key.into(),
+                    source,
+                    version: None,
+                })
+            } else {
+                let a = app.ok_or_else(|| format!("Bilinmeyen uygulama: {id}"))?;
+                a.packages()
+                    .find(|p| p.id.eq_ignore_ascii_case(key))
+                    .or_else(|| a.packages().next())
+            };
+            let Some(pkg) = package else {
+                println!(
+                    "ELLE • {id} • {}",
+                    app.and_then(|a| a.homepage.as_deref()).unwrap_or_default()
+                );
+                continue;
+            };
+            if !seen.insert(pkg.id.to_ascii_lowercase()) {
+                continue;
+            }
+            if let Some(g) = app.and_then(|a| a.exclusive_group.as_ref())
+                && !groups.insert(g)
+            {
+                return Err(format!("Çelişen seçim: {g}"));
+            }
+            jobs.push(Job { app, pkg });
+        }
+        Ok(jobs)
+    }
+}
+
+struct Job<'a> {
+    app: Option<&'a App>,
+    pkg: Package,
+}
+type Inventory = BTreeMap<String, Package>;
+fn parse_export(v: &Value) -> Result<Inventory> {
+    let mut items = Inventory::new();
+    for src in v["Sources"]
+        .as_array()
+        .ok_or("WinGet kaynakları okunamadı")?
+    {
+        let source = src["SourceDetails"]["Name"]
+            .as_str()
+            .unwrap_or("winget")
+            .to_ascii_lowercase();
+        for p in src["Packages"]
+            .as_array()
+            .ok_or("WinGet paketleri okunamadı")?
+        {
+            let id = p["PackageIdentifier"]
+                .as_str()
+                .ok_or("WinGet kimliği eksik")?;
+            items.insert(
+                id.to_ascii_lowercase(),
+                Package {
+                    id: id.into(),
+                    source: source.clone(),
+                    version: p["Version"].as_str().map(str::to_owned),
+                },
+            );
+        }
+    }
+    Ok(items)
+}
+
+fn read_json(path: &Path) -> Result<Value> {
+    let s = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(s.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+}
+
+fn export(cat: &Catalog, inventory: &Inventory, others: bool) -> Value {
+    let mut apps = Vec::new();
+    let mut packages = Vec::new();
+    for p in inventory.values() {
+        if let Some(a) = cat.by_package(&p.id) {
+            apps.push(&a.id);
+        } else if others && valid(&p.id, &p.source) {
+            packages.push(p);
+        }
+    }
+    json!({"format":"winopt-appset/1","createdAt":Local::now().to_rfc3339(),"apps":apps,"packages":packages})
+}
+
+fn import(cat: &Catalog, v: &Value) -> Result<Vec<String>> {
+    let mut res = Vec::new();
+    let packages = if v.get("Sources").is_some() {
+        parse_export(v)?.into_values().collect::<Vec<_>>()
+    } else {
+        if v["format"] != "winopt-appset/1" {
+            return Err("Desteklenmeyen dosya biçimi".into());
+        }
+        if let Some(apps) = v.get("apps") {
+            for id in
+                serde_json::from_value::<Vec<String>>(apps.clone()).map_err(|e| e.to_string())?
+            {
+                if cat.apps.iter().any(|a| a.id.eq_ignore_ascii_case(&id)) {
+                    res.push(id);
+                } else {
+                    eprintln!("Bilinmeyen kimlik atlandı: {id}");
+                }
+            }
+        }
+        serde_json::from_value(v.get("packages").cloned().unwrap_or_else(|| json!([])))
+            .map_err(|e| e.to_string())?
+    };
+    for p in packages {
+        if !valid(&p.id, &p.source) {
+            return Err(format!("Geçersiz paket veya kaynak: {}", p.id));
+        }
+        res.push(format!("{}:{}", p.source, p.id));
+    }
+    Ok(res)
+}
+
+fn winget(args: &[&str]) -> Result<Output> {
+    let path = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("Kullanıcı klasörü bulunamadı")?)
+        .join(r"Microsoft\WindowsApps\winget.exe");
+    let exe = if path.is_file() {
+        path
+    } else {
+        env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("winget.exe"))
+            .find(|p| p.is_file())
+            .ok_or("WinGet bulunamadı. Uygulama Yükleyicisi'ni güncelleyin.")?
+    };
+    Command::new(exe)
+        .args(args)
+        .args(["--accept-source-agreements", "--disable-interactivity"])
+        .output()
+        .map_err(|e| format!("WinGet başlatılamadı: {e}"))
+}
+fn code(out: &Output) -> u32 {
+    out.status.code().unwrap_or(-1) as u32
+}
+fn error(out: &Output) -> String {
+    let msg = if out.stderr.is_empty() {
+        &out.stdout
+    } else {
+        &out.stderr
+    };
+    format!(
+        "WinGet 0x{:08X} • {}",
+        code(out),
+        String::from_utf8_lossy(msg)
+            .trim()
+            .lines()
+            .last()
+            .unwrap_or_default()
+    )
+}
+fn inventory() -> Result<Inventory> {
+    let dir = env::temp_dir().join(format!(
+        "winopt-{}-{}",
+        std::process::id(),
+        Local::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("inventory.json");
+    let result = (|| {
+        let out = winget(&[
+            "export",
+            "-o",
+            path.to_str().ok_or("Geçersiz geçici yol")?,
+            "--include-versions",
+        ])?;
+        if !out.status.success() {
+            return Err(error(&out));
+        }
+        parse_export(&read_json(&path)?)
+    })();
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_dir(dir);
+    result
+}
+
+fn parse_table(table: &str) -> Inventory {
+    let mut upgrades = Inventory::new();
+    let mut lines = table.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.trim().len() < 10 || !line.trim().bytes().all(|b| b == b'-') {
+            continue;
+        }
+        while let Some(row) = lines.peek() {
+            let cols = row.split_whitespace().collect::<Vec<_>>();
+            let [.., id, _, target, source] = cols.as_slice() else {
+                break;
+            };
+            if cols.len() < 5 {
+                break;
+            }
+            if valid(id, source) {
+                upgrades.insert(
+                    id.to_ascii_lowercase(),
+                    Package {
+                        id: (*id).into(),
+                        source: (*source).into(),
+                        version: Some((*target).into()),
+                    },
+                );
+            } else if !matches!(*source, "winget" | "msstore") {
+                break;
+            }
+            lines.next();
+        }
+    }
+    upgrades
+}
+
+fn upgrades(unknown: bool) -> Result<Inventory> {
+    let mut args = vec!["list", "--upgrade-available"];
+    if unknown {
+        args.push("--include-unknown");
+    }
+    let mut out = winget(&[args.as_slice(), &["--output-locale", "en-US"]].concat())?;
+    if code(&out) == 0x8A150002 {
+        out = winget(&args)?;
+    }
+    if code(&out) == 0x8A150014 {
+        return Ok(Inventory::new());
+    }
+    if !out.status.success() {
+        return Err(error(&out));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    println!("{}", text.trim());
+    Ok(parse_table(&text))
+}
+
+fn list(cat: &Catalog, o: &Options) -> Result<()> {
+    let preset = o.preset.as_ref().map(|id| cat.preset(id)).transpose()?;
+    let installed = if o.installed || !o.no_status {
+        match inventory() {
+            Ok(i) => i,
+            Err(e) if !o.installed => {
+                eprintln!("Kurulu durumları alınamadı: {e}");
+                Inventory::new()
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        Inventory::new()
+    };
+    let mut count = 0;
+    for a in &cat.apps {
+        if preset.is_some_and(|p| !p.apps.iter().any(|id| id.eq_ignore_ascii_case(&a.id)))
+            || o.category
+                .as_ref()
+                .is_some_and(|s| !a.category.to_lowercase().contains(&s.to_lowercase()))
+            || o.search.as_ref().is_some_and(|s| {
+                ![
+                    &a.id,
+                    &a.name,
+                    a.winget.as_deref().unwrap_or_default(),
+                    a.msstore.as_deref().unwrap_or_default(),
+                    a.description.as_deref().unwrap_or_default(),
+                ]
+                .iter()
+                .any(|v| v.to_lowercase().contains(&s.to_lowercase()))
+            })
+        {
+            continue;
+        }
+        let found = a
+            .packages()
+            .any(|p| installed.contains_key(&p.id.to_ascii_lowercase()));
+        if o.installed && !found {
+            continue;
+        }
+        let marker = if found { "*" } else { " " };
+        let src = if a.winget.is_some() {
+            ""
+        } else if a.msstore.is_some() {
+            " [Store]"
+        } else {
+            " [elle]"
+        };
+        println!(
+            "{marker} {:18} {}{src} • {} • {}",
+            a.id,
+            a.name,
+            a.category,
+            a.description.as_deref().unwrap_or_default()
+        );
+        if let Some(note) = &a.note {
+            println!(" ! {note}");
+        }
+        count += 1;
+    }
+    println!("{count} uygulama");
+    Ok(())
+}
+
+fn logs(o: &Options) -> Vec<PathBuf> {
+    if let Some(dir) = &o.logs {
+        return vec![dir.clone()];
+    }
+    ["ProgramData", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(|p| PathBuf::from(p).join(r"WinOpt\logs\apps"))
+        .collect()
+}
+fn history(o: &Options) -> Result<()> {
+    for dir in logs(o) {
+        let path = dir.join("history.jsonl");
+        if path.exists() {
+            let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            for row in text.lines().rev() {
+                if let Ok(v) = serde_json::from_str::<Value>(row) {
+                    let field = |key: &str| v[key].as_str().unwrap_or("");
+                    println!(
+                        "{} • {} • {} • {} • {}",
+                        field("time"),
+                        field("op"),
+                        field("key"),
+                        field("outcome"),
+                        field("message")
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn confirmed() -> Result<()> {
+    if !io::stdin().is_terminal() {
+        return Err("Etkileşimli terminal gerekli. Onaylamak için --yes kullanın.".into());
+    }
+    print!("Devam edilsin mi? (e/h) ");
+    io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut s = String::new();
+    io::stdin().read_line(&mut s).map_err(|e| e.to_string())?;
+    if matches!(
+        s.trim().to_ascii_lowercase().as_str(),
+        "e" | "evet" | "yes" | "y"
+    ) {
+        Ok(())
+    } else {
+        Err("İptal edildi.".into())
+    }
+}
+
+fn execute(op: &str, job: &Job<'_>, o: &Options, log: &Path) -> Result<(Output, u32)> {
+    let pkg = &job.pkg;
+    let scope = o
+        .scope
+        .as_deref()
+        .or_else(|| job.app.and_then(|a| a.scope.as_deref()));
+    let mut args = vec![
+        op,
+        "--id",
+        &pkg.id,
+        "--exact",
+        "--source",
+        &pkg.source,
+        "--silent",
+        "--log",
+        log.to_str().ok_or("Geçersiz günlük yolu")?,
+    ];
+    if op != "uninstall" {
+        args.push("--accept-package-agreements");
+    }
+    if op == "install"
+        && pkg.source == "winget"
+        && let Some(s @ ("machine" | "user")) = scope
+    {
+        args.extend(["--scope", s]);
+    }
+    if op == "upgrade" && o.unknown {
+        args.push("--include-unknown");
+    }
+    let mut retries = HashSet::new();
+    loop {
+        let out = winget(&args)?;
+        let kind = match code(&out) {
+            0x8A150008 => "İndirme başarısız",
+            0x8A150102 | 1618 => "Başka bir kurulum sürüyor",
+            _ => return Ok((out, retries.len() as u32 + 1)),
+        };
+        if !retries.insert(kind) {
+            return Ok((out, retries.len() as u32 + 1));
+        }
+        println!("{kind}. 20 saniye içinde tekrar denenecek.");
+        std::thread::sleep(Duration::from_secs(20));
+    }
+}
+
+fn verified(op: &str, old: Option<&Package>, now: Option<&Package>) -> bool {
+    let version = |p: &Package| {
+        p.version
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .trim_end_matches(".0")
+            .to_ascii_lowercase()
+    };
+    match op {
+        "install" => now.is_some(),
+        "uninstall" => now.is_none(),
+        "upgrade" => now.is_some_and(|p| {
+            !version(p).is_empty() && old.is_some_and(|prev| version(prev) != version(p))
+        }),
+        _ => false,
+    }
+}
+
+fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
+    if jobs.is_empty() {
+        println!("Yapılacak bir şey yok.");
+        return Ok(());
+    }
+    let before = inventory()?;
+    let mut pending = Vec::new();
+    let verb = match op {
+        "install" => "KURULACAK",
+        "upgrade" => "GÜNCELLENECEK",
+        _ => "KALDIRILACAK",
+    };
+    for job in jobs {
+        let pkg = &job.pkg;
+        let present = before.contains_key(&pkg.id.to_ascii_lowercase());
+        if present == (op == "install") {
+            println!(
+                "ATLANDI • {} • {}",
+                pkg.id,
+                if present {
+                    "Zaten kurulu"
+                } else {
+                    "Kurulu değil"
+                }
+            );
+            continue;
+        }
+        println!("{verb} • {} ({})", pkg.id, pkg.source);
+        if let Some(note) = job.app.and_then(|a| a.note.as_ref()) {
+            println!(" ! {note}");
+        }
+        pending.push(job);
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    if o.dry {
+        println!("{} işlem planlandı. Hiçbir şey yapılmadı.", pending.len());
+        return Ok(());
+    }
+    if op != "uninstall" {
+        println!(
+            "Devam ederseniz WinGet kaynak ve paket lisans sözleşmeleri kabul edilir. UAC onayı istenebilir."
+        );
+    }
+    if !o.yes {
+        confirmed()?;
+    }
+    let (dir, mut history) = logs(o)
+        .into_iter()
+        .find_map(|d| {
+            fs::create_dir_all(&d).ok()?;
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(d.join("history.jsonl"))
+                .ok()?;
+            Some((d, file))
+        })
+        .ok_or("Uygulama günlüğü açılamadı.")?;
+    let mut failures = 0;
+    let mut changed = Vec::new();
+    for job in pending {
+        let pkg = &job.pkg;
+        let log = dir.join(format!(
+            "{}-{op}-{}.log",
+            Local::now().format("%Y%m%d-%H%M%S%.3f"),
+            pkg.id
+        ));
+        println!("WinGet {op} • {}", pkg.id);
+        let start = Instant::now();
+        let (out, attempts) = execute(op, &job, o, &log)?;
+        let status = code(&out);
+        let outcome = match status {
+            0 => "Done",
+            0x8A150109 | 0x8A15010B | 3010 | 1641 => "DoneRebootRequired",
+            0x8A150061 | 0x8A15010D if op == "install" => "Skipped",
+            0x8A15002B if op == "upgrade" => "Skipped",
+            0x8A150014 if op == "uninstall" => "Skipped",
+            1602 | 0x800704C7 => "Cancelled",
+            _ => "Failed",
+        };
+        let message = match outcome {
+            "Done" => "WinGet tamamlandı".to_owned(),
+            "DoneRebootRequired" => "Yeniden başlatma gerekiyor.".to_owned(),
+            "Skipped" => "İşlem atlandı.".to_owned(),
+            _ => error(&out),
+        };
+        println!("{message}");
+        let row = json!({"time":Local::now().to_rfc3339(),"op":op,"verification":false,"key":job.app.map_or(&pkg.id,|a|&a.id),"package":pkg.id,"source":pkg.source,"outcome":outcome,"exitCode":format!("0x{status:08X}"),"attempts":attempts,"seconds":start.elapsed().as_secs_f64(),"message":message,"log":log});
+        writeln!(history, "{row}").map_err(|e| e.to_string())?;
+        match outcome {
+            "Done" | "DoneRebootRequired" => changed.push(row),
+            "Cancelled" => return Err("İptal edildi".into()),
+            "Failed" => failures += 1,
+            _ => (),
+        }
+    }
+    if !changed.is_empty() {
+        let after = inventory().map_err(|e| format!("Sonuç doğrulanamadı: {e}"))?;
+        for mut row in changed {
+            let id = row["package"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if !verified(op, before.get(&id), after.get(&id)) {
+                failures += 1;
+                row["outcome"] = json!("Unverified");
+                row["message"] = json!("WinGet işlem sonucu doğrulanamadı");
+                row["verification"] = json!(true);
+                writeln!(history, "{row}").map_err(|e| e.to_string())?;
+                eprintln!("{id} işlem sonucu doğrulanamadı.");
+            }
+        }
+    }
+    println!("Geçmiş: {}", dir.join("history.jsonl").display());
+    if failures > 0 {
+        Err(format!("{failures} işlem başarısız veya doğrulanamadı."))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn run(args: &[String]) -> Result<()> {
+    let o = parse(args)?;
+    match o.cmd.as_str() {
+        "" | "help" => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        "history" => return history(&o),
+        _ => (),
+    }
+    let cat = Catalog::load(o.catalog.as_deref())?;
+    match o.cmd.as_str() {
+        "validate" => println!(
+            "{} uygulama, {} hazır paket • geçerli",
+            cat.apps.len(),
+            cat.presets.len()
+        ),
+        "presets" => {
+            for p in &cat.presets {
+                println!(
+                    "{} • {} • {}\n  {}",
+                    p.id,
+                    p.title,
+                    p.description.as_deref().unwrap_or_default(),
+                    p.apps.join(", ")
+                );
+            }
+        }
+        "list" => return list(&cat, &o),
+        "export" => {
+            let path = Path::new(o.output.as_ref().ok_or("export için -o DOSYA gerekli")?);
+            let set = export(&cat, &inventory()?, o.others);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let file =
+                fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            serde_json::to_writer_pretty(file, &set).map_err(|e| e.to_string())?;
+            println!("Uygulama listesi yazıldı: {}", path.display());
+        }
+        "import" => {
+            let path = Path::new(o.input.as_ref().ok_or("import için -i DOSYA gerekli")?);
+            let ids = import(&cat, &read_json(path)?)?;
+            return queue("install", cat.resolve(&ids)?, &o);
+        }
+        "install" | "uninstall" => {
+            let mut ids = o.ids.clone();
+            if let Some(id) = &o.preset {
+                ids.extend(cat.preset(id)?.apps.clone());
+            }
+            if ids.is_empty() {
+                return Err("Uygulama kimliği gerekli.".into());
+            }
+            return queue(&o.cmd, cat.resolve(&ids)?, &o);
+        }
+        "upgrade" => {
+            let mut jobs = cat.resolve(&o.ids)?;
+            let available = upgrades(o.unknown)?;
+            if !o.all && o.ids.is_empty() {
+                return Ok(());
+            }
+            if o.all {
+                jobs = available
+                    .into_values()
+                    .map(|pkg| Job {
+                        app: cat.by_package(&pkg.id),
+                        pkg,
+                    })
+                    .collect();
+            } else {
+                jobs.retain(|j| {
+                    available
+                        .get(&j.pkg.id.to_ascii_lowercase())
+                        .is_some_and(|p| p.source == j.pkg.source)
+                });
+            }
+            return queue("upgrade", jobs, &o);
+        }
+        other => return Err(format!("Bilinmeyen apps komutu: {other}")),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn catalog() -> Catalog {
+        let cat: Catalog =
+            serde_json::from_str(include_str!("../../catalogs/apps/uygulamalar.json")).unwrap();
+        cat.validate().unwrap();
+        cat
+    }
+    #[test]
+    fn preset_resolution_and_conflicts() {
+        let cat = catalog();
+        assert!(
+            !cat.resolve(&cat.preset("temel").unwrap().apps)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            cat.resolve(&["chrome".into(), "Google.Chrome".into()])
+                .unwrap()
+                .len(),
+            1
+        );
+        let firefox = cat
+            .apps
+            .iter()
+            .filter(|a| a.exclusive_group.as_deref() == Some("firefox"))
+            .map(|a| a.id.clone())
+            .collect::<Vec<_>>();
+        assert!(cat.resolve(&firefox).is_err());
+    }
+    #[test]
+    fn prevent_unsafe_or_ambiguous_arguments() {
+        let cat = catalog();
+        for id in ["winget:--all", "winget:a b", "msstore:abc", "evil:Some.App"] {
+            assert!(cat.resolve(&[id.into()]).is_err());
+        }
+        for args in [
+            ["upgrade", "--all", "chrome"],
+            ["install", "--scope", "--yes"],
+            ["uninstall", "--preset", "temel"],
+        ] {
+            assert!(parse(&args.map(str::to_owned)).is_err());
+        }
+    }
+    #[test]
+    fn native_and_winopt_import() {
+        let cat = catalog();
+        let native = json!({"Sources":[{"SourceDetails":{"Name":"winget"},"Packages":[{"PackageIdentifier":"Google.Chrome","Version":"1.0"},{"PackageIdentifier":"Custom.App"}]}]});
+        let list = parse_export(&native).unwrap();
+        let set = export(&cat, &list, true);
+        assert_eq!(set["apps"], json!(["chrome"]));
+        assert_eq!(import(&cat, &set).unwrap(), ["chrome", "winget:Custom.App"]);
+        assert_eq!(import(&cat, &native).unwrap().len(), 2);
+    }
+    #[test]
+    fn upgrades_only_use_trusted_sources() {
+        let table = "Name Id Version Available Source\n------------------------------\nApp Name Test.App 1 2 winget\nOther Other.App 1 2 custom\n";
+        assert_eq!(parse_table(table).len(), 1);
+        let mut p = parse_table(table).remove("test.app").unwrap();
+        let baseline = p.clone();
+        let old = Some(&baseline);
+        p.version = Some("2.0.0".into());
+        assert!(!verified("upgrade", old, Some(&p)));
+        p.version = Some("3".into());
+        assert!(verified("upgrade", old, Some(&p)));
+        assert!(!verified("uninstall", old, Some(&p)));
+    }
+}

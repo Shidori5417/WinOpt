@@ -1,0 +1,40 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$manifest = Join-Path $root 'rust\Cargo.toml'
+$target = Join-Path $root 'rust\target'
+if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
+    $env:Path = "$HOME\.cargo\bin;$env:Path"
+}
+# Cargo emits absolute build paths in panic locations by default.
+$oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
+try {
+    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$root=/winopt" + [char]31 + "--remap-path-prefix=$HOME=/build"
+    cargo build --manifest-path $manifest --target-dir $target --bins --locked --release
+    if ($LASTEXITCODE) { throw 'Rust build failed' }
+} finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
+}
+$out = Join-Path $root ('artifacts\' + [guid]::NewGuid())
+$folder = Join-Path $out 'WinOpt'
+New-Item -ItemType Directory $folder | Out-Null
+Copy-Item "$target\release\winopt.exe","$target\release\winopt-cli.exe" -Destination $folder
+Copy-Item "$root\catalogs" -Destination $folder -Recurse
+Copy-Item "$root\winopt.cmd" -Destination $folder
+Copy-Item "$root\src\WinOpt.App\Assets\WinOpt.ico" -Destination $folder
+if (Test-Path "$root\rust\licenses") { Copy-Item "$root\rust\licenses" -Destination $folder -Recurse }
+foreach ($exe in Get-ChildItem "$folder\*.exe") {
+    $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+    foreach ($enc in [Text.Encoding]::UTF8,[Text.Encoding]::Unicode) {
+        if ($enc.GetString($bytes).Contains($env:USERPROFILE)) {throw "Local profile path found in $exe"}
+    }
+}
+foreach ($cmd in 'validate','apps validate','debloat --profiles','list --catalog gaming') {
+    $arguments = $cmd.Split(' ')
+    & "$folder\winopt-cli.exe" @arguments | Out-Null
+    if ($LASTEXITCODE) {throw "Failed portable smoke test $cmd"}
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = Join-Path $out 'WinOpt-Rust-win-x64.zip'
+[IO.Compression.ZipFile]::CreateFromDirectory($folder,$zip)
+((Get-FileHash $zip -Algorithm SHA256).Hash + '  ' + (Split-Path $zip -Leaf)) | Set-Content "$zip.sha256" -Encoding ASCII
+Write-Output $zip

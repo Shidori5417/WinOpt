@@ -1,0 +1,198 @@
+//! Optional package thermometer for Intel Alder Lake desktop CPUs.
+//! No arbitrary register interface, driver setup or elevation. The installed
+//! library and the official, separately distributed module must both match.
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Read,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    ptr::null_mut,
+};
+use windows_sys::Win32::{
+    Foundation::{FreeLibrary, HANDLE, HMODULE},
+    System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+};
+
+const LIB_HASH: &str = "d71f62627d66983bb9f5b1c269f27bcd8c1b8a46e794377a6330f84c198f4443";
+const MODULE_HASH: &str = "f3ab69f0a2686813de2f47efcda6271e176c4ee50fab5f107254f7d6a4e77361";
+
+fn checked_file(path: &Path, hash: &str) -> Option<(fs::File, Vec<u8>)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Retain a read-only share until the verified DLL is mapped.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(path)
+        .ok()?;
+    if file.metadata().ok()?.len() > 128 * 1024 {
+        return None;
+    }
+    let mut data = Vec::new();
+    (&file).read_to_end(&mut data).ok()?;
+    (format!("{:x}", Sha256::digest(&data)) == hash).then_some((file, data))
+}
+
+fn module_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let file = Path::new("licenses").join("PawnIO").join("IntelMSR.bin");
+    let packaged = dir.join(&file);
+    if packaged.is_file() {
+        return Some(packaged);
+    }
+    // cargo run places the executable under target/{debug,release}.
+    let target = dir.parent()?;
+    if target.file_name()? != "target" {
+        return None;
+    }
+    Some(target.parent()?.join(file))
+}
+
+#[cfg(target_arch = "x86_64")]
+fn supported() -> bool {
+    use std::arch::x86_64::__cpuid;
+    let cpu = __cpuid(0);
+    if cpu.eax < 6 || [cpu.ebx, cpu.edx, cpu.ecx] != [0x756e6547, 0x49656e69, 0x6c65746e] {
+        return false;
+    }
+    let signature = __cpuid(1).eax;
+    // Family 6, model 0x97, package thermal management available.
+    signature & 0x0fff_0ff0 == 0x0009_0670 && __cpuid(6).eax & (1 << 6) != 0
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn supported() -> bool {
+    false
+}
+
+fn package_celsius(target: u64, status: u64) -> Option<f64> {
+    if status & (1 << 31) == 0 {
+        return None;
+    }
+    let tj_max = ((target >> 16) & 0xff) as i32;
+    let t = tj_max - ((status >> 16) & 0x7f) as i32;
+    ((60..=125).contains(&tj_max) && (-20..=150).contains(&t)).then_some(t as f64)
+}
+
+type Open = unsafe extern "system" fn(*mut HANDLE) -> i32;
+type Load = unsafe extern "system" fn(HANDLE, *const u8, usize) -> i32;
+type Execute = unsafe extern "system" fn(
+    HANDLE,
+    *const u8,
+    *const u64,
+    usize,
+    *mut u64,
+    usize,
+    *mut usize,
+) -> i32;
+type Close = unsafe extern "system" fn(HANDLE) -> i32;
+struct Library(HMODULE);
+impl Drop for Library {
+    fn drop(&mut self) {
+        unsafe {
+            FreeLibrary(self.0);
+        }
+    }
+}
+struct Session(HANDLE, Close);
+impl Drop for Session {
+    fn drop(&mut self) {
+        unsafe {
+            (self.1)(self.0);
+        }
+    }
+}
+
+pub(super) fn temperature() -> Option<f64> {
+    if !supported() {
+        return None;
+    }
+    use winreg::{
+        RegKey,
+        enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY},
+    };
+    let base: String = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion",
+            KEY_READ | KEY_WOW64_64KEY,
+        )
+        .ok()?
+        .get_value("ProgramFilesDir")
+        .ok()?;
+    let path = PathBuf::from(base).join("PawnIO").join("PawnIOLib.dll");
+    if !path.is_absolute() {
+        return None;
+    }
+    let (_guard, _) = checked_file(&path, LIB_HASH)?;
+    let (_, module) = checked_file(&module_path()?, MODULE_HASH)?;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: signatures follow PawnIOLib.h 2.2.0. Resolve all symbols before
+    // opening a session, keep buffers alive across each synchronous call and
+    // drop the session before unloading the DLL on every exit path.
+    unsafe {
+        let handle = LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if handle.is_null() {
+            return None;
+        }
+        let lib = Library(handle);
+        let open: Open =
+            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_open".as_ptr().cast())?);
+        let load: Load =
+            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_load".as_ptr().cast())?);
+        let execute: Execute =
+            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_execute".as_ptr().cast())?);
+        let close: Close =
+            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_close".as_ptr().cast())?);
+        let mut io = null_mut();
+        if open(&mut io) < 0 || io.is_null() {
+            return None;
+        }
+        let session = Session(io, close);
+        if load(session.0, module.as_ptr(), module.len()) < 0 {
+            return None;
+        }
+        // IA32_TEMPERATURE_TARGET, IA32_PACKAGE_THERM_STATUS. No user input.
+        let mut readings = [0u64; 2];
+        for (input, out) in [0x1a2u64, 0x1b1u64].iter().zip(&mut readings) {
+            let mut count = 0;
+            if execute(
+                session.0,
+                c"ioctl_read_msr".as_ptr().cast(),
+                input,
+                1,
+                out,
+                1,
+                &mut count,
+            ) < 0
+                || count != 1
+            {
+                return None;
+            }
+        }
+        package_celsius(readings[0], readings[1])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn package_temperature_rejects_invalid_status() {
+        assert_eq!(
+            package_celsius(100 << 16, (1 << 31) | (51 << 16)),
+            Some(49.)
+        );
+        assert_eq!(package_celsius(100 << 16, 51 << 16), None);
+        assert_eq!(package_celsius(0, 1 << 31), None);
+    }
+    #[test]
+    fn official_module_hash_is_pinned() {
+        assert_eq!(
+            format!(
+                "{:x}",
+                Sha256::digest(include_bytes!("../licenses/PawnIO/IntelMSR.bin"))
+            ),
+            MODULE_HASH
+        );
+    }
+}

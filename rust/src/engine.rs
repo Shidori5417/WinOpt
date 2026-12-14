@@ -1,0 +1,1074 @@
+//! Plan from snapshots, persist before each write, verify, and undo in reverse order.
+use crate::{actions, catalog};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    env, fs,
+    io::{self, ErrorKind, IsTerminal, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use winreg::{RegKey, RegValue, enums::*};
+
+type Result<T> = std::result::Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Only static script fragments go into -Command. Values (including paths, names
+/// and old settings) travel separately as JSON and are never parsed as code.
+pub(crate) fn powershell(script: &str, input: &Value) -> Result<Value> {
+    let cmd = format!(
+        r#"
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $ErrorActionPreference='Stop'
+        $WarningPreference='SilentlyContinue'
+        $ProgressPreference='SilentlyContinue'
+        try {{
+            $a = ConvertFrom-Json -InputObject $env:WINOPT_ACTION
+            Remove-Item Env:\WINOPT_ACTION
+            $result = & {{ {script}
+            }}
+            ConvertTo-Json -InputObject $result -Depth 16 -Compress
+        }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}
+    "#
+    );
+    let exe = PathBuf::from(env::var_os("SystemRoot").ok_or("SystemRoot eksik")?)
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let out = Command::new(exe)
+        .creation_flags(0x08000000)
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &cmd])
+        .env("WINOPT_ACTION", input.to_string())
+        .output()
+        .map_err(err)?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("PowerShell JSON: {e}"))
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or_default()
+}
+
+fn split(path: &str) -> Result<(RegKey, &str)> {
+    let (hive, sub) = path.split_once('\\').ok_or("Kayıt yolu eksik")?;
+    if sub.is_empty()
+        || sub.contains('\0')
+        || sub.contains("{adapter.")
+        || sub.split('\\').any(str::is_empty)
+    {
+        return Err("Geçersiz veya çözümlenmemiş kayıt yolu".into());
+    }
+    let root = match hive.to_ascii_uppercase().as_str() {
+        "HKCU" | "HKEY_CURRENT_USER" => HKEY_CURRENT_USER,
+        "HKLM" | "HKEY_LOCAL_MACHINE" => HKEY_LOCAL_MACHINE,
+        "HKU" | "HKEY_USERS" => HKEY_USERS,
+        "HKCR" | "HKEY_CLASSES_ROOT" => HKEY_CLASSES_ROOT,
+        _ => return Err("Bilinmeyen kayıt kökü".into()),
+    };
+    Ok((RegKey::predef(root), sub))
+}
+
+pub(crate) fn encode(v: &Value) -> Result<RegValue> {
+    let data = &v["value"];
+    let number = || catalog::integer(data).ok_or("Geçersiz sayı");
+    let (vtype, bytes) = match field(v, "kind") {
+        "DWord" => {
+            let n = number()?;
+            if !(i32::MIN as i64..=u32::MAX as i64).contains(&n) {
+                return Err("DWord aralık dışında".into());
+            }
+            (REG_DWORD, (n as u32).to_le_bytes().to_vec())
+        }
+        "QWord" => (REG_QWORD, number()?.to_le_bytes().to_vec()),
+        "Binary" => {
+            let bytes = if let Some(items) = data.as_array() {
+                items
+                    .iter()
+                    .map(|v| {
+                        catalog::integer(v)
+                            .and_then(|i| u8::try_from(i).ok())
+                            .ok_or("Geçersiz bayt")
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?
+            } else {
+                let hex = data
+                    .as_str()
+                    .ok_or("İkili veri eksik")?
+                    .replace([',', ' '], "");
+                if !hex.is_ascii() || hex.len() % 2 != 0 {
+                    return Err("Geçersiz hex".into());
+                }
+                (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(err))
+                    .collect::<Result<Vec<_>>>()?
+            };
+            (REG_BINARY, bytes)
+        }
+        kind @ ("String" | "ExpandString" | "MultiString") => {
+            let (ty, items) = match kind {
+                "MultiString" => (
+                    REG_MULTI_SZ,
+                    data.as_array()
+                        .map(Vec::as_slice)
+                        .unwrap_or(std::slice::from_ref(data)),
+                ),
+                "ExpandString" => (REG_EXPAND_SZ, std::slice::from_ref(data)),
+                _ => (REG_SZ, std::slice::from_ref(data)),
+            };
+            let mut units = Vec::new();
+            for item in items {
+                let s = item
+                    .as_str()
+                    .filter(|s| !s.contains('\0'))
+                    .ok_or("Geçersiz kayıt metni")?;
+                units.extend(s.encode_utf16());
+                units.push(0u16);
+            }
+            if kind == "MultiString" {
+                if units.is_empty() {
+                    units.push(0);
+                }
+                units.push(0);
+            }
+            (ty, units.into_iter().flat_map(u16::to_le_bytes).collect())
+        }
+        _ => return Err("Desteklenmeyen kayıt türü".into()),
+    };
+    Ok(RegValue { vtype, bytes })
+}
+
+fn snapshot(raw: &RegValue) -> Result<Value> {
+    let b = raw.bytes.as_slice();
+    let (kind, value) = match raw.vtype {
+        REG_DWORD => (
+            "DWord",
+            json!(u32::from_le_bytes(b.try_into().map_err(err)?)),
+        ),
+        REG_QWORD => (
+            "QWord",
+            json!(i64::from_le_bytes(b.try_into().map_err(err)?)),
+        ),
+        REG_BINARY => (
+            "Binary",
+            json!(b.iter().map(|x| format!("{x:02X}")).collect::<String>()),
+        ),
+        REG_SZ | REG_EXPAND_SZ | REG_MULTI_SZ => {
+            if !b.len().is_multiple_of(2) {
+                return Err("Bozuk UTF-16 kayıt verisi".into());
+            }
+            let utf16: Vec<_> = b
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            let s = String::from_utf16(&utf16).map_err(err)?;
+            let s = s.trim_end_matches('\0');
+            match raw.vtype {
+                REG_MULTI_SZ => (
+                    "MultiString",
+                    json!(s.split_terminator('\0').collect::<Vec<_>>()),
+                ),
+                REG_EXPAND_SZ => ("ExpandString", json!(s)),
+                _ => ("String", json!(s)),
+            }
+        }
+        _ => return Err("Kayıt türü desteklenmiyor, değer korundu".into()),
+    };
+    let state = json!({"exists":true,"keyExisted":true,"kind":kind,"value":value});
+    if encode(&state)?.bytes != b {
+        return Err("Kayıpsız yedeklenemeyen kayıt değeri korundu".into());
+    }
+    Ok(state)
+}
+
+pub(crate) fn detect(a: &Value) -> Result<(bool, Value)> {
+    if !catalog::valid_action(a) || a.get("forEach").is_some() {
+        return Err("Geçersiz veya çözümlenmemiş eylem".into());
+    }
+    if a["type"] == "startupEntry" {
+        return crate::startup::detect(a);
+    }
+    if a["type"] != "registry" {
+        return actions::detect(a);
+    }
+    let desired = encode(a)?;
+    let (root, sub) = split(field(a, "path"))?;
+    let name = field(a, "name");
+    if name.contains('\0') {
+        return Err("Geçersiz kayıt adı".into());
+    }
+    let key = match root.open_subkey_with_flags(sub, KEY_READ | KEY_WOW64_64KEY) {
+        Ok(k) => k,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Ok((false, json!({"exists":false,"keyExisted":false})));
+        }
+        Err(e) => return Err(err(e)),
+    };
+    match key.get_raw_value(name) {
+        Ok(raw) => Ok((
+            raw.vtype == desired.vtype && raw.bytes == desired.bytes,
+            snapshot(&raw)?,
+        )),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            Ok((false, json!({"exists":false,"keyExisted":true})))
+        }
+        Err(e) => Err(err(e)),
+    }
+}
+
+fn remove_empty(root: &RegKey, sub: &str) -> Result<()> {
+    let key = root
+        .open_subkey_with_flags(sub, KEY_READ | KEY_WOW64_64KEY)
+        .map_err(err)?;
+    let info = key.query_info().map_err(err)?;
+    if info.sub_keys == 0 && info.values == 0 {
+        drop(key);
+        root.delete_subkey_with_flags(sub, KEY_WOW64_64KEY)
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write(a: &Value, before: Option<&Value>) -> Result<()> {
+    if a["type"] == "startupEntry" {
+        return crate::startup::write(a, before);
+    }
+    if a["type"] != "registry" {
+        return actions::write(a, before);
+    }
+    let (root, sub) = split(field(a, "path"))?;
+    let name = field(a, "name");
+    if let Some(old) = before
+        && old["exists"] == false
+    {
+        let key = root
+            .open_subkey_with_flags(sub, KEY_SET_VALUE | KEY_WOW64_64KEY)
+            .map_err(err)?;
+        key.delete_value(name).map_err(err)?;
+        drop(key);
+        if old["keyExisted"] == false {
+            remove_empty(&root, sub)?;
+            if let Some(parent) = a["removeKeyOnRevert"].as_str()
+                && field(a, "path")
+                    .rsplit_once('\\')
+                    .is_some_and(|(p, _)| p.eq_ignore_ascii_case(parent))
+                && let Some((p, _)) = sub.rsplit_once('\\')
+            {
+                remove_empty(&root, p)?;
+            }
+        }
+        return Ok(());
+    }
+    let value = encode(before.unwrap_or(a))?;
+    let (key, _) = root
+        .create_subkey_with_flags(sub, KEY_SET_VALUE | KEY_WOW64_64KEY)
+        .map_err(err)?;
+    key.set_raw_value(name, &value).map_err(err)
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    tweak_id: String,
+    key: String,
+    label: String,
+    refresh: String,
+    action: Value,
+    before: Value,
+    verified: bool,
+    applied_at: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Journal {
+    format: u32,
+    created_at: String,
+    label: String,
+    windows_build: String,
+    user: String,
+    entries: Vec<Entry>,
+    #[serde(default)]
+    reverted_entries: Vec<Entry>,
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn unique() -> String {
+    format!(
+        "{}-{}",
+        Utc::now().format("%Y%m%d-%H%M%S-%f"),
+        std::process::id()
+    )
+}
+
+fn save(path: &Path, j: &Journal) -> Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", unique()));
+    let mut f = fs::File::create_new(&tmp).map_err(err)?;
+    let result = (|| {
+        serde_json::to_writer_pretty(&mut f, j).map_err(err)?;
+        f.sync_all().map_err(err)?;
+        drop(f);
+        fs::rename(&tmp, path).map_err(err)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
+fn read(path: &Path) -> Result<Journal> {
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+    {
+        return Err("Yalnızca etkin JSON kayıtları geri alınabilir".into());
+    }
+    let meta = fs::symlink_metadata(path).map_err(err)?;
+    if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+        return Err("Geçersiz geri alma dosyası".into());
+    }
+    let text = fs::read_to_string(path).map_err(err)?;
+    let j: Journal = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(err)?;
+    if j.format != 1 || j.entries.iter().any(|e| !e.action.is_object()) {
+        return Err("Geçersiz veya desteklenmeyen geri alma kaydı".into());
+    }
+    Ok(j)
+}
+
+fn active(dir: &Path) -> Result<Vec<PathBuf>> {
+    if !dir.try_exists().map_err(err)? {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for f in fs::read_dir(dir).map_err(err)? {
+        let f = f.map_err(err)?;
+        if f.file_type().map_err(err)?.is_file()
+            && f.path()
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            files.push((
+                f.metadata().and_then(|m| m.modified()).map_err(err)?,
+                f.path(),
+            ));
+        }
+    }
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(files.into_iter().map(|(_, path)| path).collect())
+}
+
+fn lock(dir: &Path) -> Result<fs::File> {
+    fs::create_dir_all(dir).map_err(err)?;
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".winopt.lock"))
+        .map_err(err)?;
+    f.try_lock()
+        .map_err(|e| format!("Başka bir işlem sürüyor veya kilit alınamadı: {e}"))?;
+    Ok(f)
+}
+
+fn build() -> Result<(u32, String)> {
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            KEY_READ | KEY_WOW64_64KEY,
+        )
+        .map_err(err)?;
+    let current: String = key.get_value("CurrentBuild").map_err(err)?;
+    let revision: u32 = key.get_value("UBR").unwrap_or_default();
+    Ok((
+        current.parse().map_err(err)?,
+        format!("{current}.{revision}"),
+    ))
+}
+
+fn eligible(t: &Value, build: u32) -> Result<bool> {
+    if t["minBuild"].as_u64().is_some_and(|n| n > build as u64) {
+        return Ok(false);
+    }
+    for condition in t["conditions"].as_array().into_iter().flatten() {
+        let ok = match condition.as_str() {
+            Some("hasBattery") => {
+                use windows_sys::Win32::System::Power::{
+                    GetSystemPowerStatus, SYSTEM_POWER_STATUS,
+                };
+                let mut status = SYSTEM_POWER_STATUS::default();
+                // SAFETY: status is a writable SYSTEM_POWER_STATUS for the duration of the call.
+                unsafe { GetSystemPowerStatus(&mut status) != 0 && status.BatteryFlag & 128 == 0 }
+            }
+            Some("hasPhysicalAdapter") => {
+                powershell("[bool](Get-NetAdapter -Physical)", &json!({}))? == true
+            }
+            Some("hasWirelessAdapter") => {
+                powershell(
+                    "[bool](Get-NetAdapter -Physical | Where-Object { $_.InterfaceType -eq 71 })",
+                    &json!({}),
+                )? == true
+            }
+            _ => return Err("Bilinmeyen koşul".into()),
+        };
+        if !ok {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn needs_admin(a: &Value) -> bool {
+    match field(a, "type") {
+        "registry" => !matches!(
+            field(a, "path")
+                .split('\\')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase()
+                .as_str(),
+            "HKCU" | "HKEY_CURRENT_USER"
+        ),
+        "gpuPreference" => false,
+        "startupEntry" => a["source"] == "service",
+        _ => true,
+    }
+}
+
+fn elevated() -> Result<bool> {
+    powershell("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",&json!({}))?
+        .as_bool().ok_or_else(||"Yönetici yetkisi belirlenemedi".into())
+}
+
+fn confirm(yes: bool) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !io::stdin().is_terminal() {
+        return Err("Onay için etkileşimli terminal veya --yes gerekli".into());
+    }
+    print!("Devam edilsin mi? (e/h) ");
+    io::stdout().flush().map_err(err)?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).map_err(err)?;
+    if matches!(
+        line.trim().to_lowercase().as_str(),
+        "e" | "evet" | "y" | "yes"
+    ) {
+        Ok(())
+    } else {
+        Err("İptal edildi".into())
+    }
+}
+
+fn plan_tweak(t: &Value, details: bool) -> Result<Vec<Entry>> {
+    let id = field(t, "id");
+    let mut entries = Vec::new();
+    let mut count = 0;
+    for (i, raw) in t["actions"]
+        .as_array()
+        .ok_or("Eylemler eksik")?
+        .iter()
+        .enumerate()
+    {
+        let expanded = if raw["type"] == "registry" && raw.get("forEach").is_none() {
+            vec![raw.clone()]
+        } else {
+            actions::expand(raw)?
+        };
+        for (n, action) in expanded.into_iter().enumerate() {
+            let (applied, before) = detect(&action)?;
+            if let Some(expected) = action.get("observed") {
+                let current = if before["exists"] == false {
+                    Some("")
+                } else {
+                    before["value"].as_str()
+                };
+                if current.is_none() || current != expected.as_str() {
+                    return Err("GPU tercihi değişti. Yeniden tarayın.".into());
+                }
+            }
+            let label = if action["type"] == "registry" {
+                format!("{}\\{}", field(&action, "path"), field(&action, "name"))
+            } else {
+                format!("{} • {}", field(t, "title"), field(&action, "type"))
+            };
+            if details {
+                println!(
+                    "  {} {label} = {before}",
+                    if applied { "OK" } else { "FARKLI" }
+                );
+            }
+            count += 1;
+            if applied {
+                continue;
+            }
+            validate_before(&action, &before)?;
+            entries.push(Entry {
+                tweak_id: id.into(),
+                key: format!("{id}#{i}@{n}"),
+                label,
+                refresh: field(t, "refresh").into(),
+                action,
+                before,
+                verified: false,
+                applied_at: now(),
+            });
+        }
+    }
+    let state = if count == 0 {
+        "YOK"
+    } else if entries.is_empty() {
+        "OK"
+    } else if count == entries.len() {
+        "FARKLI"
+    } else {
+        "KISMİ"
+    };
+    println!(
+        "{state:7} {id:34} {}/{} uygulanmış",
+        count - entries.len(),
+        count
+    );
+    Ok(entries)
+}
+
+fn validate_before(a: &Value, b: &Value) -> Result<()> {
+    if b.as_object().is_none_or(|v| v.is_empty()) {
+        return Err("Önceki durum eksik".into());
+    }
+    match field(a, "type") {
+        "registry" | "gpuPreference" => match b["exists"].as_bool() {
+            Some(true) => {
+                encode(b)?;
+            }
+            Some(false) => {}
+            None => return Err("Önceki kayıt defteri değeri eksik".into()),
+        },
+        "dnsServers" => {
+            for key in ["staticV4", "staticV6"] {
+                let s = b[key].as_str().ok_or("DNS yedeği eksik")?;
+                if s.is_empty() {
+                    continue;
+                }
+                let ips: Vec<_> = s.split([',', ';', ' ']).filter(|v| !v.is_empty()).collect();
+                if ips.is_empty()
+                    || !ips.iter().all(|v| {
+                        v.parse::<std::net::IpAddr>()
+                            .is_ok_and(|ip| ip.is_ipv4() == (key == "staticV4"))
+                    })
+                {
+                    return Err("Geçersiz DNS yedeği".into());
+                }
+            }
+        }
+        "powerSetting" if a["resolvedPlan"] != b["scheme"] || !b["scheme"].is_string() => {
+            return Err("Güç planı uyuşmuyor".into());
+        }
+        "startupEntry" => crate::startup::validate_before(a, b)?,
+        "scheduledTask" if !b["enabled"].is_boolean() => return Err("Görev yedeği eksik".into()),
+        "netAdapterProperty"
+            if !b["existed"].is_boolean() || (b["existed"] == true && !b["value"].is_string()) =>
+        {
+            return Err("Ağ kartı yedeği eksik".into());
+        }
+        "service"
+            if !matches!(
+                field(b, "startup"),
+                "automatic" | "automaticDelayed" | "manual" | "disabled"
+            ) =>
+        {
+            return Err("Servis yedeği eksik".into());
+        }
+        "dohServer"
+            if !b["exists"].is_boolean()
+                || (b["exists"] == true
+                    && (!b["template"].is_string()
+                        || !b["autoUpgrade"].is_boolean()
+                        || !b["fallback"].is_boolean())) =>
+        {
+            return Err("DoH yedeği eksik".into());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn same_servers(x: &Value, y: &Value) -> bool {
+    let (Some(x), Some(y)) = (x.as_str(), y.as_str()) else {
+        return false;
+    };
+    x.split([',', ';', ' '])
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .eq(y
+            .split([',', ';', ' '])
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase))
+}
+
+fn restored(a: &Value, current: &Value, before: &Value) -> bool {
+    match field(a, "type") {
+        "registry" | "gpuPreference" if before["exists"] == false => current["exists"] == false,
+        "service" => before["startup"].is_string() && before["startup"] == current["startup"],
+        "dnsServers" => ["staticV4", "staticV6"]
+            .iter()
+            .all(|k| same_servers(&before[*k], &current[*k])),
+        _ => current == before,
+    }
+}
+
+// C# GPU journals store the selected mode but not the full registry string.
+// Reconstruct exactly what that handler wrote so unrelated later edits block undo.
+fn gpu_target(a: &Value, b: &Value) -> Result<Value> {
+    if !catalog::valid_action(a) || (b["exists"] == true && b["kind"] != "String") {
+        return Err("Geçersiz GPU tercihi".into());
+    }
+    let mut value = String::new();
+    for s in field(b, "value").split(';').filter(|s| !s.is_empty()) {
+        if !s
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("gpupreference=")
+        {
+            value.push_str(s);
+            value.push(';');
+        }
+    }
+    value.push_str(&format!("GpuPreference={};", a["mode"]));
+    Ok(
+        json!({"type":"registry","path":r"HKCU\Software\Microsoft\DirectX\UserGpuPreferences","name":a["exe"],"kind":"String","value":value}),
+    )
+}
+
+fn undo(e: &Entry) -> Result<()> {
+    let a = &e.action;
+    validate_before(a, &e.before)?;
+    let gpu;
+    let a = if a["type"] == "gpuPreference" {
+        gpu = gpu_target(a, &e.before)?;
+        &gpu
+    } else {
+        a
+    };
+    let (applied, current) = detect(a)?;
+    if restored(a, &current, &e.before) {
+        return Ok(());
+    }
+    if !applied
+        || (a["type"] == "dnsServers"
+            && a["ipv6"].as_array().is_none_or(Vec::is_empty)
+            && !same_servers(&current["staticV6"], &e.before["staticV6"]))
+    {
+        return Err("Değer sonradan değişti, üzerine yazılmadı".into());
+    }
+    write(a, Some(&e.before))?;
+    if !restored(a, &detect(a)?.1, &e.before) {
+        return Err("Geri alma doğrulanamadı".into());
+    }
+    Ok(())
+}
+
+fn refresh(kinds: &HashSet<String>, restart: bool) {
+    if kinds.contains("explorer") && restart {
+        let result = powershell(
+            r#"
+            $session = (Get-Process -Id $PID).SessionId
+            Get-Process -Name explorer | Where-Object { $_.SessionId -eq $session } | Stop-Process
+            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -WindowStyle Hidden
+            $true
+        "#,
+            &json!({}),
+        );
+        if let Err(e) = result {
+            eprintln!("Gezgin yeniden başlatılamadı: {e}");
+        }
+    }
+    if kinds.contains("reboot") || kinds.contains("adapter") {
+        println!("Bazı değişikliklerin etkinleşmesi için bilgisayarı yeniden başlatın.");
+    } else if kinds.iter().any(|s| {
+        matches!(s.as_str(), "broadcast" | "mouse" | "signout") || (s == "explorer" && !restart)
+    }) {
+        println!("Bazı değişikliklerin etkinleşmesi için oturumu kapatıp açın.");
+    }
+}
+
+fn revert(path: &Path, yes: bool, dry: bool, restart: bool) -> Result<()> {
+    let mut j = read(path)?;
+    println!(
+        "{} • {} • {} değişiklik",
+        path.display(),
+        j.created_at,
+        j.entries.len()
+    );
+    for e in &j.entries {
+        println!("  {} • {} • {}", e.tweak_id, e.label, e.action);
+    }
+    if dry {
+        return Ok(());
+    }
+    if j.entries.iter().any(|e| !needs_admin(&e.action))
+        && !j
+            .user
+            .eq_ignore_ascii_case(&env::var("USERNAME").map_err(err)?)
+    {
+        return Err("Kullanıcı ayarları yalnızca kaydı oluşturan hesapta geri alınabilir.".into());
+    }
+    confirm(yes)?;
+    let _guard = lock(path.parent().ok_or("Dosya yolu eksik")?)?;
+    let current = read(path)?;
+    if serde_json::to_value(&current).map_err(err)? != serde_json::to_value(&j).map_err(err)? {
+        return Err("Kayıt değişti. Yeniden deneyin.".into());
+    }
+    let mut kinds = HashSet::new();
+    for i in (0..j.entries.len()).rev() {
+        if let Err(e) = undo(&j.entries[i]) {
+            eprintln!("HATA {}: {e}", j.entries[i].tweak_id);
+            continue;
+        }
+        let entry = j.entries.remove(i);
+        println!("GERİ ALINDI {}", entry.tweak_id);
+        kinds.insert(entry.refresh.clone());
+        j.reverted_entries.push(entry);
+        save(path, &j)?;
+    }
+    refresh(&kinds, restart);
+    if !j.entries.is_empty() {
+        return Err("Geri alınamayan değişiklikler kayıtta korundu".into());
+    }
+    let mut archive = path.with_extension("json.reverted");
+    if archive.try_exists().map_err(err)? {
+        archive = path.with_extension(format!("json.{}.reverted", unique()));
+    }
+    fs::rename(path, archive).map_err(err)
+}
+
+fn apply(
+    mut j: Journal,
+    changes: Vec<Entry>,
+    dir: &Path,
+    yes: bool,
+    restore: bool,
+    restart: bool,
+) -> Result<()> {
+    let admin = elevated()?;
+    if !admin && changes.iter().any(|e| needs_admin(&e.action)) {
+        return Err("Yönetici yetkisi gerekiyor".into());
+    }
+    confirm(yes)?;
+    let _guard = lock(dir)?;
+    if admin && restore {
+        powershell(
+            "Checkpoint-Computer -Description 'WinOpt' -RestorePointType MODIFY_SETTINGS; $true",
+            &json!({}),
+        )
+        .map_err(|e| format!("Geri yükleme noktası oluşturulamadı: {e}"))?;
+    }
+    let path = dir.join(format!("{}-{}.json", j.label, unique()));
+    let mut kinds = HashSet::new();
+    println!("Geri alma kaydı: {}", path.display());
+    for mut e in changes {
+        let (done, current) = detect(&e.action)?;
+        if done {
+            continue;
+        }
+        if current != e.before {
+            return Err(format!("{} değişti. Yeniden denetleyin.", e.tweak_id));
+        }
+        e.applied_at = now();
+        j.entries.push(e);
+        save(&path, &j)?;
+        let entry = j.entries.last_mut().ok_or("Boş işlem kaydı")?;
+        write(&entry.action, None)?;
+        entry.verified = detect(&entry.action)?.0;
+        if !entry.verified {
+            return Err(format!(
+                "{} doğrulanamadı, geri alma kaydı korundu",
+                entry.tweak_id
+            ));
+        }
+        kinds.insert(entry.refresh.clone());
+        println!("UYGULANDI {}", entry.tweak_id);
+        save(&path, &j)?;
+    }
+    refresh(&kinds, restart);
+    Ok(())
+}
+
+pub(crate) fn startup_change(
+    tweak: Value,
+    yes: bool,
+    dry: bool,
+    dir: Option<PathBuf>,
+) -> Result<()> {
+    let dir = match dir {
+        Some(d) => d,
+        None => PathBuf::from(env::var_os("ProgramData").ok_or("ProgramData eksik")?)
+            .join(r"WinOpt\journals"),
+    };
+    plan(&[], Some(vec![tweak]), true, &dir, yes, dry, false)
+}
+
+fn plan(
+    args: &[String],
+    selection: Option<Vec<Value>>,
+    applying: bool,
+    dir: &Path,
+    yes: bool,
+    dry: bool,
+    restart: bool,
+) -> Result<()> {
+    let tweaks = match selection {
+        Some(items) => items,
+        None if applying => catalog::load_for_apply(args)?,
+        None => catalog::load(args)?,
+    };
+    let has = |kind: &str| {
+        tweaks.iter().any(|t| {
+            t["actions"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|a| a["type"] == kind))
+        })
+    };
+    if applying && has("powerPlan") && has("powerSetting") {
+        return Err("Güç planı ve ayarları ayrı uygulanmalı".into());
+    }
+    let (os, windows_build) = build()?;
+    println!("Windows {windows_build} • {} ayar", tweaks.len());
+    let mut changes = Vec::new();
+    let mut issues = 0;
+    let details = args.iter().any(|s| s == "--details");
+    for t in &tweaks {
+        let id = field(t, "id");
+        if !eligible(t, os)? {
+            println!("YOK     {id} • koşul sağlanmadı");
+            continue;
+        }
+        match plan_tweak(t, details) {
+            Ok(items) => changes.extend(items),
+            Err(e) => {
+                issues += 1;
+                eprintln!("HATA    {id} • {e}");
+            }
+        }
+    }
+    if applying {
+        for e in &changes {
+            println!("DEĞİŞECEK {} • {} • {}", e.tweak_id, e.label, e.action);
+        }
+    }
+    println!("{} değişiklik • {issues} hata", changes.len());
+    if issues > 0 && applying {
+        return Err("Eksik önizleme, işlem yapılmadı".into());
+    }
+    if !applying || dry || changes.is_empty() {
+        return Ok(());
+    }
+    let label = field(&tweaks[0], "catalogId");
+    let label = if tweaks.iter().all(|t| t["catalogId"] == label)
+        && label.len() <= 64
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        label
+    } else {
+        "winopt"
+    };
+    let j = Journal {
+        format: 1,
+        created_at: now(),
+        label: label.into(),
+        windows_build,
+        user: env::var("USERNAME").unwrap_or_default(),
+        entries: vec![],
+        reverted_entries: vec![],
+    };
+    apply(
+        j,
+        changes,
+        dir,
+        yes,
+        !args.iter().any(|s| s == "--no-restore-point"),
+        restart,
+    )
+}
+
+pub fn run(command: &str, args: &[String]) -> Result<()> {
+    let mut dir = PathBuf::from(env::var_os("ProgramData").ok_or("ProgramData eksik")?)
+        .join(r"WinOpt\journals");
+    let mut journal = None;
+    let (mut yes, mut dry, mut restart) = (false, false, false);
+    let mut iter = args.iter();
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--yes" | "-y" => yes = true,
+            "--dry-run" => dry = true,
+            "--restart-explorer" => restart = true,
+            "--details" | "--no-restore-point" if matches!(command, "audit" | "apply") => {}
+            "--journal-dir" | "--journal" | "--only" | "--catalog" | "--catalog-dir" => {
+                let s = iter
+                    .next()
+                    .filter(|s| !s.trim().is_empty() && !s.starts_with('-'))
+                    .ok_or_else(|| format!("{flag} bir değer bekliyor"))?;
+                match flag.as_str() {
+                    "--journal-dir" => dir = PathBuf::from(s),
+                    "--journal" if command == "revert" && journal.is_none() => {
+                        journal = Some(PathBuf::from(s))
+                    }
+                    "--only" | "--catalog" | "--catalog-dir"
+                        if matches!(command, "audit" | "apply") => {}
+                    _ => return Err(format!("Geçersiz seçenek: {flag}")),
+                }
+            }
+            _ => return Err(format!("Bilinmeyen seçenek: {flag}")),
+        }
+    }
+    match command {
+        "journals" => {
+            let files = active(&dir)?;
+            if files.is_empty() {
+                println!("Aktif kayıt yok ({})", dir.display());
+            }
+            for path in files {
+                match read(&path) {
+                    Ok(j) => println!(
+                        "{} • {} değişiklik • {}",
+                        j.created_at,
+                        j.entries.len(),
+                        path.display()
+                    ),
+                    Err(e) => eprintln!("{}: {e}", path.display()),
+                }
+            }
+            Ok(())
+        }
+        "revert" => {
+            let path = match journal {
+                Some(p) => fs::canonicalize(p).map_err(err)?,
+                None => active(&dir)?
+                    .into_iter()
+                    .next()
+                    .ok_or("Geri alınacak kayıt yok")?,
+            };
+            revert(&path, yes, dry, restart)
+        }
+        "apply" | "audit" => plan(args, None, command == "apply", &dir, yes, dry, restart),
+        _ => Err(format!("Bilinmeyen komut: {command}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_round_trips_without_expanding_paths() {
+        for (kind, v) in [
+            ("DWord", json!(4294967295_u32)),
+            ("QWord", json!(-1)),
+            ("String", json!("Ölçüm")),
+            ("ExpandString", json!("%SystemRoot%")),
+            ("MultiString", json!(["ü", "İ"])),
+            ("Binary", json!("00FEFF")),
+        ] {
+            let raw = encode(&json!({"kind":kind,"value":v})).unwrap();
+            let before = snapshot(&raw).unwrap();
+            assert_eq!(before["value"], v);
+            assert_eq!(before["kind"], kind);
+        }
+        assert!(split(r"HKLM\{adapter.guid}").is_err());
+        assert!(encode(&json!({"kind":"DWord","value":4294967296u64})).is_err());
+    }
+
+    #[test]
+    fn invalid_snapshots_never_authorize_removal() {
+        let a = json!({"type":"registry"});
+        for b in [
+            json!(null),
+            json!({}),
+            json!({"exists":true}),
+            json!({"exists":"false"}),
+        ] {
+            assert!(validate_before(&a, &b).is_err());
+        }
+        assert!(restored(
+            &a,
+            &json!({"exists":false,"keyExisted":true}),
+            &json!({"exists":false,"keyExisted":false})
+        ));
+        assert!(!restored(&a, &json!({}), &json!({"exists":false})));
+        assert!(
+            validate_before(
+                &json!({"type":"dnsServers"}),
+                &json!({"staticV4":"","staticV6":"1.1.1.1"})
+            )
+            .is_err()
+        );
+        assert!(
+            validate_before(&json!({"type":"scheduledTask"}), &json!({"enabled":"true"})).is_err()
+        );
+        assert!(
+            validate_before(
+                &json!({"type":"netAdapterProperty"}),
+                &json!({"existed":true})
+            )
+            .is_err()
+        );
+        assert!(restored(
+            &json!({"type":"service"}),
+            &json!({"startup":"manual","running":false}),
+            &json!({"startup":"manual","running":true})
+        ));
+        assert!(same_servers(
+            &json!("1.1.1.1,8.8.8.8"),
+            &json!("1.1.1.1; 8.8.8.8")
+        ));
+        assert!(!same_servers(
+            &json!("1.1.1.1,8.8.8.8"),
+            &json!("8.8.8.8,1.1.1.1")
+        ));
+        assert!(!same_servers(&json!(""), &Value::Null));
+    }
+
+    #[test]
+    fn gpu_journals_require_an_exact_match_for_non_gpu_fields() {
+        let a = json!({"type":"gpuPreference","mode":2,"exe":r"C:\Games\game.exe"});
+        let b = json!({"exists":true,"kind":"String","value":"ABC=1;GpuPreference=0;XYZ=2;"});
+        let target = gpu_target(&a, &b).unwrap();
+        assert_eq!(target["value"], "ABC=1;XYZ=2;GpuPreference=2;");
+        assert_eq!(target["name"], a["exe"]);
+    }
+
+    #[test]
+    fn journal_keeps_completed_entries_separate_and_replace_is_atomic() {
+        let dir = env::temp_dir().join(format!("winopt-test-{}", unique()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("test.json");
+        let mut j:Journal=serde_json::from_value(json!({
+            "format":1,"createdAt":now(),"label":"test","windowsBuild":"1","user":"test",
+            "entries":[{"tweakId":"t","key":"t#0","label":"x","refresh":"none","action":{"type":"test"},
+                "before":{"exists":false},"verified":false,"appliedAt":now()}]
+        })).unwrap();
+        save(&path, &j).unwrap();
+        assert_eq!(read(&path).unwrap().entries.len(), 1);
+        j.reverted_entries.push(j.entries.remove(0));
+        save(&path, &j).unwrap();
+        let done = read(&path).unwrap();
+        assert!(done.entries.is_empty());
+        assert_eq!(done.reverted_entries.len(), 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}
