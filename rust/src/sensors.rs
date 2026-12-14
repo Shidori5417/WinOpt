@@ -1,7 +1,7 @@
 //! Highest valid CPU/GPU readings and busiest graphics engine.
 #[path = "cpu.rs"]
 mod cpu;
-use crate::sensor_sources::{temperatures, usage};
+use crate::sensor_sources::{highest_cpu, temperatures, usage};
 use crate::thermals::driver_temperature;
 use serde_json::json;
 use std::{
@@ -48,17 +48,19 @@ pub fn start_load() -> Load {
 pub fn data() -> Result<(), String> {
     let load = start_load();
     let [cpu, gpu] = temperatures();
+    let cpu = highest_cpu(cpu::temperature().ok(), cpu);
+    let gpu = gpu.or_else(driver_temperature);
     println!(
         "{}",
-        json!({"gpu":load.finish(),"cpuTemp":cpu.or_else(||cpu::temperature().ok()),"gpuTemp":gpu.or_else(driver_temperature)})
+        json!({"gpu":load.finish(),"cpuTemp":cpu,"gpuTemp":gpu})
     );
     Ok(())
 }
 
 pub fn report(load: Load) -> Result<(), String> {
     let [cpu_wmi, gpu_wmi] = temperatures();
-    let result = cpu_wmi.map_or_else(cpu::temperature, Ok);
-    let cpu = result.ok();
+    let result = cpu::temperature();
+    let cpu = highest_cpu(result.ok(), cpu_wmi);
     let gpu = gpu_wmi.or_else(driver_temperature);
     let usage = load.finish();
     let display = |v: Option<f64>, unit: &str| {
@@ -67,7 +69,7 @@ pub fn report(load: Load) -> Result<(), String> {
     println!("GPU yükü  {}", display(usage, "%"));
     println!(
         "Sıcaklık  •  CPU{}  {}  •  GPU  {}",
-        if cpu.is_some() && cpu_wmi.is_none() {
+        if cpu.is_some() && cpu != cpu_wmi {
             " paketi (PawnIO)"
         } else {
             ""
@@ -75,7 +77,9 @@ pub fn report(load: Load) -> Result<(), String> {
         display(cpu, "°C"),
         display(gpu, "°C")
     );
-    if let Err(reason) = result {
+    if cpu.is_none()
+        && let Err(reason) = result
+    {
         println!(
             "CPU sıcaklığı alınamadı. {reason} LibreHardwareMonitor ve OpenHardwareMonitor WMI sensörleri de desteklenir."
         );

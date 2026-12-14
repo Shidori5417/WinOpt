@@ -3,6 +3,14 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use std::collections::HashMap;
+
+pub(crate) fn highest_cpu(native: Option<f64>, wmi: Option<f64>) -> Option<f64> {
+    [native, wmi]
+        .into_iter()
+        .flatten()
+        .filter(|v| (-20.0..=150.0).contains(v))
+        .reduce(f64::max)
+}
 pub(crate) fn engines() -> Result<Value, String> {
     wmi::query(
         "Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine",
@@ -77,6 +85,19 @@ pub(crate) fn usage() -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn highest_valid_cpu_wins_regardless_of_provider() {
+        for (a, b, result) in [
+            (Some(42.), Some(63.), Some(63.)),
+            (Some(55.), None, Some(55.)),
+            (Some(f64::NAN), Some(-5.), Some(-5.)),
+            (Some(160.), Some(-21.), None),
+            (None, None, None),
+        ] {
+            assert_eq!(highest_cpu(a, b), result);
+            assert_eq!(highest_cpu(b, a), result);
+        }
+    }
     #[test]
     fn uses_engine_peak_instead_of_total_load() {
         let rows = json!([

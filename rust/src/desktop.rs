@@ -788,20 +788,22 @@ impl App {
             ctx.request_repaint_after(interval.saturating_sub(self.clock.elapsed()));
             if let Some((started, rx)) = &self.sensor {
                 match rx.try_recv() {
-                    Ok(_) if *started < self.sensor_since => self.sensor = None,
+                    Ok(_) if *started < self.sensor_since || started.elapsed() > interval * 2 => {
+                        self.sensor = None;
+                        self.fallback = [None; 3];
+                        self.fallback_due = Instant::now();
+                    }
                     Ok(sample) => {
                         self.fallback = sample;
                         self.metrics.fallback(sample);
                         self.monitor_error.clear();
+                        self.fallback_due = if sample.iter().all(Option::is_none) {
+                            Instant::now() + Duration::from_secs(30)
+                        } else {
+                            // Request a fresh reading on the next native sensor tick.
+                            *started
+                        };
                         self.sensor = None;
-                        self.fallback_due = Instant::now()
-                            + Duration::from_secs(
-                                if self.settings.slow || sample.iter().all(Option::is_none) {
-                                    30
-                                } else {
-                                    6
-                                },
-                            );
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         self.sensor = None;
@@ -817,7 +819,7 @@ impl App {
                 && s.requested >= self.sensor_since
             {
                 let need_usage = s.usage.is_none();
-                let need_temp = s.gpu.is_none() || self.page == 1 && s.cpu.is_err();
+                let need_temp = s.gpu.is_none() || self.page == 1;
                 self.metrics.cpu_hint = s.cpu.err();
                 if Instant::now() >= self.fallback_due
                     && self.sensor.is_none()
@@ -842,8 +844,17 @@ impl App {
                         }
                     });
                 }
-                self.metrics
-                    .sensors([s.usage, s.cpu.ok(), s.gpu], self.fallback);
+                // A previous tick's WMI maximum must not hide a cooler reading.
+                let mut pending = self.fallback;
+                if s.cpu.is_ok() {
+                    pending[1] = None;
+                }
+                if let Some((when, _)) = &self.sensor
+                    && when.elapsed() > interval * 2
+                {
+                    pending = [None; 3];
+                }
+                self.metrics.sensors([s.usage, s.cpu.ok(), s.gpu], pending);
             }
             if Instant::now() >= self.sensor_due {
                 self.gpu.request();

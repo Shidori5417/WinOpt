@@ -44,11 +44,6 @@ impl Series {
             .map(|&x| (x, x))
             .reduce(|(lo, hi), (x, _)| (lo.min(x), hi.max(x)))
     }
-    fn replace_last(&mut self, value: Option<f64>) {
-        if self.0.pop_back().is_some() {
-            self.add(value);
-        }
-    }
     pub fn highest(&self) -> f64 {
         self.0.iter().flatten().copied().fold(1., f64::max)
     }
@@ -155,18 +150,16 @@ impl Metrics {
     pub fn sensors(&mut self, native: [Option<f64>; 3], fallback: [Option<f64>; 3]) {
         self.native = Some(native);
         self.load[2].add(native[0].or(fallback[0]));
-        for (i, s) in self.temp.iter_mut().enumerate() {
-            s.temperature(native[i + 1].or(fallback[i + 1]));
-        }
+        self.temp[0].temperature(crate::sensor_sources::highest_cpu(native[1], fallback[1]));
+        self.temp[1].temperature(native[2].or(fallback[2]));
     }
     pub fn fallback(&mut self, fallback: [Option<f64>; 3]) {
         if let Some(native) = self.native {
-            self.load[2].replace_last(native[0].or(fallback[0]));
-            for (i, s) in self.temp.iter_mut().enumerate() {
-                if s.0.pop_back().is_some() {
-                    s.temperature(native[i + 1].or(fallback[i + 1]));
-                }
+            self.load[2].0.pop_back();
+            for s in &mut self.temp {
+                s.0.pop_back();
             }
+            self.sensors(native, fallback);
         }
     }
     pub fn sample(&mut self) {
@@ -292,6 +285,16 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hotter_cpu_updates_the_current_sample_only() {
+        let mut metrics = Metrics::default();
+        metrics.sensors([Some(10.), Some(54.), Some(40.)], [None; 3]);
+        metrics.fallback([None, Some(68.), None]);
+        assert_eq!(metrics.temp[0].value(), Some(68.));
+        metrics.sensors([None, Some(75.), None], [None, Some(68.), None]);
+        assert_eq!(metrics.temp[0].range(), Some((68., 75.)));
+        assert_eq!(metrics.temp[0].0.len(), 2);
+    }
     #[test]
     fn late_fallback_updates_one_sample_without_overwriting_native_sensors() {
         let mut metrics = Metrics::default();
