@@ -10,14 +10,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          path: source
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /rust/
             /catalogs/
             /scripts/Publish-Rust.ps1
-      - name: Verify standalone Rust checkout
+      - name: Build outside the sparse Git index
         run: |
-          if ((Test-Path src) -or (Test-Path WinOpt.slnx)) { throw 'Unexpected .NET sources' }
+          Copy-Item source/rust,source/catalogs,source/scripts -Destination . -Recurse
+          if ((Test-Path .git) -or (Test-Path src) -or (Test-Path WinOpt.slnx)) { throw 'Unexpected checkout files' }
       - run: cargo fmt --manifest-path rust/Cargo.toml --check
       - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-features -- -D warnings
       - run: cargo test --manifest-path rust/Cargo.toml --locked --all-targets
