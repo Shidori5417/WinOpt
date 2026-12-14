@@ -25,7 +25,7 @@ const GROUPS: &[(&str, &[usize])] = &[
     ("KURTARMA", &[24, 23, 30, 25]),
 ];
 const ICONS: &[char] = &[
-    '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+    '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
     '', '', '', '', '', '', '', '', '', '', '', '', '', '', '\u{e770}',
 ];
 #[derive(Default, Deserialize, Serialize)]
@@ -908,7 +908,7 @@ impl App {
                 let response = ui
                     .horizontal(|ui| {
                         let search = ui.add_sized(
-                            [ui.available_width() - 54., 34.],
+                            [ui.available_width() - 65., 34.],
                             TextEdit::singleline(&mut self.query)
                                 .margin(7)
                                 .hint_text("Ekran veya ayar"),
@@ -1144,11 +1144,15 @@ impl App {
     }
 
     fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
+        let compact = ui.ctx().content_rect().height() < 700.;
         ui.horizontal(|ui| {
             ui.label(bold("Genel bakış", 24.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if p.button(ui, "Sistem analizi", true).clicked() {
                     self.open(26)
+                }
+                if compact && ui.link("Canlı izleme").clicked() {
+                    self.open(1)
                 }
             });
         });
@@ -1162,18 +1166,20 @@ impl App {
             .color(p.muted),
         );
         self.metrics.draw(ui, p);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Son 60 ölçüm   /   İşlemci, bellek ve GPU kullanımı")
-                    .size(13.)
-                    .color(p.muted),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.link("Canlı izlemeyi aç  →").clicked() {
-                    self.open(1)
-                }
+        if !compact {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Son 60 ölçüm   /   İşlemci, bellek ve GPU kullanımı")
+                        .size(13.)
+                        .color(p.muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.link("Canlı izlemeyi aç  →").clicked() {
+                        self.open(1)
+                    }
+                });
             });
-        });
+        }
         if let Some(i) = self
             .overview
             .draw(ui, p, self.task.is_some() || self.pending.is_some())
@@ -1999,8 +2005,14 @@ impl App {
             self.frames.summary(ui, p);
             if ui.available_width() >= 820. {
                 ui.columns(2, |col| {
-                    p.card().show(&mut col[0], |ui| self.frame_live(ui, p));
-                    p.card().show(&mut col[1], |ui| self.frame_csv(ui, p));
+                    p.card().show(&mut col[0], |ui| {
+                        ui.label(bold("Canlı ölçüm", 15.).color(p.accent));
+                        self.frame_live(ui, p)
+                    });
+                    p.card().show(&mut col[1], |ui| {
+                        ui.label(bold("CSV ve geçmiş", 15.).color(p.accent));
+                        self.frame_csv(ui, p)
+                    });
                 });
             } else {
                 ui.horizontal(|ui| {
@@ -2057,6 +2069,10 @@ impl App {
                         target = Some(idx);
                     }
                 }
+                if i == 18 {
+                    ui.separator();
+                    ui.colored_label(p.muted, "Windows");
+                }
                 self.inline_links(ui, i);
             });
             if let Some(idx) = target {
@@ -2065,61 +2081,61 @@ impl App {
             }
         }
         let mut action = None;
-        ui.add_enabled_ui(self.task.is_none(), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for &(label, t) in page.actions {
-                    if matches!(i, 1 | 18) {
-                        continue;
-                    }
-                    if (2..=7).contains(&i) && t.starts_with("apply ") && t.contains("--yes") {
-                        continue;
-                    }
-                    if cat && (t.starts_with("list ") || t == "apps presets") {
-                        continue;
-                    }
-                    let primary = if cat {
-                        label == "Önizle" || label == "Yükle"
-                    } else {
-                        t == page.actions[0].1
-                    };
-                    let enabled = !(2..=7).contains(&i)
-                        || !t.starts_with("apply ")
-                        || (self.states[i].audit.is_some() && !self.states[i].selected.is_empty());
-                    if ui
-                        .add_enabled_ui(enabled, |ui| p.button(ui, label, primary))
-                        .inner
-                        .on_hover_text(format!("winopt {t}"))
-                        .clicked()
-                    {
-                        action = Some((label, t));
-                    }
-                }
-                if i == 9 {
-                    let snapshot = self.net.snapshot(&self.states[i].input);
-                    if ui
-                        .add_enabled(snapshot.is_some(), Button::new("JSON kaydet"))
-                        .on_hover_text(
-                            "Görünen bağdaştırıcının IP, ağ geçidi ve DNS adreslerini içerir.",
-                        )
-                        .clicked()
-                        && let Some(snapshot) = snapshot
-                        && let Some(path) = crate::panels::save_path("json")
-                    {
-                        match serde_json::to_string_pretty(&snapshot) {
-                            Ok(body) => {
-                                self.states[i].result = None;
-                                self.task = Some((i, Job::save_network(ui.ctx(), path, body)));
-                            }
-                            Err(e) => self.states[i].result = Some(Err(e.to_string())),
+        if !matches!(i, 1 | 18) {
+            ui.add_enabled_ui(self.task.is_none(), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for &(label, t) in page.actions {
+                        if (2..=7).contains(&i) && t.starts_with("apply ") && t.contains("--yes") {
+                            continue;
+                        }
+                        if cat && (t.starts_with("list ") || t == "apps presets") {
+                            continue;
+                        }
+                        let primary = if cat {
+                            label == "Önizle" || label == "Yükle"
+                        } else {
+                            t == page.actions[0].1
+                        };
+                        let enabled = !(2..=7).contains(&i)
+                            || !t.starts_with("apply ")
+                            || (self.states[i].audit.is_some()
+                                && !self.states[i].selected.is_empty());
+                        if ui
+                            .add_enabled_ui(enabled, |ui| p.button(ui, label, primary))
+                            .inner
+                            .on_hover_text(format!("winopt {t}"))
+                            .clicked()
+                        {
+                            action = Some((label, t));
                         }
                     }
-                }
+                    if i == 9 {
+                        let snapshot = self.net.snapshot(&self.states[i].input);
+                        if ui
+                            .add_enabled(snapshot.is_some(), Button::new("JSON kaydet"))
+                            .on_hover_text(
+                                "Görünen bağdaştırıcının IP, ağ geçidi ve DNS adreslerini içerir.",
+                            )
+                            .clicked()
+                            && let Some(snapshot) = snapshot
+                            && let Some(path) = crate::panels::save_path("json")
+                        {
+                            match serde_json::to_string_pretty(&snapshot) {
+                                Ok(body) => {
+                                    self.states[i].result = None;
+                                    self.task = Some((i, Job::save_network(ui.ctx(), path, body)));
+                                }
+                                Err(e) => self.states[i].result = Some(Err(e.to_string())),
+                            }
+                        }
+                    }
+                });
             });
-        });
+        }
         if let Some((label, t)) = action {
             self.action(ui.ctx(), label, t)
         }
-        if !matches!(i, 4 | 17 | 18 | 7..=9) {
+        if !matches!(i, 2..=9 | 17 | 18) {
             self.links(ui, i);
         }
         if i == 18
@@ -2140,7 +2156,7 @@ impl App {
     }
     fn frame_live(&mut self, ui: &mut Ui, p: Palette) {
         let i = 18;
-        ui.label(bold("Canlı ölçüm", 15.).color(p.accent));
+
         if let Some((label, args)) = ui
             .add_enabled_ui(self.task.is_none(), |ui| self.frames.picker(ui, p))
             .inner
@@ -2165,7 +2181,6 @@ impl App {
         }
     }
     fn frame_csv(&mut self, ui: &mut Ui, p: Palette) {
-        ui.label(bold("CSV ve geçmiş", 15.).color(p.accent));
         ui.add_enabled_ui(self.task.is_none(), |ui| {
             self.states[18].options(ui, 18, p);
             ui.horizontal_wrapped(|ui| {
@@ -2381,6 +2396,18 @@ impl eframe::App for App {
             self.overview.ready(),
             self.states[self.page].audit.as_ref().map(|_| self.page),
         ) {
+            if page == 2
+                && self.page == 2
+                && std::env::var_os("WINOPT_TEST_REDESIGN").is_some()
+                && let Some(rows) = &self.states[page].audit
+            {
+                self.states[page].selected = rows
+                    .iter()
+                    .filter(|(_, r)| r.pending())
+                    .take(2)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+            }
             if page == 6
                 && self.page == page
                 && self.access.is_none()
@@ -2574,6 +2601,22 @@ pub fn run(resume: Option<String>) {
         && std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some()
     {
         viewport = viewport.with_inner_size([960., 610.]);
+    }
+    #[cfg(feature = "image")]
+    if std::env::var_os("WINOPT_VISUAL_TEST").is_some()
+        && let Ok(scale) = std::env::var("WINOPT_TEST_SCALE")
+    {
+        let factor = match scale.as_str() {
+            "125" => 1.25,
+            "150" => 1.5,
+            _ => 1.,
+        };
+        let size = if std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some() {
+            vec2(960., 610.)
+        } else {
+            vec2(1180., 800.)
+        };
+        viewport = viewport.with_inner_size(size * factor);
     }
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/WinOpt.png")) {
         viewport = viewport.with_icon(icon)

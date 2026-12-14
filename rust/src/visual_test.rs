@@ -31,6 +31,16 @@ pub fn step(
 ) -> Option<(usize, bool)> {
     static START: OnceLock<Instant> = OnceLock::new();
     let dir = std::env::var_os("WINOPT_VISUAL_TEST").map(std::path::PathBuf::from)?;
+    if let Ok(scale) = std::env::var("WINOPT_TEST_SCALE") {
+        let factor = match scale.as_str() {
+            "125" => 1.25,
+            "150" => 1.5,
+            _ => 1.,
+        };
+        if ctx.zoom_factor() != factor {
+            ctx.set_zoom_factor(factor);
+        }
+    }
     let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
     if std::env::var_os("WINOPT_VISUAL_TRACE").is_some() {
         let key = Id::new("visual-trace");
@@ -115,7 +125,9 @@ pub fn step(
     ]
     .into_iter()
     .filter(|(id, _)| {
-        if std::env::var_os("WINOPT_TEST_FRAME_PICKER").is_some() {
+        if std::env::var_os("WINOPT_TEST_REDESIGN").is_some() {
+            matches!(*id, 0 | 2 | 18)
+        } else if std::env::var_os("WINOPT_TEST_FRAME_PICKER").is_some() {
             *id == 18
         } else if std::env::var_os("WINOPT_TEST_MONITOR").is_some() {
             *id == 1
@@ -215,5 +227,8 @@ pub fn step(
         ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::new(page)));
     }
     ctx.request_repaint_after(Duration::from_millis(150));
-    Some((page, light))
+    Some((
+        page,
+        light || std::env::var_os("WINOPT_TEST_LIGHT").is_some(),
+    ))
 }

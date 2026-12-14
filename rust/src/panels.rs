@@ -341,6 +341,9 @@ impl State {
                 }
             });
         }
+        if !matches!(i, 16 | 17 | 28 | 31) {
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             if matches!(i, 28 | 31) {
                 ui.add(

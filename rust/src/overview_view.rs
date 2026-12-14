@@ -272,54 +272,76 @@ impl Overview {
                 }
             });
         }
-        p.card().inner_margin(12).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let data = self.apps.value.as_ref();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(bold("Uygulamalar", 16.));
-                if let Some(s) = data {
-                    ui.colored_label(
-                        p.muted,
-                        format!("{} uygulama  ·  {} hazır paket", s.total, s.presets),
-                    );
-                    if let Some(version) = &s.version {
-                        ui.colored_label(p.muted, format!("WinGet {version}"));
+        let compact = ui.ctx().content_rect().height() < 700.;
+        p.card()
+            .inner_margin(if compact { 7 } else { 12 })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let data = self.apps.value.as_ref();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(bold("Uygulamalar", 16.));
+                    if let Some(s) = data {
+                        ui.colored_label(
+                            p.muted,
+                            format!("{} uygulama  ·  {} hazır paket", s.total, s.presets),
+                        );
+                        if let Some(version) = &s.version {
+                            ui.colored_label(p.muted, format!("WinGet {version}"));
+                        }
                     }
+                    if self.apps.job.is_some() {
+                        ui.colored_label(p.muted, "WinGet taranıyor…");
+                    }
+                    if compact {
+                        if ui
+                            .link(format!("Kurulu  {}", count(data.and_then(|s| s.installed))))
+                            .clicked()
+                        {
+                            target = Some(10);
+                        }
+                        if ui
+                            .link(format!(
+                                "Güncellemeler  {}",
+                                count(data.and_then(|s| s.upgrades))
+                            ))
+                            .clicked()
+                        {
+                            target = Some(11);
+                        }
+                    }
+                });
+                if !compact {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .link(format!(
+                                "Katalogdan kurulu   {}",
+                                count(data.and_then(|s| s.installed))
+                            ))
+                            .clicked()
+                        {
+                            target = Some(10);
+                        }
+                        ui.separator();
+                        if ui
+                            .link(format!(
+                                "Güncellemeler   {}",
+                                count(data.and_then(|s| s.upgrades))
+                            ))
+                            .clicked()
+                        {
+                            target = Some(11);
+                        }
+                    });
                 }
-                if self.apps.job.is_some() {
-                    ui.colored_label(p.muted, "WinGet taranıyor…");
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .link(format!(
-                        "Katalogdan kurulu   {}",
-                        count(data.and_then(|s| s.installed))
-                    ))
-                    .clicked()
-                {
-                    target = Some(10);
-                }
-                ui.separator();
-                if ui
-                    .link(format!(
-                        "Güncellemeler   {}",
-                        count(data.and_then(|s| s.upgrades))
-                    ))
-                    .clicked()
-                {
-                    target = Some(11);
-                }
-            });
-            if let Some(e) = &self.apps.error {
-                ui.colored_label(p.warn, e);
-            }
-            if let Some(data) = data {
-                for e in &data.problems {
+                if let Some(e) = &self.apps.error {
                     ui.colored_label(p.warn, e);
                 }
-            }
-        });
+                if let Some(data) = data {
+                    for e in &data.problems {
+                        ui.colored_label(p.warn, e);
+                    }
+                }
+            });
         target
     }
 }

@@ -74,7 +74,7 @@ impl Frames {
         ui.horizontal_wrapped(|ui| {
             let label = |row: &CaptureTarget| format!("{}  ·  {}", row.name, row.pid);
             ComboBox::from_id_salt("frame-process")
-                .width(ui.available_width().min(290.))
+                .width((ui.available_width() - 214.).clamp(140., 290.))
                 .truncate()
                 .selected_text(
                     self.selection()
