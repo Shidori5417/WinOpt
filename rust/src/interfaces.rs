@@ -1,3 +1,5 @@
+#[path = "adapter_snapshot.rs"]
+pub(crate) mod adapter_snapshot;
 #[path = "adapter_addresses.rs"]
 pub(crate) mod addresses;
 use windows_sys::Win32::NetworkManagement::IpHelper::{

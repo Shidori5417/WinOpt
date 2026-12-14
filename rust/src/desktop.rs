@@ -2034,6 +2034,26 @@ impl App {
                         action = Some((label, t));
                     }
                 }
+                if i == 9 {
+                    let snapshot = self.net.snapshot(&self.states[i].input);
+                    if ui
+                        .add_enabled(snapshot.is_some(), Button::new("JSON kaydet"))
+                        .on_hover_text(
+                            "Görünen bağdaştırıcının IP, ağ geçidi ve DNS adreslerini içerir.",
+                        )
+                        .clicked()
+                        && let Some(snapshot) = snapshot
+                        && let Some(path) = crate::panels::save_path("json")
+                    {
+                        match serde_json::to_string_pretty(&snapshot) {
+                            Ok(body) => {
+                                self.states[i].result = None;
+                                self.task = Some((i, Job::save_network(ui.ctx(), path, body)));
+                            }
+                            Err(e) => self.states[i].result = Some(Err(e.to_string())),
+                        }
+                    }
+                }
             });
         });
         if let Some((label, t)) = action {

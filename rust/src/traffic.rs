@@ -41,7 +41,7 @@ fn sample(name: Option<&str>, count: usize) -> Result {
 fn save(name: Option<&str>) -> Result {
     let row = adapter(name, false)?;
     let configs = addresses::adapters()?;
-    let data = ip_config::snapshot(&row, &configs)
+    let data = adapter_snapshot::snapshot(&row, &configs)
         .ok_or("Bağdaştırıcı değişti veya IP yapılandırması yok.")?;
     let dest = super::local()?.join(format!(
         "WinOpt-network-{}.json",
@@ -70,7 +70,7 @@ pub(super) fn run(args: &[&str]) -> Result {
                     r.InOctets,
                     r.OutOctets
                 );
-                if let Some(cfg) = ip_config::snapshot(&r, &configs) {
+                if let Some(cfg) = adapter_snapshot::snapshot(&r, &configs) {
                     cfg.print();
                 }
             }
@@ -122,7 +122,7 @@ fn route_to(target: std::net::IpAddr) -> Result<(u64, std::net::IpAddr, String)>
         .into_iter()
         .find(|r| r.OperStatus == 1 && unsafe { r.InterfaceLuid.Value == id })
         .ok_or("Bağlantı değişti.")?;
-    let data = ip_config::snapshot(&row, &configs).ok_or("Bağdaştırıcı değişti.")?;
+    let data = adapter_snapshot::snapshot(&row, &configs).ok_or("Bağdaştırıcı değişti.")?;
     Ok((id, local, format!("UDP çıkışı • MTU {}\n{data}", row.Mtu)))
 }
 fn summary(replies: &[u64], count: usize) -> Result<(f64, f64, String)> {

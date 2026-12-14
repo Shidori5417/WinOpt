@@ -45,6 +45,7 @@ pub struct Traffic {
     waiting: bool,
     last: Option<Instant>,
     prev: Option<(Instant, Box<MIB_IF_ROW2>)>,
+    reset_sample: bool,
     selected: String,
     active: String,
     adapters: Vec<String>,
@@ -59,10 +60,20 @@ pub struct Traffic {
 }
 impl Traffic {
     pub fn suspend(&mut self) {
-        self.prev = None;
+        self.reset_sample = true;
         self.worker = None;
         self.configured = None;
         self.waiting = false;
+    }
+    pub fn snapshot(
+        &self,
+        chosen: &str,
+    ) -> Option<crate::interfaces::adapter_snapshot::Snapshot<'_>> {
+        if self.active.is_empty() || self.selected != chosen || self.config_error.is_some() {
+            return None;
+        }
+        let (_, row) = self.prev.as_ref()?;
+        crate::interfaces::adapter_snapshot::snapshot(row, &self.config)
     }
     fn update(&mut self, when: Instant, row: MIB_IF_ROW2, lines: &mut [Series; 2]) {
         // SAFETY: InterfaceLuid.Value is a fully initialized u64.
@@ -76,7 +87,14 @@ impl Traffic {
         self.id = Some(id);
         self.model = text(&row.Description);
         self.active = text(&row.Alias);
-        self.link = row.ReceiveLinkSpeed / 1_000_000;
+        self.link = if row.ReceiveLinkSpeed == u64::MAX {
+            0
+        } else {
+            row.ReceiveLinkSpeed / 1_000_000
+        };
+        if std::mem::take(&mut self.reset_sample) {
+            self.prev = None;
+        }
         if let Some((start, prior)) = self.prev.take() {
             let secs = when.saturating_duration_since(start).as_secs_f64();
             if let Some((down, up)) = rate(&prior, &row, secs).filter(|_| secs < 10.) {
@@ -194,7 +212,7 @@ impl Traffic {
                         ui.selectable_value(chosen, name.clone(), name);
                     }
                 });
-            if !self.active.is_empty() {
+            if !self.active.is_empty() && self.selected == *chosen {
                 ui.colored_label(
                     p.muted,
                     format!("{}    •    {} Mbit/sn bağlantı", self.active, self.link),
@@ -250,6 +268,40 @@ impl Traffic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn export_uses_the_displayed_adapter_even_when_paused() {
+        let mut traffic = Traffic::default();
+        let mut lines = Default::default();
+        let start = Instant::now();
+        let mut row = MIB_IF_ROW2 {
+            OperStatus: 1,
+            Type: 6,
+            ReceiveLinkSpeed: u64::MAX,
+            ..Default::default()
+        };
+        row.Alias[0] = b'A' as u16;
+        row.InterfaceLuid.Value = 17;
+        traffic.config.insert(
+            17,
+            addresses::Addresses {
+                dns: vec!["192.0.2.1".into()],
+                ..Default::default()
+            },
+        );
+        traffic.update(start, row, &mut lines);
+        traffic.suspend();
+        let data = serde_json::to_value(traffic.snapshot("").unwrap()).unwrap();
+        assert_eq!(data["Name"], "A");
+        assert_eq!(data["Dns"][0], "192.0.2.1");
+        assert_eq!(data["LinkMbps"], 0);
+        assert!(traffic.snapshot("B").is_none());
+        row.InOctets = 500;
+        traffic.update(start + Duration::from_secs(1), row, &mut lines);
+        assert_eq!(traffic.bytes, [0, 0]);
+        row.InterfaceLuid.Value = 18;
+        traffic.update(start + Duration::from_secs(2), row, &mut lines);
+        assert!(traffic.snapshot("").is_none());
+    }
     #[test]
     fn changing_connections_clears_old_statistics() {
         let mut t = Traffic::default();

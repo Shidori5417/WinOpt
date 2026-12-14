@@ -301,17 +301,29 @@ impl Job {
         (v <= 100).then_some(v)
     }
     pub fn save_text(ctx: &eframe::egui::Context, path: String, body: String) -> Self {
+        Self::save_report(ctx, path, body, "frames", "txt")
+    }
+    pub fn save_network(ctx: &eframe::egui::Context, path: String, body: String) -> Self {
+        Self::save_report(ctx, path, body, "traffic", "json")
+    }
+    fn save_report(
+        ctx: &eframe::egui::Context,
+        path: String,
+        body: String,
+        module: &str,
+        ext: &'static str,
+    ) -> Self {
         Self::spawn(
             ctx,
-            vec!["frames".into(), "--export".into(), path.clone()],
+            vec![module.into(), "--export".into(), path.clone()],
             true,
             move |_, _| {
                 use std::io::Write;
                 if !std::path::Path::new(&path)
                     .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("txt"))
+                    .is_some_and(|s| s.eq_ignore_ascii_case(ext))
                 {
-                    return Err("Yeni bir .txt dosyası seçin.".into());
+                    return Err(format!("Yeni bir .{ext} dosyası seçin."));
                 }
                 let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
                 file.write_all(body.as_bytes())

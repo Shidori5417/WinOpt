@@ -25,7 +25,7 @@ pub const PAGES: &[Page] = &[
     catalog!("Kişiselleştirme", "kisisellestirme"),
     catalog!("Ağ ayarları", "ag"),
     page!("DNS testi","Testler ağ üzerinden yapılır. Kaydet seçeneği sonuçları yerel geçmişe ekler.","Ölç"=>"bench","Ölç ve kaydet"=>"bench --save","Geçmiş"=>"bench --history","Bağlantı"=>"bench --quality","JSON aktar"=>"bench --export @","Geçmişi sil"=>"bench --clear-history --yes"),
-    page!("Ağ trafiği","Bağdaştırıcı sayaçları ve etkin TCP bağlantıları.","Bağlantılar"=>"traffic","Kaydet"=>"traffic --save @"),
+    page!("Ağ trafiği","Bağdaştırıcı sayaçları ve etkin TCP bağlantıları.","Bağlantılar"=>"traffic"),
     page!("Uygulamalar","WinGet üzerinden yüklemek veya kaldırmak istediğiniz uygulamaları seçin.","Kurulu olanlar"=>"apps list --installed","Yükle"=>"apps install @ --yes","Kaldır"=>"apps uninstall @ --yes"),
     page!("Güncellemeler","WinGet güncellemelerini veya Windows geçmişini inceleyin.","Uygulamalar"=>"apps upgrade","Windows"=>"updates","Güncelle"=>"apps upgrade @ --yes","Tümünü güncelle"=>"apps upgrade --all --yes"),
     page!("Debloat","Profil adını yazın. Kaldırma işlemi kullanıcı paketlerini siler ve geri alınamaz.","Profiller"=>"debloat --profiles","Paketleri tara"=>"debloat","Seçimi önizle"=>"debloat --only @ --remove --dry-run","Seçimi kaldır"=>"debloat --only @ --remove --yes","Önizle"=>"debloat --profile @ --remove --dry-run","Kaldır"=>"debloat --profile @ --remove --yes","Geçmiş"=>"debloat --history"),
