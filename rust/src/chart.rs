@@ -14,20 +14,40 @@ pub struct Metrics {
     pub load: [Series; 3],
     pub traffic: [Series; 2],
     pub memory: String,
-    pub temp: [Option<f64>; 2],
+    pub temp: [Series; 2],
+    pub cpu_hint: Option<&'static str>,
+    native: Option<[Option<f64>; 3]>,
+    sampled: Option<chrono::DateTime<chrono::Local>>,
 }
 #[derive(Default)]
 pub struct Series(VecDeque<Option<f64>>);
 impl Series {
     pub fn add(&mut self, value: Option<f64>) {
+        self.push(value.filter(|x| x.is_finite() && *x >= 0.));
+    }
+    fn temperature(&mut self, value: Option<f64>) {
+        self.push(value.filter(|x| (-20.0..=150.0).contains(x)));
+    }
+    fn push(&mut self, value: Option<f64>) {
         if self.0.len() >= 60 {
             self.0.pop_front();
         }
-        self.0
-            .push_back(value.filter(|x| x.is_finite() && *x >= 0.));
+        self.0.push_back(value);
     }
     pub fn value(&self) -> Option<f64> {
         self.0.back().copied().flatten()
+    }
+    fn range(&self) -> Option<(f64, f64)> {
+        self.0
+            .iter()
+            .flatten()
+            .map(|&x| (x, x))
+            .reduce(|(lo, hi), (x, _)| (lo.min(x), hi.max(x)))
+    }
+    fn replace_last(&mut self, value: Option<f64>) {
+        if self.0.pop_back().is_some() {
+            self.add(value);
+        }
     }
     pub fn highest(&self) -> f64 {
         self.0.iter().flatten().copied().fold(1., f64::max)
@@ -101,7 +121,7 @@ impl Series {
             if let Some(at) = resp.hover_pos() {
                 let index = ((r.right() - at.x) / step).round() as usize;
                 if let Some(Some(n)) = self.0.iter().rev().nth(index) {
-                    resp.on_hover_text(format!("{n:.2}{unit}"));
+                    resp.on_hover_text(format!("{n:.2}{unit}").replace('.', ","));
                 }
             }
         });
@@ -120,7 +140,37 @@ fn ticks() -> Option<(u64, u64)> {
     Some((t(a), t(b) + t(c)))
 }
 impl Metrics {
+    pub fn resume(&mut self) {
+        self.last = None;
+        self.native = None;
+        self.cpu_hint = None;
+        self.sampled = None;
+        for s in self.temp.iter_mut().chain(&mut self.load) {
+            if s.value().is_some() {
+                s.add(None);
+            }
+        }
+        self.memory.clear();
+    }
+    pub fn sensors(&mut self, native: [Option<f64>; 3], fallback: [Option<f64>; 3]) {
+        self.native = Some(native);
+        self.load[2].add(native[0].or(fallback[0]));
+        for (i, s) in self.temp.iter_mut().enumerate() {
+            s.temperature(native[i + 1].or(fallback[i + 1]));
+        }
+    }
+    pub fn fallback(&mut self, fallback: [Option<f64>; 3]) {
+        if let Some(native) = self.native {
+            self.load[2].replace_last(native[0].or(fallback[0]));
+            for (i, s) in self.temp.iter_mut().enumerate() {
+                if s.0.pop_back().is_some() {
+                    s.temperature(native[i + 1].or(fallback[i + 1]));
+                }
+            }
+        }
+    }
     pub fn sample(&mut self) {
+        self.sampled = Some(chrono::Local::now());
         let now = ticks();
         let load = self.last.zip(now).and_then(|((a, b), (x, y))| {
             let total = y.checked_sub(b)?;
@@ -140,7 +190,7 @@ impl Metrics {
             let used = (m.ullTotalPhys - m.ullAvailPhys) as f64;
             self.load[1].add(Some(used * 100. / m.ullTotalPhys as f64));
             self.memory = format!(
-                "{:.1} / {:.1} GB",
+                "{:.1} / {:.1} GiB",
                 used / 1073741824.,
                 m.ullTotalPhys as f64 / 1073741824.
             )
@@ -157,7 +207,7 @@ impl Metrics {
                 &mut cols[0],
                 p,
                 "İşlemci",
-                &temp(self.temp[0]),
+                &temp(self.temp[0].value()),
                 p.accent,
                 None,
             );
@@ -166,16 +216,115 @@ impl Metrics {
                 &mut cols[2],
                 p,
                 "Ekran kartı",
-                &temp(self.temp[1]),
+                &temp(self.temp[1].value()),
                 p.green,
                 None,
             );
         });
     }
+    pub fn monitor(&self, ui: &mut Ui, p: Palette, paused: bool, slow: bool, pending: bool) {
+        let stamp = self.sampled.map(|t| t.format("%H:%M:%S").to_string());
+        ui.horizontal_wrapped(|ui| {
+            let (status, color) = if paused {
+                ("Duraklatıldı", p.warn)
+            } else if stamp.is_none() {
+                ("İlk ölçüm bekleniyor", p.muted)
+            } else {
+                ("Canlı", p.green)
+            };
+            ui.colored_label(color, status);
+            if let Some(time) = stamp {
+                ui.colored_label(p.muted, format!("•  Son ölçüm {time}"));
+            }
+            let interval = if slow { 3 } else { 1 };
+            ui.colored_label(
+                p.muted,
+                format!("•  CPU ve RAM {interval} sn  •  GPU {} sn", interval * 2),
+            );
+        });
+        ui.add_space(6.);
+        self.draw(ui, p);
+        ui.add_space(10.);
+        ui.label(bold("Sensör sıcaklıkları", 18.));
+        ui.columns(2, |cols| {
+            for (i, series) in self.temp.iter().enumerate() {
+                p.card().show(&mut cols[i], |ui| {
+                    ui.set_min_height(74.);
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(bold(["İşlemci", "Ekran kartı"][i], 15.));
+                        let text = match series.value() {
+                            Some(v) => format!("{v:.1} °C").replace('.', ","),
+                            None if pending && !paused => "Ölçülüyor…".into(),
+                            None => "Veri yok".into(),
+                        };
+                        ui.label(bold(text, 19.).color(if series.value().is_some() {
+                            p.accent
+                        } else {
+                            p.muted
+                        }));
+                    });
+                    if let Some((lo, hi)) = series.range() {
+                        ui.colored_label(
+                            p.muted,
+                            format!("En düşük {lo:.1} °C   •   En yüksek {hi:.1} °C")
+                                .replace('.', ","),
+                        );
+                    } else {
+                        ui.colored_label(
+                            p.muted,
+                            match i {
+                                0 => self.cpu_hint.unwrap_or("İlk işlemci ölçümü bekleniyor."),
+                                _ => "GPU sıcaklığı için sürücü desteği veya WMI sensörü gerekir.",
+                            },
+                        );
+                    }
+                });
+            }
+        });
+        ui.add_space(6.);
+        ui.colored_label(
+            p.muted,
+            "Son 60 örnek gösterilir. GPU kullanımı en yoğun grafik motoruna aittir.",
+        );
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn late_fallback_updates_one_sample_without_overwriting_native_sensors() {
+        let mut metrics = Metrics::default();
+        metrics.sensors([None, None, Some(47.)], [None; 3]);
+        metrics.fallback([Some(18.), Some(51.), Some(80.)]);
+        assert_eq!(metrics.load[2].value(), Some(18.));
+        assert_eq!(metrics.temp[0].value(), Some(51.));
+        assert_eq!(metrics.temp[1].value(), Some(47.));
+        assert_eq!(metrics.temp[0].0.len(), 1);
+        metrics.fallback([None; 3]);
+        assert_eq!(metrics.temp[0].range(), None);
+        assert_eq!(metrics.temp[1].range(), Some((47., 47.)));
+    }
+    #[test]
+    fn resume_breaks_chart_and_drops_pre_pause_cpu_baseline() {
+        let mut metrics = Metrics {
+            last: Some((123, 456)),
+            ..Default::default()
+        };
+        metrics.sensors([Some(1.), Some(52.), None], [None; 3]);
+        metrics.resume();
+        metrics.fallback([Some(9.), Some(75.), Some(60.)]);
+        assert!(metrics.last.is_none());
+        assert!(metrics.temp[0].value().is_none());
+        assert!(metrics.load[2].value().is_none());
+        metrics.sensors([None, Some(41.), None], [None; 3]);
+        assert_eq!(metrics.temp[0].range(), Some((41., 52.)));
+        assert_eq!(metrics.temp[1].range(), None);
+        for _ in 0..60 {
+            metrics.sensors([None, Some(47.), None], [None; 3]);
+        }
+        assert_eq!(metrics.temp[0].range(), Some((47., 47.)));
+    }
     #[test]
     fn missing_values_are_gaps() {
         let mut s = Series::default();

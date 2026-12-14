@@ -9,9 +9,10 @@ macro_rules! page {
 macro_rules! catalog{
     ($title:literal,$key:literal)=>{Page{name:$title,hint:"Ayarları seçin ve değişiklikleri önizleyin. Mevcut durumu tarayarak kontrol edebilirsiniz.",actions:&[
         ("Ayarlar",concat!("list --catalog ",$key)),
-        ("Durumu tara",concat!("audit --catalog ",$key," --details")),
+        ("Durumu tara",concat!("audit --catalog ",$key," --json")),
         ("Önizle",concat!("apply --catalog ",$key," --dry-run --only @")),
-        ("Uygula",concat!("apply --catalog ",$key," --only @ --yes"))
+        ("Uygula",concat!("apply --catalog ",$key," --only @ --yes")),
+        ("Ayrıntılar",concat!("audit --catalog ",$key," --details"))
     ]}};
 }
 pub const PAGES: &[Page] = &[
@@ -29,11 +30,11 @@ pub const PAGES: &[Page] = &[
     page!("Güncellemeler","WinGet güncellemelerini veya Windows geçmişini inceleyin.","Uygulamalar"=>"apps upgrade","Windows"=>"updates","Güncelle"=>"apps upgrade @ --yes","Tümünü güncelle"=>"apps upgrade --all --yes"),
     page!("Debloat","Profil adını yazın. Kaldırma işlemi kullanıcı paketlerini siler ve geri alınamaz.","Profiller"=>"debloat --profiles","Paketleri tara"=>"debloat","Seçimi önizle"=>"debloat --only @ --remove --dry-run","Seçimi kaldır"=>"debloat --only @ --remove --yes","Önizle"=>"debloat --profile @ --remove --dry-run","Kaldır"=>"debloat --profile @ --remove --yes","Geçmiş"=>"debloat --history"),
     page!("Başlangıç","Kullanıcı hesabınızdaki düzenlenebilir başlangıç girdilerini seçin.","Düzenlenebilir"=>"startup --editable","Tümünü göster"=>"startup --details","Etkinleştir"=>"startup --enable @ --yes","Devre dışı bırak"=>"startup --disable @ --yes"),
-    page!("Servisler","Yalnızca izin verilen isteğe bağlı servisler değiştirilebilir.","Düzenlenebilir"=>"services --editable","Tümü"=>"services --details","Otomatik"=>"services --auto @ --yes","Elle"=>"services --manual @ --yes","Devre dışı bırak"=>"services --disable @ --yes"),
+    page!("Servisler","Yalnızca izin verilen isteğe bağlı servisler değiştirilebilir.","Düzenlenebilir"=>"services --editable","Tümü"=>"services --details","Otomatik"=>"services --auto @ --yes","Otomatik (gecikmeli)"=>"services --delayed-auto @ --yes","Elle"=>"services --manual @ --yes","Devre dışı bırak"=>"services --disable @ --yes"),
     page!("Depolama","Büyük ve yinelenen dosyalar için klasör yolunu girin. Taramalar salt okunur.","Tara"=>"storage","Tarayıcıları tara"=>"storage --browsers --details","Geçmiş"=>"storage --history","Büyük dosyalar"=>"storage --large @","Kopyalar"=>"storage --duplicates @","Alan haritası"=>"storage --map @ --json"),
     page!("Disk temizliği","Önizleme için dosya seçin. Kalıcı silme geri alınamaz.","Dosyaları tara"=>"storage --details","Önizle"=>"storage --clean --dry-run","Temizle"=>"storage --clean --yes","Geçmiş"=>"storage --history"),
     page!("Oyun kitaplığı","Steam, Epic Games ve Xbox oyunlarını bulun. GPU tercihi ve oturum profili için bir oyun seçin.","Tara"=>"games","Windows"=>"games --gpu @ 0 --yes","Tasarruf"=>"games --gpu @ 1 --yes","Performans"=>"games --gpu @ 2 --yes","Profiller"=>"games --profiles","Oyun profili"=>"games --save @ gaming --yes","Rekabetçi"=>"games --save @ competitive --yes","Profili kaldır"=>"games --forget @ --yes","İzlemeyi başlat"=>"games --watch @ --yes","Durum"=>"games --status","Durdur"=>"games --stop --yes","Oturumu kurtar"=>"games --recover --yes","Uyumluluk"=>"games --check","Yük ölç"=>"games --load"),
-    page!("Kare süreleri","Çalışan bir oyun seçip 30 saniyelik ölçüm başlatın veya PresentMon CSV dosyası açın. İlk canlı ölçümde PresentMon indirilir.","Geçmiş"=>"frames --json --history","İşlemler"=>"frames --processes","30 sn ölç"=>"frames --json --capture @ --yes","CSV incele"=>"frames --json @","Geçmişe aktar"=>"frames --json --import @"),
+    page!("Kare süreleri","Çalışan bir oyun seçip 30 saniyelik ölçüm başlatın veya PresentMon CSV dosyası açın. İlk canlı ölçümde PresentMon indirilir.","Geçmiş"=>"frames --json --history","CSV incele"=>"frames --json @","Geçmişe aktar"=>"frames --json --import @"),
     page!("Sürücüler","Donanım sürümlerini ve imza durumunu inceleyin.","Listele"=>"drivers","Önceki tarama"=>"drivers --cached","INF yedekle"=>"drivers --export @ --yes","Güncelleme ara"=>"drivers --scan","Yükle"=>"drivers --install @ --yes"),
     page!("Pil ve güç","Etkin güç planını ve varsa pil bilgilerini gösterir.","Yenile"=>"battery"),
     page!("Güvenlik","Defender ve güvenlik duvarı durumunu salt okunur görüntüleyin.","Denetle"=>"security"),

@@ -202,14 +202,25 @@ fn valid_reply(request: &[u8], reply: &[u8]) -> Option<bool> {
 }
 
 fn query(ip: Ipv4Addr, domain: &str, timeout: Duration) -> Result<Option<f64>, String> {
+    query_at((ip, 53), domain, timeout)
+}
+
+fn query_at(
+    server: (Ipv4Addr, u16),
+    domain: &str,
+    timeout: Duration,
+) -> Result<Option<f64>, String> {
     let request = packet(random_id()?, domain).ok_or("Geçersiz alan adı")?;
     let probe = || -> std::io::Result<Option<f64>> {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        socket.connect((ip, 53))?;
+        socket.connect(server)?;
         let mut buf = [0; 4096];
         let start = Instant::now();
         socket.send(&request)?;
-        while let Some(left) = timeout.checked_sub(start.elapsed()) {
+        while let Some(left) = timeout
+            .checked_sub(start.elapsed())
+            .filter(|left| !left.is_zero())
+        {
             socket.set_read_timeout(Some(left))?;
             let n = socket.recv(&mut buf)?;
             let elapsed = start.elapsed();
@@ -278,6 +289,71 @@ impl Server {
     fn median(&self) -> f64 {
         self.samples.percentile(0.5).unwrap_or(f64::INFINITY)
     }
+}
+
+const MAX_PROBES: usize = 8;
+
+// Reuse a small set of workers for every domain. Each probe owns its socket
+// and timer. Wait for the batch before advancing to avoid overlapping requests
+// to the same resolver and keep the first-round median reproducible.
+fn benchmark(
+    servers: &mut [Server],
+    rounds: usize,
+    probe: impl Fn(Ipv4Addr, &str, Duration) -> Result<Option<f64>, String> + Sync,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<(), String> {
+    use std::sync::mpsc;
+    if servers.is_empty() {
+        return Err("DNS sunucusu bulunamadı.".into());
+    }
+    std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for _ in 0..servers.len().min(MAX_PROBES) {
+            let (tx, requests) = mpsc::sync_channel::<(Ipv4Addr, &'static str)>(1);
+            let (results, rx) = mpsc::sync_channel(1);
+            let probe = &probe;
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    while let Ok((ip, name)) = requests.recv() {
+                        if results.send(probe(ip, name, TIMEOUT)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|e| format!("DNS ölçümü başlatılamadı: {e}"))?;
+            workers.push((tx, rx));
+        }
+        let mut active: Vec<usize> = (0..servers.len()).collect();
+        for round in 1..=rounds {
+            for (index, name) in DOMAINS.iter().enumerate() {
+                active.retain(|&i| !servers[i].samples.dead());
+                if active.is_empty() {
+                    return Ok(());
+                }
+                progress(round, index);
+                for i in (1..active.len()).rev() {
+                    active.swap(i, random_id()? as usize % (i + 1));
+                }
+                for batch in active.chunks(workers.len()) {
+                    for (&i, (tx, _)) in batch.iter().zip(&workers) {
+                        tx.send((servers[i].ip, name))
+                            .map_err(|_| "DNS ölçümü durdu.")?;
+                    }
+                    for (&i, (_, rx)) in batch.iter().zip(&workers) {
+                        servers[i]
+                            .samples
+                            .add(rx.recv().map_err(|_| "DNS sonucu alınamadı.")??);
+                    }
+                }
+            }
+            if round == 1 {
+                for s in servers.iter_mut() {
+                    s.cold = s.samples.percentile(0.5);
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 fn candidates(current: &[Ipv4Addr], catalog: &str) -> Result<Vec<Server>, String> {
@@ -726,7 +802,10 @@ fn save(run: Option<DnsRun>) -> Result<(), String> {
 fn save_history_at(path: &std::path::Path, run: Option<DnsRun>) -> Result<(), String> {
     use std::io::Write;
     let dir = path.parent().ok_or("Geçmiş klasörü yok")?;
-    if !dir.exists() {
+    if !dir.try_exists().map_err(|e| e.to_string())? {
+        if run.is_none() {
+            return Ok(());
+        }
         fs::create_dir(dir).map_err(|e| e.to_string())?;
     }
     if !crate::storage::safe_dir(dir) {
@@ -740,12 +819,16 @@ fn save_history_at(path: &std::path::Path, run: Option<DnsRun>) -> Result<(), St
         .open(dir.join(".dns-history.lock"))
         .map_err(|e| e.to_string())?;
     lock.try_lock().map_err(|e| e.to_string())?;
-    let mut rows = Vec::new();
-    if let Some(run) = run {
-        rows = read_history(path)?;
-        rows.insert(0, run);
-        rows.truncate(20);
-    }
+    let Some(run) = run else {
+        return match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        };
+    };
+    let mut rows = read_history(path)?;
+    rows.insert(0, run);
+    rows.truncate(20);
     let data = serde_json::to_vec(&rows).map_err(|e| e.to_string())?;
     if data.len() > MAX_HISTORY {
         return Err("DNS geçmişi çok büyük.".into());
@@ -838,12 +921,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             2 + usize::from(adapters.gateway.is_some())
         };
     let progress = json && std::env::var_os("WINOPT_DNS_PROGRESS").is_some();
-    let mut step = 0;
-    let mut advance = || {
+    let advance = |step: usize| {
         if progress {
             eprintln!("WINOPT_STEP {step} {steps}");
         }
-        step += 1;
     };
     if !json {
         for name in &adapters.vpn {
@@ -861,25 +942,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Duration::from_secs(1),
     )?
     .is_some();
-    for round in 1..=rounds {
-        if !json {
+    benchmark(&mut servers, rounds, query, |round, index| {
+        if !json && index == 0 {
             println!("DNS turu {round}/{rounds}");
         }
-        for name in DOMAINS {
-            advance();
-            for i in (1..servers.len()).rev() {
-                servers.swap(i, random_id()? as usize % (i + 1));
-            }
-            for s in servers.iter_mut().filter(|s| !s.samples.dead()) {
-                s.samples.add(query(s.ip, name, TIMEOUT)?);
-            }
-        }
-        if round == 1 {
-            for s in &mut servers {
-                s.cold = s.samples.percentile(0.5);
-            }
-        }
-    }
+        advance((round - 1) * DOMAINS.len() + index);
+    })?;
     servers.sort_by(|a, b| a.median().total_cmp(&b.median()));
     let (message, suggestion) = recommend(&servers, intercepted, !adapters.vpn.is_empty());
     let mut pings = Vec::new();
@@ -912,12 +980,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 "Ping (ms)", "Ort", "Min", "Max", "Jitter", "Kayıp"
             );
         }
-        for ip in adapters
+        for (index, ip) in adapters
             .gateway
             .into_iter()
             .chain([Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)])
+            .enumerate()
         {
-            advance();
+            advance(rounds * DOMAINS.len() + index);
             let t = ping(ip)?;
             if json {
                 pings.push(Ping {
@@ -969,6 +1038,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .collect();
         let result = Report {
             run,
+            vpn_adapters: adapters.vpn,
             details,
             pings,
             message,
@@ -986,6 +1056,95 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_rounds_keep_results_attached_and_stop_silent_servers() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let ips: Vec<_> = (1..=12).map(|n| Ipv4Addr::new(127, 0, 0, n)).collect();
+        let mut servers = candidates(&ips, r#"{"tweaks":[]}"#).unwrap();
+        let calls: [AtomicUsize; 12] = std::array::from_fn(|_| AtomicUsize::new(0));
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let mut updates = Vec::new();
+        benchmark(
+            &mut servers,
+            2,
+            |ip, name, timeout| {
+                assert_eq!(timeout, TIMEOUT);
+                let id = usize::from(ip.octets()[3]) - 1;
+                let n = calls[id].fetch_add(1, SeqCst);
+                assert_eq!(name, DOMAINS[n % DOMAINS.len()]);
+                peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
+                if n == 0 {
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+                active.fetch_sub(1, SeqCst);
+                Ok((id != 0).then_some((id + n / DOMAINS.len() * 10) as f64))
+            },
+            |r, d| updates.push((r, d)),
+        )
+        .unwrap();
+        assert!((2..=MAX_PROBES).contains(&peak.load(SeqCst)));
+        assert_eq!(updates.len(), DOMAINS.len() * 2);
+        assert_eq!(servers[0].samples.sent, DEAD_AFTER);
+        assert!(servers[0].cold.is_none());
+        for (i, s) in servers.iter().enumerate().skip(1) {
+            assert_eq!(s.samples.sent, DOMAINS.len() * 2);
+            assert_eq!(s.cold, Some(i as f64));
+            assert_eq!(s.median(), i as f64 + 5.);
+        }
+    }
+
+    #[test]
+    fn silent_group_finishes_early_and_probe_errors_abort() {
+        let mut servers = candidates(&[], CATALOG).unwrap();
+        let mut steps = 0;
+        benchmark(&mut servers, 10, |_, _, _| Ok(None), |_, _| steps += 1).unwrap();
+        assert_eq!(steps, DEAD_AFTER);
+        assert!(
+            servers
+                .iter()
+                .all(|s| s.samples.dead() && s.samples.sent == DEAD_AFTER)
+        );
+        let mut servers = candidates(&[], CATALOG).unwrap();
+        assert_eq!(
+            benchmark(&mut servers, 1, |_, _, _| Err("probe".into()), |_, _| {}).unwrap_err(),
+            "probe"
+        );
+    }
+
+    #[test]
+    fn loopback_dns_ignores_unrelated_datagrams_and_times_out() {
+        let host = Ipv4Addr::LOCALHOST;
+        let socket = UdpSocket::bind((host, 0)).unwrap();
+        let server = (host, socket.local_addr().unwrap().port());
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut buf = [0; 512];
+                let (size, peer) = socket.recv_from(&mut buf).unwrap();
+                let reply = &mut buf[..size];
+                reply[2] = 0x81;
+                reply[3] = 0x83; // NXDOMAIN
+                reply[0] ^= 1;
+                socket.send_to(reply, peer).unwrap();
+                reply[0] ^= 1;
+                socket.send_to(reply, peer).unwrap();
+            });
+            assert!(
+                query_at(server, "example.test", Duration::from_secs(2))
+                    .unwrap()
+                    .is_some()
+            );
+        });
+        // Keep the local port open without answering the second request.
+        assert_eq!(
+            query_at(server, "example.test", Duration::from_millis(50)).unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn only_unique_local_private_gateways_are_probed() {
@@ -1015,6 +1174,33 @@ mod tests {
     }
 
     #[test]
+    fn loopback_silent_resolvers_share_waits() {
+        let host = Ipv4Addr::LOCALHOST;
+        let socket = UdpSocket::bind((host, 0)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let ips: Vec<_> = (1..=8).map(|n| Ipv4Addr::new(127, 0, 0, n)).collect();
+        let mut servers = candidates(&ips, r#"{"tweaks":[]}"#).unwrap();
+        let timeout = Duration::from_millis(75);
+        let start = Instant::now();
+        benchmark(
+            &mut servers,
+            3,
+            |_, name, _| query_at((host, port), name, timeout),
+            |_, _| {},
+        )
+        .unwrap();
+        let elapsed = start.elapsed();
+        assert!(
+            servers
+                .iter()
+                .all(|s| s.samples.sent == DEAD_AFTER && s.samples.dead())
+        );
+        println!(
+            "Eight silent loopback targets: {elapsed:?}, sequential timeout budget: {:?}",
+            timeout * (servers.len() * DEAD_AFTER) as u32
+        );
+    }
+    #[test]
     fn history_round_trip_is_bounded_and_invalid_json_is_preserved() {
         let dir = std::env::temp_dir().join(format!(
             "winopt-dns-{}-{}",
@@ -1036,6 +1222,8 @@ mod tests {
         fs::write(&path, "bad json").unwrap();
         assert!(save_history_at(&path, Some(item)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "bad json");
+        save_history_at(&path, None).unwrap();
+        assert!(!path.exists());
         save_history_at(&path, None).unwrap();
         assert!(read_history(&path).unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();

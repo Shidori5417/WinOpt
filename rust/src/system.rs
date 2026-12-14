@@ -146,8 +146,9 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     match cmd {
         "measure" => measure(5),
         "monitor" => {
+            let load = crate::sensors::start_load();
             measure(1)?;
-            crate::sensors::report()
+            crate::sensors::report(load)
         }
         "hardware" => {
             crate::inventory::hardware(false)?;

@@ -81,7 +81,25 @@ impl Target {
     pub(crate) fn running(&self) -> bool {
         unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_TIMEOUT }
     }
-    fn path(&self) -> Option<String> {
+    pub(crate) fn started(&self) -> Result<u64> {
+        use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
+        let [mut start, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+        // SAFETY: the owned process handle stays live and the four outputs are distinct.
+        if unsafe {
+            GetProcessTimes(
+                self.0.as_raw_handle(),
+                &mut start,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            )
+        } == 0
+        {
+            return Err("İşlem başlangıç zamanı okunamadı.".into());
+        }
+        Ok((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
+    }
+    pub(crate) fn path(&self) -> Option<String> {
         let mut buf = vec![0u16; 32768];
         let mut len = buf.len() as u32;
         // SAFETY: size is in UTF-16 code units. The handle remains live across the query.

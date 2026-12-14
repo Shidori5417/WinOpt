@@ -44,13 +44,16 @@ fn date(item: &Item) -> String {
 }
 fn review(item: &Item, admin: bool) -> Review {
     let mut preview = format!(
-        "{}  •  {}\n{} değişiklik önceki değerine döndürülecek.",
+        "{}  •  {}\n{} adım incelendi. Geri alınamayan adımlar kayıtta korunur.",
         name(item),
         date(item),
         item.count
     );
     if item.admin && !admin {
         preview.push_str("\nYönetici yetkisi gerektiren adımlar geri alınamayabilir. Bu adımlar kayıtta tutulur.");
+    }
+    if item.unverified > 0 {
+        preview.push_str(&format!("\n{} adımın ilk uygulaması doğrulanamadı. Geri alma öncesinde mevcut değerler yeniden denetlenir.",item.unverified));
     }
     for group in &item.groups {
         preview.push_str(&format!("\n• {}  ({} adım)", group.title, group.count));
@@ -68,6 +71,10 @@ fn review(item: &Item, admin: bool) -> Review {
     }
 }
 impl Journals {
+    pub fn checked(&mut self, result: Result<String, String>) {
+        self.errors = result.err();
+        self.result = None;
+    }
     pub fn request(&mut self) -> Vec<String> {
         self.refresh = false;
         self.errors = None;
@@ -278,6 +285,9 @@ impl Journals {
                                 p.green,
                                 format!("{} adım geri alındı", item.completed),
                             );
+                        }
+                        if item.unverified>0{
+                            ui.colored_label(p.warn,format!("{} adım doğrulanamadı",item.unverified)).on_hover_text("İşlem yarıda kalmış olabilir. İncele ve geri al ile güncel durumu denetleyin.");
                         }
                     });
                     let summary = item

@@ -1,7 +1,10 @@
+param([string] $TargetDir)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $manifest = Join-Path $root 'rust\Cargo.toml'
-$target = Join-Path $root 'rust\target'
+$target = if ($TargetDir) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
+} else { Join-Path $root 'rust\target' }
 if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
     $env:Path = "$HOME\.cargo\bin;$env:Path"
 }
@@ -9,6 +12,9 @@ if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
 $oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
     $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$root=/winopt" + [char]31 + "--remap-path-prefix=$HOME=/build"
+    if ($TargetDir) {
+        $env:CARGO_ENCODED_RUSTFLAGS += [char]31 + "--remap-path-prefix=$target=/target"
+    }
     cargo build --manifest-path $manifest --target-dir $target --bins --locked --release
     if ($LASTEXITCODE) { throw 'Rust build failed' }
 } finally {
@@ -20,11 +26,22 @@ New-Item -ItemType Directory $folder | Out-Null
 $version = (Select-String -Path $manifest -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 [IO.File]::WriteAllText("$folder\rust-version",$version)
 Copy-Item "$target\release\winopt.exe","$target\release\winopt-cli.exe" -Destination $folder
-Copy-Item "$root\catalogs" -Destination $folder -Recurse
+New-Item -ItemType Directory "$folder\catalogs\apps","$folder\licenses\PawnIO" | Out-Null
+foreach ($name in 'ag','gaming','gizlilik','guc','kisisellestirme','performans') {
+    Copy-Item -LiteralPath "$root\catalogs\$name.json" -Destination "$folder\catalogs"
+}
+Copy-Item -LiteralPath "$root\catalogs\apps\uygulamalar.json" -Destination "$folder\catalogs\apps"
 Copy-Item "$root\rust\winopt.cmd" -Destination $folder
-Copy-Item "$root\src\WinOpt.App\Assets\WinOpt.ico" -Destination $folder
-if (Test-Path "$root\rust\licenses") { Copy-Item "$root\rust\licenses" -Destination $folder -Recurse }
+Copy-Item "$root\rust\assets\WinOpt.ico" -Destination $folder
+foreach ($name in 'COPYING','IntelMSR-source.zip','IntelMSR.bin','NOTICE.txt') {
+    Copy-Item -LiteralPath "$root\rust\licenses\PawnIO\$name" -Destination "$folder\licenses\PawnIO"
+}
 foreach ($exe in Get-ChildItem "$folder\*.exe") {
+    $info = $exe.VersionInfo
+    if ($info.OriginalFilename -ne $exe.Name -or $info.ProductName -ne 'WinOpt Rust' -or
+        $info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
+        throw "Missing or incorrect Rust version metadata: $exe"
+    }
     $bytes = [IO.File]::ReadAllBytes($exe.FullName)
     # Check PE32+ x64 and the CLR data directory (entry 14) before packaging.
     $pe = [BitConverter]::ToInt32($bytes, 60)

@@ -10,6 +10,8 @@ fn main() {
             let path = PathBuf::from(&args[2]);
             assert!(path.starts_with(&root));
             let done = root.join("complete").exists();
+            if done && env::var_os("TEST_QUEUE_EXPORT_FAIL").is_some(){std::process::exit(1);}
+            if done && root.join("second").is_file(){fs::write(root.join("verified-after-cancel"),"").unwrap();}
             let data = match (root.file_name().unwrap().to_str().unwrap(), done) {
                 ("install", false) => r#"[]"#,
                 ("install", true) => r#"[{"PackageIdentifier":"Test.First","Version":"1"}]"#,
@@ -38,7 +40,10 @@ fn main() {
             }
             panic!("release timeout");
         }
-        "install" | "uninstall" | "upgrade" => fs::write(root.join("second"), "").unwrap(),
+        "install" | "uninstall" | "upgrade" => {
+            fs::write(root.join("second"), "").unwrap();
+            if env::var_os("TEST_QUEUE_CANCEL_SECOND").is_some(){std::process::exit(0xC000013Au32 as i32);}
+        },
         _ => panic!("unexpected test operation"),
     }
 }

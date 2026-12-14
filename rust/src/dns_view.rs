@@ -241,7 +241,22 @@ impl Dns {
         action
     }
 }
+fn fastest(run: &DnsRun) -> Option<usize> {
+    if run.vpn || run.intercepted {
+        return None;
+    }
+    run.timings
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| {
+            let median = t.median?;
+            (t.failures as f64 / (t.attempts as f64) < 0.1).then_some((i, median))
+        })
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(i, _)| i)
+}
 fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Option<&DnsRun>) {
+    let best = fastest(run);
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.label(bold(
@@ -258,12 +273,25 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
         );
     });
     if run.vpn {
-        ui.colored_label(p.warn, "VPN algılandı. Tünel sonuçları etkileyebilir.");
+        let names = live
+            .map(|report| report.vpn_adapters.join(", "))
+            .unwrap_or_default();
+        let label = if names.is_empty() {
+            "VPN algılandı".into()
+        } else {
+            format!("VPN algılandı ({names})")
+        };
+        ui.colored_label(p.warn, format!("{label}. Tünel sonuçları etkileyebilir."));
     }
     if run.intercepted {
         ui.colored_label(
             p.warn,
             "DNS sorgularına aracı yanıt verdi. Sağlayıcılar karşılaştırılamaz.",
+        );
+    } else if live.is_some() {
+        ui.colored_label(
+            p.muted,
+            "Kontrol adresinden geçerli bir DNS yanıtı alınmadı.",
         );
     }
     if let Some(prev) = old {
@@ -308,17 +336,32 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
                         let extra = live.and_then(|l| l.details.get(i));
                         ui.vertical(|ui| {
                             ui.set_width(148.);
-                            ui.add(Label::new(bold(&t.label, 14.)).truncate())
-                                .on_hover_text(&t.label);
+                            let name = if best == Some(i) {
+                                format!("{} • En hızlı", t.label)
+                            } else {
+                                t.label.clone()
+                            };
+                            ui.add(
+                                Label::new(bold(&name, 14.).color(if best == Some(i) {
+                                    p.green
+                                } else {
+                                    p.fg
+                                }))
+                                .truncate(),
+                            )
+                            .on_hover_text(&t.label);
                             if let Some(d) = extra {
                                 ui.colored_label(p.muted, &d.ip);
                             }
                         });
-                        let color = if t.failures as f64 / t.attempts as f64 >= 0.1 {
-                            p.warn
-                        } else {
-                            p.accent
-                        };
+                        let color =
+                            if t.median.is_none() || t.failures as f64 / t.attempts as f64 >= 0.1 {
+                                p.warn
+                            } else if best == Some(i) {
+                                p.green
+                            } else {
+                                p.accent
+                            };
                         ui.colored_label(
                             color,
                             t.median
@@ -348,7 +391,15 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
                             ui.label("—");
                         }
                         ui.label(ms(t.p90));
-                        ui.label(format!("{}/{}", t.failures, t.attempts));
+                        if live.is_some() && t.median.is_none() && t.failures == t.attempts {
+                            ui.colored_label(p.warn, format!("{} • Atlandı", t.attempts))
+                                .on_hover_text(format!(
+                                    "{} denemede yanıt alınamadığı için testten çıkarıldı.",
+                                    t.attempts
+                                ));
+                        } else {
+                            ui.label(format!("{}/{}", t.failures, t.attempts));
+                        }
                         ui.end_row();
                     }
                 });
@@ -392,6 +443,22 @@ impl Dns {
 mod tests {
     use super::*;
     #[test]
+    fn fastest_requires_reliable_comparable_results() {
+        let mut dns = Dns::default();
+        dns.example(false);
+        let run = &mut dns.live.as_mut().unwrap().run;
+        assert_eq!(fastest(run), Some(0));
+        run.timings[0].failures = 3;
+        assert_eq!(fastest(run), Some(1));
+        run.timings[1].failures = 10;
+        assert_eq!(fastest(run), Some(2));
+        run.intercepted = true;
+        assert_eq!(fastest(run), None);
+        run.intercepted = false;
+        run.vpn = true;
+        assert_eq!(fastest(run), None);
+    }
+    #[test]
     fn live_details_never_enter_history() {
         let mut dns = Dns::default();
         dns.example(true);
@@ -401,6 +468,14 @@ mod tests {
         assert!(!raw.contains("1.1.1.1"));
         let live = dns.live.as_ref().unwrap();
         assert_eq!(live.details[2].ip, "192.0.2.8");
+        let mut data = serde_json::to_value(live).unwrap();
+        data["vpn_adapters"] = serde_json::json!(["Özel Tünel"]);
+        data["run"]["Vpn"] = true.into();
+        assert!(
+            !serde_json::to_string(&parse_live(&data.to_string()).unwrap().run)
+                .unwrap()
+                .contains("Özel Tünel")
+        );
         let r = &dns.history[0];
         let old = &dns.history[1];
         assert!(r.delta(&r.timings[0], old).unwrap() < -2.);

@@ -6,7 +6,8 @@ type Report = Result<String, String>;
 pub struct Updates {
     tab: usize,
     rows: Option<Result<Vec<Upgrade>, String>>,
-    history: Option<Report>,
+    history: Option<Result<crate::upgrade_report::History, String>>,
+    filter: HistoryFilter,
     windows: Option<Report>,
     selected: BTreeSet<usize>,
     search: String,
@@ -15,11 +16,27 @@ pub struct Updates {
     checked: String,
 }
 impl Updates {
+    pub fn invalidate(&mut self) {
+        self.history = None;
+        self.rows = None;
+        self.selected.clear();
+    }
+    #[cfg(feature = "image")]
+    pub fn history_sample(&mut self) {
+        self.tab = 1;
+        self.receive(
+            &["apps".into(), "history".into(), "--json".into()],
+            false,
+            Ok(crate::visual_test::app_history()),
+        );
+    }
     pub fn receive(&mut self, args: &[String], write: bool, r: Report) {
         if args[0] == "updates" {
             self.windows = Some(r);
         } else if args[1] == "history" {
-            self.history = Some(r);
+            self.history =
+                Some(r.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())));
+            self.filter.page = 0;
         } else if args.iter().any(|x| x == "--json") {
             self.selected.clear();
             self.checked = chrono::Local::now().format("%H:%M:%S").to_string();
@@ -51,7 +68,7 @@ impl Updates {
         match self.tab {
             1 => {
                 self.history = None;
-                vec!["apps".into(), "history".into()]
+                vec!["apps".into(), "history".into(), "--json".into()]
             }
             2 => {
                 self.windows = None;
@@ -134,15 +151,17 @@ impl Updates {
             });
             return None;
         }
-        if self.tab != 0 {
-            let report = if self.tab == 1 {
-                &self.history
-            } else {
-                &self.windows
-            };
-            if let Some(r) = report {
-                show(ui, p, r);
+        if self.tab == 1 {
+            match self.history.as_ref()? {
+                Ok(data) => self.filter.draw(ui, p, data),
+                Err(e) => {
+                    ui.colored_label(p.warn, e);
+                }
             }
+            return None;
+        }
+        if self.tab == 2 {
+            show(ui, p, self.windows.as_ref()?);
             return None;
         }
         let rows = match self.rows.as_ref()? {
@@ -224,6 +243,162 @@ impl Updates {
         if submit { self.command() } else { None }
     }
 }
+#[derive(Default)]
+struct HistoryFilter {
+    query: String,
+    attention: bool,
+    page: usize,
+}
+fn status(name: &str) -> (&'static str, bool) {
+    match name {
+        "Done" => ("Tamamlandı", false),
+        "DoneRebootRequired" => ("Yeniden başlatın", true),
+        "Failed" => ("Başarısız", true),
+        "Unverified" => ("Doğrulanamadı", true),
+        "Cancelled" => ("İptal edildi", true),
+        "Skipped" => ("Atlandı", false),
+        "Manual" => ("Elle kurulum", true),
+        "Planned" => ("Planlandı", false),
+        _ => ("Bilinmeyen sonuç", true),
+    }
+}
+impl HistoryFilter {
+    fn draw(&mut self, ui: &mut Ui, p: Palette, report: &crate::upgrade_report::History) {
+        const PAGE: usize = 12;
+        let rows = &report.rows;
+        if report.limited || report.skipped > 0 {
+            let mut notes = Vec::new();
+            if report.limited {
+                notes.push(format!("Son kayıtlar gösteriliyor ({} işlem).", rows.len()));
+            }
+            if report.skipped > 0 {
+                notes.push(format!("{} bozuk kayıt atlandı.", report.skipped));
+            }
+            ui.colored_label(p.warn, notes.join(" "));
+        }
+        if rows.is_empty() {
+            ui.colored_label(p.muted, "Gösterilecek WinGet işlemi yok.");
+            return;
+        }
+        let needs = rows.iter().filter(|r| status(&r.outcome).1).count();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(
+                    TextEdit::singleline(&mut self.query)
+                        .hint_text("Paket veya kimlik ara")
+                        .desired_width(224.),
+                )
+                .changed()
+            {
+                self.page = 0;
+            }
+            if ui
+                .checkbox(
+                    &mut self.attention,
+                    format!("Dikkat gerektirenler ({needs})"),
+                )
+                .changed()
+            {
+                self.page = 0
+            }
+        });
+        let query = fold(self.query.trim());
+        let filtered: Vec<_> = rows
+            .iter()
+            .filter(|r| {
+                (!self.attention || status(&r.outcome).1)
+                    && (query.is_empty()
+                        || fold(&r.key).contains(&query)
+                        || r.package.as_ref().is_some_and(|v| fold(v).contains(&query)))
+            })
+            .collect();
+        let pages = filtered.len().div_ceil(PAGE);
+        self.page = self.page.min(pages.saturating_sub(1));
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                p.muted,
+                format!("{} / {} işlem", filtered.len(), rows.len()),
+            );
+            if pages > 1 {
+                if ui
+                    .add_enabled(self.page > 0, Button::new("Önceki"))
+                    .clicked()
+                {
+                    self.page -= 1;
+                }
+                ui.label(format!("{} / {pages}", self.page + 1));
+                if ui
+                    .add_enabled(self.page + 1 < pages, Button::new("Sonraki"))
+                    .clicked()
+                {
+                    self.page += 1;
+                }
+            }
+        });
+        if filtered.is_empty() {
+            ui.label("Filtreyle eşleşen işlem yok.");
+            return;
+        }
+        p.card().inner_margin(15).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, r) in filtered
+                .iter()
+                .skip(PAGE * self.page)
+                .take(PAGE)
+                .enumerate()
+            {
+                if i > 0 {
+                    ui.separator();
+                }
+                let (label, attention) = status(&r.outcome);
+                let date = chrono::DateTime::parse_from_rfc3339(&r.time)
+                    .map(|t| {
+                        t.with_timezone(&chrono::Local)
+                            .format("%d.%m.%Y  %H:%M")
+                            .to_string()
+                    })
+                    .unwrap_or_default();
+                let op = match r.op.as_str() {
+                    "install" => "Kurulum",
+                    "upgrade" => "Güncelleme",
+                    "uninstall" => "Kaldırma",
+                    _ => &r.op,
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(bold(r.package.as_deref().unwrap_or(&r.key), 16.));
+                    ui.colored_label(
+                        if attention {
+                            p.warn
+                        } else if r.outcome == "Done" {
+                            p.green
+                        } else {
+                            p.muted
+                        },
+                        label,
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(p.accent, op);
+                    ui.colored_label(p.muted, date);
+                    if let Some(sec) = r.seconds {
+                        ui.colored_label(p.muted, format!("{sec:.1} sn"));
+                    }
+                    if let Some(n) = r.attempts.filter(|n| *n > 1) {
+                        ui.colored_label(p.muted, format!("{n} deneme"));
+                    }
+                    if let Some(code) = r.exit_code.as_ref().filter(|_| r.outcome == "Failed") {
+                        ui.monospace(code);
+                    }
+                });
+                if r.outcome != "Done"
+                    && let Some(msg) = &r.message
+                {
+                    ui.label(msg);
+                }
+            }
+        });
+    }
+}
 fn show(ui: &mut Ui, p: Palette, r: &Report) {
     match r {
         Ok(s) => ui.label(if s.trim().is_empty() {
@@ -238,6 +413,26 @@ fn show(ui: &mut Ui, p: Palette, r: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_is_independent_of_updates_and_invalidated_after_writes() {
+        let mut view = Updates {
+            tab: 1,
+            ..Default::default()
+        };
+        let args = view.read();
+        assert_eq!(args, ["apps", "history", "--json"]);
+        view.filter.page = 4;
+        view.receive(&args,false,Ok(r#"{"rows":[{"time":"2026-12-14T10:00:00+03:00","op":"upgrade","key":"editör","outcome":"Unverified","verification":true}],"skipped":0,"limited":false}"#.into()));
+        let history = view.history.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(history.rows.len(), 1);
+        assert!(status(&history.rows[0].outcome).1);
+        assert_eq!(view.filter.page, 0);
+        assert!(view.rows.is_none() && view.command().is_none());
+        view.invalidate();
+        assert!(view.history.is_none());
+        view.receive(&args, false, Ok("{".into()));
+        assert!(matches!(view.history, Some(Err(_))));
+    }
     #[test]
     fn only_visible_selection_reaches_preview_and_refresh_clears_it() {
         let mut view = Updates {

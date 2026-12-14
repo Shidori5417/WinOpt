@@ -15,6 +15,8 @@ pub struct Comparison {
     pub time: String,
     pub total: usize,
     pub digest: String,
+    #[serde(default)]
+    pub notices: Vec<String>,
     pub changes: Vec<Change>,
 }
 #[derive(Serialize, Deserialize)]

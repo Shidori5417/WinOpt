@@ -10,6 +10,211 @@ fn cli(args: &[&str]) -> Output {
         .unwrap()
 }
 #[test]
+fn frame_picker_only_returns_window_identities_and_rejects_stale_capture() {
+    let list = cli(&["frames", "--json", "--processes"]);
+    assert!(list.status.success());
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&list.stdout).unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for row in rows {
+        let pid = row["pid"].as_u64().unwrap();
+        assert!(pid > 0 && ids.insert(pid));
+        assert!(row["started"].as_u64().unwrap() > 0);
+        assert!(!row["name"].as_str().unwrap().contains(['/', '\\']));
+        assert_eq!(row.as_object().unwrap().len(), 3);
+    }
+    let wrong = cli(&[
+        "frames",
+        "--json",
+        "--capture",
+        &std::process::id().to_string(),
+        "--started",
+        "1",
+        "--yes",
+    ]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("işlem değişti"));
+}
+#[test]
+fn adapter_preview_only_warns_about_actual_property_changes() {
+    let output = cli(&[
+        "apply",
+        "--catalog",
+        "ag",
+        "--only",
+        "nic.powersaving.off,nic.interruptmoderation.off",
+        "--dry-run",
+        "--snapshot",
+        "new",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan = String::from_utf8(output.stdout).unwrap();
+    let changed = plan.lines().any(|line| line.starts_with("DEĞİŞECEK "));
+    assert_eq!(
+        plan.matches("Ağ kartı yeniden başlatılacak").count(),
+        usize::from(changed)
+    );
+    assert!(!plan.contains("Ağ kartı yeniden başlatıldı"));
+    assert!(plan.contains("Önizleme özeti"));
+    let unrelated = cli(&["apply", "--only", "theme.dark", "--dry-run"]);
+    assert!(unrelated.status.success());
+    assert!(!String::from_utf8_lossy(&unrelated.stdout).contains("Ağ kartı yeniden başlatılacak"));
+}
+#[test]
+fn legacy_history_merges_corrections_without_rewriting_or_leaking_paths() {
+    let dir = std::env::temp_dir().join(format!(
+        "winopt-history-{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("history.jsonl");
+    let event = |hour: u8, log: &str, verification: bool| {
+        serde_json::json!({
+        "time":format!("2026-12-12T{hour:02}:44:03.7245921+03:00"),"op":"upgrade","verification":verification,"key":"editör","package":"Sample.Editor",
+        "source":"winget","outcome":if verification{"Unverified"}else{"Done"},"exitCode":"0x00000000","attempts":1,"seconds":2.4,"message":"İşlem", "log":log
+    }).to_string()
+    };
+    let legacy = format!(
+        "\u{feff}{}\r\n{}\r\nbad\n{}\r\n",
+        event(10, "private-a", false),
+        event(11, "private-b", false),
+        event(12, "private-a", true)
+    );
+    fs::write(&path, &legacy).unwrap();
+    let read = || {
+        let out = cli(&[
+            "apps",
+            "history",
+            "--log-dir",
+            dir.to_str().unwrap(),
+            "--json",
+        ]);
+        assert!(out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("private-"));
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let result = read();
+    assert_eq!(result["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(result["rows"][0]["outcome"], "Unverified");
+    assert_eq!(result["rows"][1]["outcome"], "Done");
+    assert_eq!(result["skipped"], 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+    let large = format!(
+        "{}\n{}",
+        "x".repeat(2 * 1024 * 1024),
+        format!("{}\n", event(11, "private-c", false)).repeat(252)
+    );
+    fs::write(&path, large).unwrap();
+    let result = read();
+    assert_eq!(result["limited"], true);
+    assert_eq!(result["rows"].as_array().unwrap().len(), 250);
+    assert_eq!(result["skipped"], 0);
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn legacy_option_order_never_promotes_a_value_to_a_command() {
+    for (before, after) in [
+        (
+            vec![
+                "--only",
+                "theme.light",
+                "--catalog",
+                "kisisellestirme",
+                "LIST",
+            ],
+            vec![
+                "list",
+                "--only",
+                "theme.light",
+                "--catalog",
+                "kisisellestirme",
+            ],
+        ),
+        (vec!["--profiles", "debloat"], vec!["debloat", "--profiles"]),
+        (
+            vec!["--dry-run", "--only", "theme.light", "apply"],
+            vec!["apply", "--dry-run", "--only", "theme.light"],
+        ),
+    ] {
+        let a = cli(&before);
+        let b = cli(&after);
+        assert!(
+            a.status.success() && b.status.success(),
+            "{}",
+            String::from_utf8_lossy(&a.stderr)
+        );
+        assert_eq!(a.stdout, b.stdout);
+    }
+    for invalid in [
+        vec!["--only", "apply"],
+        vec!["--catalog", "--dry-run", "list"],
+        vec!["--yes", "--journal", "revert"],
+        vec!["--yes", "apps", "help"],
+    ] {
+        assert_eq!(cli(&invalid).status.code(), Some(64));
+    }
+}
+#[test]
+fn catalog_review_is_read_only_and_matches_apply() {
+    let mut ready = false;
+    for id in ["theme.dark", "theme.light"] {
+        let review = cli(&[
+            "apply",
+            "--review",
+            "--catalog",
+            "kisisellestirme",
+            "--only",
+            id,
+            "--dry-run",
+            "--snapshot",
+            "new",
+        ]);
+        let text = String::from_utf8(review.stdout).unwrap();
+        if !review.status.success() {
+            assert!(String::from_utf8_lossy(&review.stderr).contains("Uygulanacak değişiklik yok"));
+            assert!(!text.contains("Önizleme özeti"));
+            continue;
+        }
+        let hash = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Önizleme özeti • "))
+            .unwrap();
+        assert!(text.contains("risk"));
+        assert!(
+            cli(&[
+                "apply",
+                "--catalog",
+                "kisisellestirme",
+                "--only",
+                id,
+                "--dry-run",
+                "--snapshot",
+                hash
+            ])
+            .status
+            .success()
+        );
+        ready = true;
+    }
+    assert!(ready);
+    assert!(
+        !cli(&[
+            "apply",
+            "--review",
+            "--only",
+            "theme.dark",
+            "--dry-run",
+            "--yes"
+        ])
+        .status
+        .success()
+    );
+}
+#[test]
 fn profile_review_uses_the_apply_snapshot_without_writing() {
     let mut ready = 0;
     for id in ["theme.dark", "theme.light"] {
@@ -48,6 +253,37 @@ fn profile_review_uses_the_apply_snapshot_without_writing() {
     );
 }
 #[test]
+fn audit_json_matches_catalog_and_omits_raw_values() {
+    let out = cli(&["audit", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rows = rows.as_object().unwrap();
+    assert_eq!(rows.len(), 106);
+    for (id, row) in rows {
+        let total = row["total"].as_u64().unwrap();
+        assert!(row["applied"].as_u64().unwrap() <= total, "{id}");
+        assert!(row["admin"].is_boolean());
+        assert!(row["error"].is_null() || (total == 0 && row["error"].is_string()));
+        assert_eq!(row.as_object().unwrap().len(), 4);
+    }
+    let out = cli(&[
+        "audit",
+        "--json",
+        "--catalog",
+        "kisisellestirme",
+        "--only",
+        "theme.dark",
+    ]);
+    assert!(out.status.success());
+    let single: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(single.as_object().unwrap().len(), 1);
+    assert!(single.get("theme.dark").is_some());
+}
+#[test]
 fn overview_counts_the_bundled_catalogs_without_applying() {
     let out = cli(&["overview", "--json"]);
     assert!(
@@ -72,6 +308,78 @@ fn overview_counts_the_bundled_catalogs_without_applying() {
     }
     assert_eq!(total, 106);
     assert!(!cli(&["overview", "--json", "--yes"]).status.success());
+}
+#[test]
+fn gpu_preview_tracks_the_exe_and_combines_with_gaming_without_running_it() {
+    let dir = std::env::temp_dir().join(format!(
+        "WinOpt-gpu-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("Örnek oyun, test.exe");
+    std::fs::write(&file, b"fixture").unwrap();
+    let path = file.to_str().unwrap();
+    let data = cli(&["audit", "--catalog", "gaming", "--game-exe", path, "--json"]);
+    assert!(
+        data.status.success(),
+        "{}",
+        String::from_utf8_lossy(&data.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&data.stdout).unwrap();
+    assert_eq!(rows.as_object().unwrap().len(), 7);
+    assert_eq!(rows["gaming.gpu.0"]["applied"], 1);
+    assert_eq!(rows["gaming.gpu.2"]["applied"], 0);
+    let apply = |ids: &str, token: &str| {
+        cli(&[
+            "apply",
+            "--catalog",
+            "gaming",
+            "--game-exe",
+            path,
+            "--only",
+            ids,
+            "--dry-run",
+            "--snapshot",
+            token,
+        ])
+    };
+    let ids = "gaming.gpu.2,gaming.mode.on";
+    let out = apply(ids, "new");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Yüksek performans") && text.contains("gaming.mode.on"));
+    assert!(!text.contains("observed"));
+    let key = text
+        .lines()
+        .find_map(|s| s.strip_prefix("Önizleme özeti • "))
+        .unwrap();
+    assert!(apply(ids, key).status.success());
+    assert!(!apply("gaming.gpu.1,gaming.gpu.2", "new").status.success());
+    assert!(!apply("gaming.gpu.1,gaming.mode.on", key).status.success());
+    let library = cli(&[
+        "games",
+        "--gpu",
+        path,
+        "2",
+        "--dry-run",
+        "--snapshot",
+        "new",
+    ]);
+    assert!(library.status.success());
+    assert!(String::from_utf8_lossy(&library.stdout).contains("Önizleme özeti"));
+    std::fs::write(&file, b"updated fixture").unwrap();
+    assert!(!apply(ids, key).status.success());
+    std::fs::remove_file(&file).unwrap();
+    assert!(!apply(ids, "new").status.success());
+    std::fs::remove_dir(&dir).unwrap();
 }
 #[test]
 fn smart_scan_accounts_for_the_entire_game_preset() {
@@ -434,6 +742,27 @@ fn backup_list_and_comparison_accept_legacy_files() {
     assert_eq!(diff["changes"], serde_json::json!([]));
     assert_eq!(diff["digest"].as_str().unwrap().len(), 64);
     assert_eq!(json(&list)["items"].as_array().unwrap().len(), 2);
+    assert_eq!(diff["notices"], serde_json::json!([]));
+    for name in ["MouseSpeed", "InitialKeyboardIndicators"] {
+        let (_, v) = data["Values"]
+            .as_object_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|(k, _)| k.ends_with(name))
+            .unwrap();
+        let new_value = if v["value"] == "0" { "1" } else { "0" };
+        *v = serde_json::json!({"keyExisted":true,"exists":true,"kind":"String","value":new_value});
+    }
+    fs::write(&test, data.to_string()).unwrap();
+    let changed = json(&["profiles", "diff", test.to_str().unwrap(), "--json"]);
+    assert_eq!(changed["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(changed["notices"].as_array().unwrap().len(), 2);
+    assert!(changed["notices"][0].as_str().unwrap().contains("Fare"));
+    assert!(changed["notices"][1].as_str().unwrap().contains("yeniden"));
+    assert_eq!(
+        json(&["profiles", "diff", path.to_str().unwrap(), "--json"])["changes"],
+        serde_json::json!([])
+    );
     fs::write(&test, "{").unwrap();
     assert_eq!(json(&list)["skipped"], 1);
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -634,6 +963,19 @@ fn startup_and_service_previews_are_stable_and_target_bound() {
             ("--disable", enable)
         };
         let dry = |flag: &str, hash: &str| cli(&[cmd, flag, name, "--dry-run", "--snapshot", hash]);
+        if cmd == "services" {
+            let delayed = dry("--delayed-auto", "new");
+            assert!(delayed.status.success());
+            let text = String::from_utf8(delayed.stdout).unwrap();
+            assert!(text.contains("→ Otomatik (gecikmeli)"));
+            let digest = text
+                .lines()
+                .find_map(|line| line.strip_prefix("Önizleme özeti • "))
+                .unwrap();
+            assert!(!dry("--auto", digest).status.success());
+        } else {
+            assert!(!dry("--delayed-auto", "new").status.success());
+        }
         let initial = dry(action, "new");
         assert!(
             initial.status.success(),
@@ -707,6 +1049,43 @@ fn legacy_journal_preview_is_read_only() {
         *item
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), record);
+    let mut legacy: serde_json::Value = serde_json::from_str(record).unwrap();
+    legacy["user"] = serde_json::json!(std::env::var("USERNAME").unwrap());
+    legacy["entries"][0]["action"]["path"] =
+        serde_json::json!(format!(r"HKCU\Software\WinOptTest-{}", std::process::id()));
+    let legacy = format!("\u{feff}{legacy}");
+    fs::write(&path, &legacy).unwrap();
+    let check = cli(&[
+        "revert",
+        "--journal",
+        file,
+        "--dry-run",
+        "--snapshot",
+        "new",
+    ]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let output = String::from_utf8(check.stdout).unwrap();
+    assert!(output.contains("1 zaten eski değerinde"), "{output}");
+    assert!(!output.contains("HKCU"));
+    assert!(!output.contains("keyExisted"));
+    assert_eq!(
+        output
+            .lines()
+            .find_map(|s| s.strip_prefix("Önizleme özeti • "))
+            .unwrap()
+            .len(),
+        64
+    );
+    assert!(
+        !cli(&["revert", "--journal", file, "--yes", "--snapshot", "new"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
     fs::write(&path, record.replace("Deneme", "Başka")).unwrap();
     assert!(!cli(&args).status.success());
     fs::remove_file(bad).unwrap();

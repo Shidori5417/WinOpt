@@ -34,36 +34,33 @@ impl Readings {
         .replace('.', ",")
     }
     pub fn show(&mut self, ui: &mut Ui, p: Palette, busy: bool) -> bool {
-        let mut run = false;
-        ui.horizontal_wrapped(|ui| {
-            run = ui
-                .add_enabled(
-                    !busy,
-                    Button::new(if self.first.is_some() {
-                        "Tekrar ölç"
-                    } else {
-                        "5 sn ölç"
-                    }),
-                )
-                .on_hover_text("İşlemci ve bellek kullanımını aynı iş yükü altında karşılaştırın.")
-                .clicked();
-            if let Some(a) = self.first {
-                for (name, v) in [("İlk", Some(a)), ("Son", self.last)] {
-                    if let Some([cpu, ram, _]) = v {
-                        ui.colored_label(
-                            p.muted,
-                            format!("{name}   CPU %{cpu:.1}   RAM {ram:.2} GiB").replace('.', ","),
-                        );
-                    }
-                }
-                if let Some(b) = self.last {
-                    ui.strong(Self::difference(a, b));
-                }
-                if ui.add_enabled(!busy, Button::new("Sıfırla")).clicked() {
-                    *self = Self::default();
+        let run = ui
+            .add_enabled(
+                !busy,
+                Button::new(if self.first.is_some() {
+                    "Tekrar ölç"
+                } else {
+                    "5 sn ölç"
+                }),
+            )
+            .on_hover_text("İşlemci ve bellek kullanımını aynı iş yükü altında karşılaştırın.")
+            .clicked();
+        if let Some(a) = self.first {
+            for (name, v) in [("İlk", Some(a)), ("Son", self.last)] {
+                if let Some([cpu, ram, _]) = v {
+                    ui.colored_label(
+                        p.muted,
+                        format!("{name}   CPU %{cpu:.1}   RAM {ram:.2} GiB").replace('.', ","),
+                    );
                 }
             }
-        });
+            if let Some(b) = self.last {
+                ui.strong(Self::difference(a, b));
+            }
+            if ui.add_enabled(!busy, Button::new("Sıfırla")).clicked() {
+                *self = Self::default();
+            }
+        }
         run
     }
 }
@@ -97,6 +94,12 @@ pub struct State {
     pub restart: bool,
     pub skip_point: bool,
     pub chosen_only: bool,
+    pub audit: Option<crate::tweak_report::Audit>,
+    pub audit_error: Option<String>,
+    pub scan_due: bool,
+    pub game_exe: Option<String>,
+    scroll_to_game: bool,
+    pub pending_only: bool,
 }
 pub fn fold(s: &str) -> String {
     s.replace('İ', "i")
@@ -114,23 +117,11 @@ pub fn catalog(i: usize) -> Option<Value> {
         7 => "ag",
         _ => return None,
     };
-    let rel = format!("catalogs/{name}.json");
-    let path = std::env::current_exe()
+    let path = crate::catalog_path::directory()
         .ok()?
-        .with_file_name("catalogs")
         .join(format!("{name}.json"));
-    let bytes = if path.is_file() {
-        std::fs::read(path).ok()?
-    } else {
-        let exe = std::env::current_exe().ok()?;
-        let root = exe
-            .ancestors()
-            // Cargo's unit test executable is nested under build/<crate>/<hash>/out.
-            .take(if cfg!(test) { 10 } else { 5 })
-            .find(|parent| parent.join("WinOpt.slnx").is_file())?;
-        std::fs::read(root.join(rel)).ok()?
-    };
-    serde_json::from_slice(&bytes).ok()
+    let data = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(data.trim_start_matches('\u{feff}')).ok()
 }
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
@@ -146,6 +137,60 @@ fn combo(ui: &mut Ui, id: &str, list: &[&str], index: &mut usize) {
 }
 const TYPES: [&str; 4] = ["", "MSI", "Win32", "Store"];
 impl State {
+    pub fn select_game(&mut self, cat: &mut Value, exe: Option<String>) {
+        let Some(items) = cat["tweaks"].as_array_mut() else {
+            return;
+        };
+        items.retain(|t| t["exclusiveGroup"] != "gaming.gpu");
+        self.selected.retain(|id| !id.starts_with("gaming.gpu."));
+        if let Some(path) = &exe {
+            items.splice(0..0, crate::tweak_report::gpu_cards(path));
+        }
+        self.game_exe = exe;
+        self.audit = None;
+        self.audit_error = None;
+        self.result = None;
+        self.query.clear();
+        self.pending_only = false;
+        self.scroll_to_game = true;
+        self.scan_due = true;
+    }
+    pub fn receive_audit(&mut self, cat: &Value, result: Report) {
+        self.audit = None;
+        self.audit_error = None;
+        let parsed = result.and_then(|raw| {
+            let rows: crate::tweak_report::Audit =
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let list = cat["tweaks"].as_array().ok_or("Katalog eksik")?;
+            if rows.len() != list.len()
+                || list.iter().any(|item| {
+                    rows.get(field(item, "id"))
+                        .is_none_or(|r| r.applied > r.total)
+                })
+            {
+                return Err("Denetim katalogla eşleşmedi. Yeniden tarayın.".into());
+            }
+            Ok(rows)
+        });
+        match parsed {
+            Ok(rows) => {
+                self.selected
+                    .retain(|id| rows.get(id).is_some_and(|r| r.available()));
+                self.audit = Some(rows);
+            }
+            Err(e) => self.audit_error = Some(e),
+        }
+    }
+    fn choose_defaults(&mut self, list: &[Value]) {
+        let Some(rows) = &self.audit else { return };
+        self.selected = list
+            .iter()
+            .filter(|v| v["default"] == true)
+            .map(|v| field(v, "id"))
+            .filter(|id| rows.get(*id).is_some_and(|r| r.pending()))
+            .map(str::to_owned)
+            .collect();
+    }
     pub fn new(page: usize) -> Self {
         Self {
             groups: [true; 3],
@@ -154,6 +199,14 @@ impl State {
         }
     }
     pub fn command(&self, i: usize, t: &str) -> Result<Vec<String>, String> {
+        self.command_with_ids(i, t, self.selected.iter().cloned().collect())
+    }
+    pub fn command_with_ids(
+        &self,
+        i: usize,
+        t: &str,
+        ids: Vec<String>,
+    ) -> Result<Vec<String>, String> {
         if i == 17 && t.starts_with("games --save ") && !self.title.trim().is_empty() {
             let mut a = arguments(t, self.input.trim())?;
             a.insert(a.len() - 1, self.title.trim().to_owned());
@@ -162,7 +215,6 @@ impl State {
         if i == 9 && self.input.trim().is_empty() {
             return Ok(t.split_whitespace().take(2).map(String::from).collect());
         }
-        let ids = self.selected.iter().cloned().collect::<Vec<_>>();
         if matches!(i, 13 | 14) && t.contains('@') && !ids.is_empty() {
             let mut a = arguments(t, &ids[0])?;
             let flag = a[1].clone();
@@ -185,6 +237,13 @@ impl State {
             self.input.clone()
         };
         let mut args = arguments(t, &v)?;
+        if i == 4
+            && let Some(path) = &self.game_exe
+            && (t.starts_with("audit ")
+                || (t.starts_with("apply ") && ids.iter().any(|id| id.starts_with("gaming.gpu."))))
+        {
+            args.extend(["--game-exe".into(), path.clone()]);
+        }
         if (i == 10 || (i == 11 && !ids.is_empty())) && t.contains('@') {
             args.splice(2..3, ids);
         }
@@ -253,7 +312,7 @@ impl State {
                     9 => "Bağdaştırıcı adı • boşsa etkin bağlantı",
                     12 => "Profil veya paket kimliği",
                     17 => "Oyun dosyası (.exe)",
-                    18 => "İşlem listesinden bir oyun veya diskten bir CSV seçin",
+                    18 => "PresentMon CSV dosyası seçin veya yolunu girin",
                     19 => "oemNN.inf veya GUID:revizyon",
                     22 => "Profil adı veya JSON yolu",
                     23 | 24 | 32 => "JSON dosyası",
@@ -390,12 +449,16 @@ impl State {
             );
             if i == 22 {
                 ui.checkbox(&mut self.chosen_only, "Yalnızca seçilenler");
-            } else if p.button(ui, "Varsayılanları seç", false).clicked() {
-                self.selected = list
-                    .iter()
-                    .filter(|v| v["default"] == true)
-                    .map(|v| field(v, "id").into())
-                    .collect();
+            } else {
+                ui.add_enabled_ui(self.audit.is_some(), |ui| {
+                    ui.checkbox(&mut self.pending_only, "Eksikler");
+                    if p.button(ui, "Varsayılanları seç", false)
+                        .on_hover_text("Tüm katalogdaki eksik varsayılanları seç")
+                        .clicked()
+                    {
+                        self.choose_defaults(list);
+                    }
+                });
             }
             if p.button(ui, "Seçimi temizle", false).clicked() {
                 self.selected.clear();
@@ -410,14 +473,55 @@ impl State {
                 .color(p.accent),
             );
         });
+        if let Some(path) = &self.game_exe {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path);
+            ui.horizontal(|ui| {
+                ui.colored_label(p.muted, "Seçilen oyun");
+                ui.add(Label::new(bold(name, 15.).color(p.accent)).truncate())
+                    .on_hover_text(path);
+            });
+        }
+        if let Some(rows) = &self.audit {
+            let complete = rows
+                .values()
+                .filter(|r| r.available() && !r.pending())
+                .count();
+            let pending = rows.values().filter(|r| r.pending()).count();
+            let failed = rows.values().filter(|r| r.error.is_some()).count();
+            let unsupported = rows.len() - complete - pending - failed;
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(p.green, format!("{complete} uygulanmış"));
+                ui.colored_label(p.accent, format!("•  {pending} eksik veya kısmi"));
+                if unsupported > 0 {
+                    ui.colored_label(p.muted, format!("•  {unsupported} desteklenmiyor"));
+                }
+                if failed > 0 {
+                    ui.colored_label(p.warn, format!("•  {failed} okunamadı"));
+                }
+            });
+        } else if let Some(e) = &self.audit_error {
+            ui.colored_label(p.warn, format!("Durum okunamadı. {e}"));
+        } else if i != 22 {
+            ui.label("Ayarların durumu denetleniyor…");
+        }
         let search = fold(&self.query);
         let mut found = false;
-        ScrollArea::vertical()
-            .id_salt(("items", i))
-            .max_height((ui.available_height() - 100.).max(230.))
+        let mut scroll = ScrollArea::vertical().id_salt(("items", i));
+        if std::mem::take(&mut self.scroll_to_game) {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll
+            .max_height((ui.available_height() - 8.).max(230.))
             .show(ui, |ui| {
                 for item in list {
                     let id = field(item, "id");
+                    let row = self.audit.as_ref().and_then(|rows| rows.get(id));
+                    if self.pending_only && row.is_some_and(|r| !r.pending()) {
+                        continue;
+                    }
                     if self.chosen_only && !self.selected.contains(id) {
                         continue;
                     }
@@ -440,7 +544,10 @@ impl State {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 if ui
-                                    .checkbox(&mut picked, bold(title, 15.))
+                                    .add_enabled(
+                                        i == 22 || row.is_some_and(|r| r.available()),
+                                        Checkbox::new(&mut picked, bold(title, 15.)),
+                                    )
                                     .on_hover_text(id)
                                     .changed()
                                 {
@@ -468,7 +575,31 @@ impl State {
                                 });
                             });
                             ui.indent(id, |ui| {
-                                ui.label(RichText::new(desc).size(14.).color(p.muted));
+                                if let Some(r) = row {
+                                    ui.horizontal_wrapped(|ui| {
+                                        if let Some(error) = &r.error {
+                                            ui.colored_label(p.warn, "Okunamadı")
+                                                .on_hover_text(error);
+                                        } else if !r.available() {
+                                            ui.colored_label(p.muted, "Desteklenmiyor");
+                                        } else if !r.pending() {
+                                            ui.colored_label(p.green, "Uygulanmış");
+                                        } else if r.applied == 0 {
+                                            ui.colored_label(p.accent, "Uygulanmamış");
+                                        } else {
+                                            ui.colored_label(
+                                                p.warn,
+                                                format!("Kısmi  •  {}/{} adım", r.applied, r.total),
+                                            );
+                                        }
+                                        if r.admin {
+                                            ui.colored_label(p.muted, "•  Yönetici izni gerekir");
+                                        }
+                                    });
+                                }
+                                if !desc.is_empty() && item["exclusiveGroup"] != "gaming.gpu" {
+                                    ui.label(RichText::new(desc).size(14.).color(p.muted));
+                                }
                                 if let Some(s) = item["breaks"].as_str().filter(|s| !s.is_empty()) {
                                     ui.colored_label(p.warn, s);
                                 }
@@ -609,7 +740,6 @@ fn choice<'a>(i: usize, line: &'a str, cmd: &str) -> Option<&'a str> {
         13 if line.ends_with("• Düzenlenebilir") => first,
         14 if line.contains('•') => first,
         17 if first.to_lowercase().ends_with(".exe") => first,
-        18 if cmd.contains("--processes") => first.split_whitespace().next()?,
         19 if first.ends_with(".inf") || first.contains(':') => first,
         23 | 24 if line.ends_with(".json") => line.split('•').next_back()?.trim(),
         31 if cmd.starts_with("apps installed") && line.contains('•') => first,
@@ -695,6 +825,65 @@ fn pick_filtered(folder: bool, exe: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_game_drops_only_the_old_gpu_choice() {
+        let mut state = State::new(4);
+        let mut cat = catalog(4).unwrap();
+        let exe = r"C:\Yeni Oyun\Türkçe, Test.exe";
+        state.select_game(&mut cat, Some(exe.into()));
+        state
+            .selected
+            .extend(["gaming.mode.on".into(), "gaming.gpu.2".into()]);
+        let args = state.command(4, PAGES[4].actions[3].1).unwrap();
+        assert!(args.windows(2).any(|w| w == ["--game-exe", exe]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--only", "gaming.gpu.2,gaming.mode.on"])
+        );
+        state.select_game(&mut cat, Some(r"C:\B.exe".into()));
+        assert_eq!(cat["tweaks"].as_array().unwrap().len(), 7);
+        assert_eq!(state.selected, BTreeSet::from(["gaming.mode.on".into()]));
+        state.select_game(&mut cat, None);
+        assert_eq!(cat["tweaks"].as_array().unwrap().len(), 4);
+        assert!(
+            !state
+                .command(4, PAGES[4].actions[3].1)
+                .unwrap()
+                .contains(&"--game-exe".into())
+        );
+    }
+    #[test]
+    fn audit_defaults_exclude_complete_unavailable_and_failed_rows() {
+        let mut s = State::new(2);
+        let mut rows = serde_json::json!({});
+        let mut list = vec![];
+        for (id, total, applied, error) in [
+            ("done", 2, 2, None),
+            ("partial", 2, 1, None),
+            ("missing", 1, 0, None),
+            ("unsupported", 0, 0, None),
+            ("error", 0, 0, Some("izin")),
+            ("optional", 1, 0, None),
+        ] {
+            rows[id] =
+                serde_json::json!({"total":total,"applied":applied,"admin":false,"error":error});
+            list.push(serde_json::json!({"id":id,"default":id!="optional"}));
+            s.selected.insert(id.to_owned());
+        }
+        let cat = serde_json::json!({"tweaks":list});
+        s.receive_audit(&cat, Ok(rows.to_string()));
+        assert_eq!(s.selected.len(), 4);
+        s.choose_defaults(&list);
+        assert_eq!(
+            s.selected,
+            BTreeSet::from(["missing".into(), "partial".into()])
+        );
+        rows["missing"]["applied"] = serde_json::json!(2);
+        s.receive_audit(&cat, Ok(rows.to_string()));
+        assert!(s.audit.is_none() && s.audit_error.is_some());
+        s.receive_audit(&cat, Ok("{}".into()));
+        assert!(s.audit.is_none() && s.audit_error.is_some());
+    }
     #[test]
     fn selection_is_explicit() {
         let mut s = State::new(2);

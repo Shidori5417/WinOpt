@@ -104,7 +104,7 @@ impl Games {
             flag => {
                 if result.is_ok()
                     && matches!(flag, Some("--gpu" | "--save" | "--forget"))
-                    && args.last().is_some_and(|a| a == "--yes")
+                    && args.iter().any(|a| a == "--yes")
                 {
                     self.refresh = true;
                     if flag == Some("--save") {
@@ -248,11 +248,7 @@ impl Games {
                         ui.colored_label(p.muted, exe);
                         ui.horizontal_wrapped(|ui| {
                             ui.label("GPU tercihi");
-                            for (n, label) in
-                                ["Windows seçsin", "Güç tasarrufu", "Yüksek performans"]
-                                    .iter()
-                                    .enumerate()
-                            {
+                            for (n, label) in crate::tweak_report::GPU_MODES.iter().enumerate() {
                                 if ui.selectable_label(row.gpu == Some(n), *label).clicked()
                                     && row.gpu != Some(n)
                                 {

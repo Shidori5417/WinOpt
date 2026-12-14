@@ -587,6 +587,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
                     ("startup" | "services", "--disable") => "disabled",
                     ("startup", "--enable") => "enabled",
                     ("services", "--auto") => "automatic",
+                    ("services", "--delayed-auto") => "automaticDelayed",
                     ("services", "--manual") => "manual",
                     _ => return Err(format!("Geçersiz seçenek: {flag}")),
                 };

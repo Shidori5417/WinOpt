@@ -178,7 +178,35 @@ fn save<T: Serialize>(path: &Path, data: &T) -> Result<()> {
 #[serde(rename_all = "PascalCase")]
 struct Image {
     time: String,
+    #[serde(deserialize_with = "read_settings")]
     values: BTreeMap<String, Value>,
+}
+
+fn read_settings<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<BTreeMap<String, Value>, D::Error> {
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = BTreeMap<String, Value>;
+        fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+            out.write_str("benzersiz ayar adları")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            let mut names = HashSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                if !names.insert(key.to_lowercase()) {
+                    return Err(serde::de::Error::custom(format!("Yinelenen ayar: {key}")));
+                }
+                values.insert(key, map.next_value()?);
+            }
+            Ok(values)
+        }
+    }
+    input.deserialize_map(Unique)
 }
 
 fn folder() -> Result<PathBuf> {
@@ -194,9 +222,15 @@ fn backup_path() -> Result<PathBuf> {
     Ok(dir.join(format!("{}.json", unique())))
 }
 
-fn entries(tweaks: &[Value]) -> BTreeMap<String, Value> {
+struct Setting {
+    action: Value,
+    refresh: HashSet<String>,
+}
+type Settings = BTreeMap<String, Setting>;
+
+fn entries(tweaks: &[Value]) -> Settings {
     let mut entries = BTreeMap::new();
-    let mut seen = HashSet::new();
+    let mut seen = HashMap::new();
     for t in tweaks {
         for action in t["actions"].as_array().into_iter().flatten() {
             let path = action["path"].as_str().unwrap_or_default();
@@ -211,25 +245,32 @@ fn entries(tweaks: &[Value]) -> BTreeMap<String, Value> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("(Varsayılan)");
             let label = format!(r"{path}\{name}");
-            if seen.insert(label.to_lowercase()) {
+            let canonical = seen.entry(label.to_lowercase()).or_insert(label);
+            let setting = entries.entry(canonical.clone()).or_insert_with(|| {
                 let mut a = action.clone();
                 if let Some(map) = a.as_object_mut() {
                     map.remove("removeKeyOnRevert");
                 }
-                entries.insert(label, a);
+                Setting {
+                    action: a,
+                    refresh: HashSet::new(),
+                }
+            });
+            if let Some(kind) = t["refresh"].as_str() {
+                setting.refresh.insert(kind.to_owned());
             }
         }
     }
     entries
 }
 
-fn capture(entries: &BTreeMap<String, Value>) -> Result<Image> {
+fn capture(entries: &Settings) -> Result<Image> {
     if entries.is_empty() {
         return Err("Yedeklenecek kullanıcı ayarı yok.".into());
     }
     let mut values = BTreeMap::new();
-    for (label, action) in entries {
-        values.insert(label.clone(), engine::detect(action)?.1);
+    for (label, setting) in entries {
+        values.insert(label.clone(), engine::detect(&setting.action)?.1);
     }
     Ok(Image {
         time: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -291,10 +332,7 @@ fn same(x: &Value, y: &Value) -> bool {
     (x["exists"] == false && y["exists"] == false) || x == y
 }
 
-fn validated_targets(
-    entries: &BTreeMap<String, Value>,
-    image: Image,
-) -> Result<BTreeMap<String, Value>> {
+fn validated_targets(entries: &Settings, image: Image) -> Result<BTreeMap<String, Value>> {
     DateTime::parse_from_rfc3339(&image.time).map_err(|_| "Geçersiz yedek zamanı")?;
     if image.values.is_empty() {
         return Err("Yedek boş".into());
@@ -313,10 +351,15 @@ fn validated_targets(
         }
         match target["exists"].as_bool() {
             Some(true) => {
-                engine::encode(&target)?;
+                // Reject values that would fail post-write verification before
+                // touching any settings, including earlier keys in this image.
+                target["keyExisted"] = Value::Bool(true);
+                if engine::snapshot(&engine::encode(&target)?)? != target {
+                    return Err(format!("Kayıpsız geri yüklenemeyen ayar: {label}"));
+                }
                 // The legacy context-menu tweak creates an empty InprocServer32 value.
                 // Never let an imported settings file supply a COM server.
-                if entries[label]["name"] == ""
+                if entries[label].action["name"] == ""
                     && (target["kind"] != "String" || target["value"] != "")
                 {
                     return Err("Özel kabuk bileşeni yedekten değiştirilemez.".into());
@@ -343,6 +386,18 @@ fn fingerprint(image: &Image, before: &Image) -> Result<String> {
     let bytes = serde_json::to_vec(&(image, &before.values)).map_err(|e| e.to_string())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
+fn notices(kinds: &HashSet<String>) -> Vec<String> {
+    let mut messages = Vec::new();
+    if kinds.contains("mouse") {
+        messages.push("Fare ayarları bu oturumda yenilenecek.".into());
+    }
+    if kinds.contains("reboot") {
+        messages.push("Bazı ayarlar bilgisayar yeniden başlatıldığında etkinleşir.".into());
+    } else if kinds.contains("signout") || kinds.contains("explorer") {
+        messages.push("Bazı ayarlar oturumu kapatıp açtığınızda etkinleşir.".into());
+    }
+    messages
+}
 enum Restore<'a> {
     Preview,
     Compare,
@@ -355,7 +410,7 @@ fn restore(path: &Path, mode: Restore<'_>) -> Result<()> {
 fn restore_values(
     path: &Path,
     mode: Restore<'_>,
-    entries: &BTreeMap<String, Value>,
+    entries: &Settings,
     backup_path: impl FnOnce() -> Result<PathBuf>,
 ) -> Result<()> {
     let image: Image = read_json(path)?;
@@ -372,12 +427,17 @@ fn restore_values(
         .iter()
         .filter(|(key, target)| !same(&before.values[*key], target))
         .collect();
+    let planned: HashSet<_> = changes
+        .iter()
+        .flat_map(|(key, _)| entries[*key].refresh.iter().cloned())
+        .collect();
     if matches!(mode, Restore::Compare) {
         use crate::backup_report::{Change, Comparison};
         let report = Comparison {
             time,
             total: targets.len(),
             digest,
+            notices: notices(&planned),
             changes: changes
                 .iter()
                 .map(|(key, target)| Change {
@@ -397,6 +457,9 @@ fn restore_values(
         println!("{key} • {} → {target}", before.values[*key]);
     }
     println!("{} kullanıcı ayarı değişecek.", changes.len());
+    for message in notices(&planned) {
+        println!("{message}");
+    }
     if matches!(mode, Restore::Preview) || changes.is_empty() {
         return Ok(());
     }
@@ -408,8 +471,9 @@ fn restore_values(
     }
     let backup = backup_path()?;
     save(&backup, &before)?;
-    for (key, target) in changes {
-        let a = &entries[key];
+    let mut verified = HashSet::new();
+    let result = changes.into_iter().try_for_each(|(key, target)| {
+        let a = &entries[key].action;
         if !same(&engine::detect(a)?.1, &before.values[key]) {
             return Err(format!("Ayar değişti, işlem durdu: {key}"));
         }
@@ -418,9 +482,15 @@ fn restore_values(
             return Err(format!("Geri yükleme doğrulanamadı: {key}"));
         }
         println!("GERİ YÜKLENDİ • {key}");
+        verified.extend(entries[key].refresh.iter().cloned());
+        Ok(())
+    });
+    // Do not apply a partially restored set of mouse thresholds.
+    if result.is_err() {
+        verified.remove("mouse");
     }
-    println!("Bazı ayarlar sonraki oturumda etkinleşir.");
-    Ok(())
+    engine::refresh_settings(&verified, false);
+    result
 }
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -557,6 +627,47 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn duplicate_backup_keys_are_never_silently_overwritten() {
+        for key in ["Example", "example"] {
+            let data = r#"{"Time":"2022-01-09T10:15:14+03:00","Values":{"Example":{"exists":false},"OTHER":{"exists":true}}}"#.replace("OTHER",key);
+            assert!(serde_json::from_str::<Image>(&data).is_err());
+        }
+    }
+    #[test]
+    fn require_lossless_legacy_settings_before_writing() {
+        let e = entries(&[json!({"actions":[{"type":"registry","path":"HKCU\\Test","name":"a"}]})]);
+        let image = |v| Image {
+            time: "2022-01-09T10:15:14.1234567+03:00".into(),
+            values: BTreeMap::from([(r"hkcu\Test\A".into(), v)]),
+        };
+        for (kind, value) in [
+            ("DWord", json!(4294967295_u32)),
+            ("QWord", json!(-1)),
+            ("String", json!("İşlem")),
+            ("Binary", json!("00FF")),
+            ("MultiString", json!(["iki", "üç"])),
+            ("ExpandString", json!("%TMP%")),
+        ] {
+            assert!(
+                validated_targets(
+                    &e,
+                    image(json!({"keyExisted":true,"exists":true,"kind":kind,"value":value}))
+                )
+                .is_ok()
+            );
+        }
+        for (kind, value) in [
+            ("DWord", json!(-1)),
+            ("Binary", json!("00 ff")),
+            ("MultiString", json!(["a", ""])),
+        ] {
+            assert!(
+                validated_targets(&e, image(json!({"exists":true,"kind":kind,"value":value})))
+                    .is_err()
+            );
+        }
+    }
+    #[test]
     fn profiles_resolve_against_bundled_catalogs() {
         for p in PRESETS {
             let ids = preset_ids(p.title).unwrap();
@@ -583,7 +694,7 @@ mod tests {
         ]);
         assert_eq!(e.len(), 1);
         let k = r"HKCU\Test\(Varsayılan)";
-        assert!(e[k].get("removeKeyOnRevert").is_none());
+        assert!(e[k].action.get("removeKeyOnRevert").is_none());
         let image = |key: &str, t: Value| Image {
             time: Utc::now().to_rfc3339(),
             values: BTreeMap::from([(key.to_string(), t)]),

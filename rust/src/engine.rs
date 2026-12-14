@@ -1,4 +1,5 @@
 //! Plan from snapshots, persist before each write, verify, and undo in reverse order.
+use crate::actions::adapter::Restarts;
 use crate::{actions, catalog};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -110,7 +111,7 @@ pub(crate) fn encode(v: &Value) -> Result<RegValue> {
     Ok(RegValue { vtype, bytes })
 }
 
-fn snapshot(raw: &RegValue) -> Result<Value> {
+pub(crate) fn snapshot(raw: &RegValue) -> Result<Value> {
     let b = raw.bytes.as_slice();
     let (kind, value) = match raw.vtype {
         REG_DWORD => (
@@ -204,11 +205,17 @@ fn remove_empty(root: &RegKey, sub: &str) -> Result<()> {
 }
 
 pub(crate) fn write(a: &Value, before: Option<&Value>) -> Result<()> {
+    write_tracked(a, before).map(|_| ())
+}
+
+// Only a successful RegCreateKeyEx disposition can explain a missing key
+// becoming present between two approved writes in this batch.
+fn write_tracked(a: &Value, before: Option<&Value>) -> Result<bool> {
     if a["type"] == "startupEntry" {
-        return crate::startup::write(a, before);
+        return crate::startup::write(a, before).map(|_| false);
     }
     if a["type"] != "registry" {
-        return actions::write(a, before);
+        return actions::write(a, before).map(|_| false);
     }
     let (root, sub) = split(field(a, "path"))?;
     let name = field(a, "name");
@@ -231,13 +238,14 @@ pub(crate) fn write(a: &Value, before: Option<&Value>) -> Result<()> {
                 remove_empty(&root, p)?;
             }
         }
-        return Ok(());
+        return Ok(false);
     }
     let value = encode(before.unwrap_or(a))?;
-    let (key, _) = root
+    let (key, disposition) = root
         .create_subkey_with_flags(sub, KEY_SET_VALUE | KEY_WOW64_64KEY)
         .map_err(err)?;
-    key.set_raw_value(name, &value).map_err(err)
+    key.set_raw_value(name, &value).map_err(err)?;
+    Ok(matches!(disposition, REG_CREATED_NEW_KEY))
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -451,7 +459,7 @@ fn inspect_tweak(t: &Value, output: Option<bool>) -> Result<(usize, Vec<Entry>)>
             actions::expand(raw)?
         };
         for (n, action) in expanded.into_iter().enumerate() {
-            let (applied, before) = detect(&action)?;
+            let (mut applied, before) = detect(&action)?;
             if let Some(expected) = action.get("observed") {
                 let current = if before["exists"] == false {
                     Some("")
@@ -460,6 +468,9 @@ fn inspect_tweak(t: &Value, output: Option<bool>) -> Result<(usize, Vec<Entry>)>
                 };
                 if current.is_none() || current != expected.as_str() {
                     return Err("GPU tercihi değişti. Yeniden tarayın.".into());
+                }
+                if let Some(mode) = action["gpuMode"].as_u64() {
+                    applied = crate::games::mode_matches(current.unwrap_or_default(), mode);
                 }
             }
             let label = if action["type"] == "registry" {
@@ -542,21 +553,54 @@ fn summarize(
     }
     counts
 }
+fn inspect_available(t: &Value, os: u32) -> Result<(usize, Vec<Entry>)> {
+    if eligible(t, os)? {
+        inspect_tweak(t, None)
+    } else {
+        Ok((0, Vec::new()))
+    }
+}
+
+fn inspect_row(t: &Value, os: u32) -> crate::tweak_report::Row {
+    use crate::tweak_report::Row;
+    match inspect_available(t, os) {
+        Ok((total, changes)) => Row {
+            total,
+            applied: total - changes.len(),
+            admin: changes.iter().any(|entry| needs_admin(&entry.action)),
+            error: None,
+        },
+        Err(error) => Row {
+            total: 0,
+            applied: 0,
+            admin: false,
+            error: Some(error),
+        },
+    }
+}
+fn audit_json(args: &[String]) -> Result<()> {
+    let (os, _) = build()?;
+    let args: Vec<_> = args.iter().filter(|s| *s != "--json").cloned().collect();
+    let mut report = crate::tweak_report::Audit::new();
+    for t in catalog::load(&args)? {
+        report.insert(field(&t, "id").into(), inspect_row(&t, os));
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &report).map_err(err)
+}
+
 pub(crate) fn overview() -> Result<()> {
     let (os, _) = build()?;
     let tweaks = catalog::load(&[])?;
     let counts = summarize(tweaks.iter().map(|t| {
-        let status = match eligible(t, os).and_then(|ok| {
-            if ok {
-                inspect_tweak(t, None)
-            } else {
-                Ok((0, vec![]))
-            }
-        }) {
-            Err(_) => Status::Failed,
-            Ok((0, _)) => Status::Unavailable,
-            Ok((_, changes)) if changes.is_empty() => Status::Applied,
-            Ok(_) => Status::Pending,
+        let row = inspect_row(t, os);
+        let status = if row.error.is_some() {
+            Status::Failed
+        } else if !row.available() {
+            Status::Unavailable
+        } else if row.pending() {
+            Status::Pending
+        } else {
+            Status::Applied
         };
         (
             field(t, "catalogId").into(),
@@ -614,13 +658,7 @@ pub(crate) fn suggestions(tweaks: &[Value], report: &mut crate::advice::Advice) 
     let (os, _) = build()?;
     let privileged = elevated();
     for t in tweaks {
-        let audit = eligible(t, os).and_then(|ok| {
-            if ok {
-                inspect_tweak(t, None)
-            } else {
-                Ok((0, Vec::new()))
-            }
-        });
+        let audit = inspect_available(t, os);
         match audit {
             Err(_) => report.failed += 1,
             Ok((0, _)) => report.unsupported += 1,
@@ -763,7 +801,7 @@ fn gpu_target(a: &Value, b: &Value) -> Result<Value> {
     )
 }
 
-fn undo(e: &Entry) -> Result<()> {
+fn undo_target(e: &Entry) -> Result<Option<Value>> {
     let a = &e.action;
     validate_before(a, &e.before)?;
     let gpu;
@@ -775,7 +813,7 @@ fn undo(e: &Entry) -> Result<()> {
     };
     let (applied, current) = detect(a)?;
     if restored(a, &current, &e.before) {
-        return Ok(());
+        return Ok(None);
     }
     if !applied
         || (a["type"] == "dnsServers"
@@ -784,25 +822,63 @@ fn undo(e: &Entry) -> Result<()> {
     {
         return Err("Değer sonradan değişti, üzerine yazılmadı".into());
     }
-    write(a, Some(&e.before))?;
-    if !restored(a, &detect(a)?.1, &e.before) {
-        return Err("Geri alma doğrulanamadı".into());
-    }
-    Ok(())
+    Ok(Some(a.clone()))
 }
 
-fn refresh(kinds: &HashSet<String>, restart: bool) {
+#[derive(Clone, Copy, Serialize)]
+enum UndoState {
+    Restored,
+    Admin,
+    Ready,
+    Conflict,
+}
+
+fn undo(e: &Entry, reviewed: Option<UndoState>) -> Result<bool> {
+    match reviewed {
+        Some(UndoState::Admin) => return Err("Yönetici izni gerekiyor".into()),
+        Some(UndoState::Conflict) => return Err("Önizlemede engellenen adım atlandı".into()),
+        _ => {}
+    }
+    let Some(a) = undo_target(e)? else {
+        return Ok(false);
+    };
+    if matches!(reviewed, Some(UndoState::Restored)) {
+        return Err("Değer önizlemeden sonra değişti".into());
+    }
+    write(&a, Some(&e.before))?;
+    if !restored(&a, &detect(&a)?.1, &e.before) {
+        return Err("Geri alma doğrulanamadı".into());
+    }
+    Ok(true)
+}
+
+fn refresh(kinds: &HashSet<String>, restart: bool, adapters: Restarts) {
+    adapters.finish();
+    refresh_settings(kinds, restart);
+}
+
+pub(crate) fn refresh_settings(kinds: &HashSet<String>, restart: bool) {
+    if kinds
+        .iter()
+        .any(|k| matches!(k.as_str(), "broadcast" | "explorer" | "signout" | "mouse"))
+    {
+        crate::shell_refresh::notify();
+    }
+    if kinds.contains("mouse")
+        && let Err(e) = crate::shell_refresh::mouse()
+    {
+        eprintln!("Fare ayarı oturuma aktarılamadı. {e} Oturumu kapatıp açın.");
+    }
     if kinds.contains("explorer")
         && restart
         && let Err(e) = crate::explorer::restart()
     {
         eprintln!("Gezgin yeniden başlatılamadı: {e}");
     }
-    if kinds.contains("reboot") || kinds.contains("adapter") {
+    if kinds.contains("reboot") {
         println!("Bazı değişikliklerin etkinleşmesi için bilgisayarı yeniden başlatın.");
-    } else if kinds.iter().any(|s| {
-        matches!(s.as_str(), "broadcast" | "mouse" | "signout") || (s == "explorer" && !restart)
-    }) {
+    }
+    if kinds.contains("signout") || (kinds.contains("explorer") && !restart) {
         println!("Bazı değişikliklerin etkinleşmesi için oturumu kapatıp açın.");
     }
 }
@@ -856,6 +932,7 @@ fn report(dir: &Path, files: Vec<PathBuf>) -> Result<()> {
             build: j.windows_build,
             count: j.entries.len(),
             completed: j.reverted_entries.len(),
+            unverified: j.entries.iter().filter(|e| !e.verified).count(),
             admin: j.entries.iter().any(|e| needs_admin(&e.action)),
             groups,
         });
@@ -864,7 +941,69 @@ fn report(dir: &Path, files: Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn revert(path: &Path, yes: bool, dry: bool, restart: bool, expected: Option<&str>) -> Result<()> {
+fn undo_review(j: &Journal) -> Result<(String, String, Vec<UndoState>)> {
+    use sha2::{Digest, Sha256};
+    let admin = elevated();
+    let mut states = Vec::new();
+    let mut adapters = Restarts::default();
+    let mut lines = Vec::new();
+    let (mut ready, mut restored, mut blocked) = (0, 0, 0);
+    for e in j.entries.iter().rev() {
+        let (state, reason) = match undo_target(e) {
+            Ok(None) => {
+                restored += 1;
+                (UndoState::Restored, "Zaten eski değerinde".to_string())
+            }
+            Ok(Some(_)) if !admin && needs_admin(&e.action) => {
+                blocked += 1;
+                (UndoState::Admin, "Yönetici izni gerekiyor".into())
+            }
+            Ok(Some(_)) => {
+                ready += 1;
+                adapters.include(&e.action);
+                (UndoState::Ready, "Geri alınabilir".into())
+            }
+            Err(error) => {
+                blocked += 1;
+                (UndoState::Conflict, error)
+            }
+        };
+        states.push(state);
+        let note = if e.verified {
+            ""
+        } else {
+            " • İlk uygulama doğrulanamadı"
+        };
+        lines.push(format!(
+            "• {} — {reason}{note}",
+            e.label.replace(['\r', '\n'], " ")
+        ));
+    }
+    if let Some(warning) = adapters.warning() {
+        lines.insert(0, warning);
+    }
+    let token = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(digest(j)?, &states)).map_err(err)?)
+    );
+    Ok((
+        token,
+        format!(
+            "{ready} geri alınabilir  •  {restored} zaten eski değerinde  •  {blocked} engelli\n{}",
+            lines.join("\n")
+        ),
+        states,
+    ))
+}
+
+fn revert(
+    path: &Path,
+    yes: bool,
+    dry: bool,
+    restart: bool,
+    expected: Option<&str>,
+    snapshot: Option<&str>,
+) -> Result<()> {
     let mut j = read(path)?;
     if let Some(key) = expected
         && digest(&j)? != key
@@ -877,10 +1016,17 @@ fn revert(path: &Path, yes: bool, dry: bool, restart: bool, expected: Option<&st
         j.created_at,
         j.entries.len()
     );
-    for e in &j.entries {
-        println!("  {} • {} • {}", e.tweak_id, e.label, e.action);
+    if snapshot.is_none() {
+        let mut adapters = Restarts::default();
+        for e in &j.entries {
+            adapters.include(&e.action);
+            println!("  {} • {} • {}", e.tweak_id, e.label, e.action);
+        }
+        if let Some(warning) = adapters.warning() {
+            println!("{warning}");
+        }
     }
-    if dry {
+    if dry && snapshot.is_none() {
         return Ok(());
     }
     if j.entries.iter().any(|e| !needs_admin(&e.action))
@@ -890,25 +1036,55 @@ fn revert(path: &Path, yes: bool, dry: bool, restart: bool, expected: Option<&st
     {
         return Err("Kullanıcı ayarları yalnızca kaydı oluşturan hesapta geri alınabilir.".into());
     }
+    if snapshot == Some("new") {
+        if !dry || yes {
+            return Err("Yeni özet yalnızca önizlemede alınabilir.".into());
+        }
+        let (key, summary, _) = undo_review(&j)?;
+        println!("Önizleme özeti • {key}\n{summary}");
+        return Ok(());
+    }
+    if dry {
+        return Err("Önizleme için --snapshot new kullanın.".into());
+    }
     confirm(yes)?;
     let _guard = lock(path.parent().ok_or("Dosya yolu eksik")?)?;
     let current = read(path)?;
     if serde_json::to_value(&current).map_err(err)? != serde_json::to_value(&j).map_err(err)? {
         return Err("Kayıt değişti. Yeniden deneyin.".into());
     }
-    let mut kinds = HashSet::new();
-    for i in (0..j.entries.len()).rev() {
-        if let Err(e) = undo(&j.entries[i]) {
-            eprintln!("HATA {}: {e}", j.entries[i].tweak_id);
-            continue;
+    let reviewed = if let Some(token) = snapshot {
+        let (actual, _, states) = undo_review(&j)?;
+        if !actual.eq_ignore_ascii_case(token) {
+            return Err("Ayar durumu önizlemeden sonra değişti. Tekrar inceleyin.".into());
         }
+        Some(states)
+    } else {
+        None
+    };
+    let mut kinds = HashSet::new();
+    let mut adapters = Restarts::default();
+    for (pos, i) in (0..j.entries.len()).rev().enumerate() {
+        let changed = match undo(&j.entries[i], reviewed.as_ref().map(|s| s[pos])) {
+            Ok(changed) => changed,
+            Err(e) => {
+                eprintln!(
+                    "HATA {} • {}: {e}",
+                    j.entries[i].tweak_id, j.entries[i].label
+                );
+                continue;
+            }
+        };
         let entry = j.entries.remove(i);
-        println!("GERİ ALINDI {}", entry.tweak_id);
-        kinds.insert(entry.refresh.clone());
+        println!("GERİ ALINDI {} • {}", entry.tweak_id, entry.label);
+        if changed {
+            adapters.include(&entry.action);
+            kinds.insert(entry.refresh.clone());
+        }
         j.reverted_entries.push(entry);
         save(path, &j)?;
     }
-    refresh(&kinds, restart);
+    refresh(&kinds, restart, adapters);
     if !j.entries.is_empty() {
         return Err("Geri alınamayan değişiklikler kayıtta korundu".into());
     }
@@ -940,19 +1116,27 @@ fn apply(
     let path = dir.join(format!("{}-{}.json", j.label, unique()));
     let mut kinds = HashSet::new();
     println!("Geri alma kaydı: {}", path.display());
+    let mut created = HashSet::new();
+    let mut adapters = Restarts::default();
     for mut e in changes {
         let (done, current) = detect(&e.action)?;
         if done {
             continue;
         }
-        if current != e.before {
+        let same_batch_key = e.action["type"] == "registry"
+            && e.before == json!({"exists":false,"keyExisted":false})
+            && current == json!({"exists":false,"keyExisted":true})
+            && created.contains(&field(&e.action, "path").to_ascii_lowercase());
+        if current != e.before && !same_batch_key {
             return Err(format!("{} değişti. Yeniden denetleyin.", e.tweak_id));
         }
         e.applied_at = now();
         j.entries.push(e);
         save(&path, &j)?;
         let entry = j.entries.last_mut().ok_or("Boş işlem kaydı")?;
-        write(&entry.action, None)?;
+        if write_tracked(&entry.action, None)? {
+            created.insert(field(&entry.action, "path").to_ascii_lowercase());
+        }
         entry.verified = detect(&entry.action)?.0;
         if !entry.verified {
             return Err(format!(
@@ -961,10 +1145,11 @@ fn apply(
             ));
         }
         kinds.insert(entry.refresh.clone());
+        adapters.include(&entry.action);
         println!("UYGULANDI {}", entry.tweak_id);
         save(&path, &j)?;
     }
-    refresh(&kinds, restart);
+    refresh(&kinds, restart, adapters);
     Ok(())
 }
 
@@ -1075,6 +1260,12 @@ fn plan(
             }
         }
         let id = field(t, "id");
+        if t["exclusiveGroup"] == "gaming.gpu" && applying {
+            println!("{} • {}", field(t, "title"), field(t, "description"));
+            if let Some(warning) = t["breaks"].as_str().filter(|s| !s.is_empty()) {
+                println!("{warning}");
+            }
+        }
         if !eligible(t, os)? {
             println!("YOK     {id} • koşul sağlanmadı");
             continue;
@@ -1093,8 +1284,19 @@ fn plan(
         }
     }
     if applying {
+        let mut adapters = Restarts::default();
+        for entry in &changes {
+            adapters.include(&entry.action);
+        }
+        if let Some(warning) = adapters.warning() {
+            println!("{warning}");
+        }
         for e in &changes {
-            println!("DEĞİŞECEK {} • {} • {}", e.tweak_id, e.label, e.action);
+            if e.action.get("gpuMode").is_some() {
+                println!("DEĞİŞECEK {} • {}", e.tweak_id, field(&e.action, "name"));
+            } else {
+                println!("DEĞİŞECEK {} • {} • {}", e.tweak_id, e.label, e.action);
+            }
         }
     }
     println!("{} değişiklik • {issues} hata", changes.len());
@@ -1165,19 +1367,22 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
     let mut journal = None;
     let mut json = false;
     let mut expected = None;
-    let mut snapshot = false;
+    let mut snapshot = None;
     let (mut yes, mut dry, mut restart) = (false, false, false);
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         match flag.as_str() {
-            "--json" if command == "journals" && !json => json = true,
-            "--snapshot" if command == "apply" && !snapshot => {
-                iter.next()
-                    .filter(|s| {
-                        *s == "new" || (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                    })
-                    .ok_or("Geçersiz önizleme özeti")?;
-                snapshot = true;
+            "--json" if matches!(command, "journals" | "audit") && !json => json = true,
+            "--snapshot" if matches!(command, "apply" | "revert") && snapshot.is_none() => {
+                snapshot = Some(
+                    iter.next()
+                        .filter(|s| {
+                            *s == "new"
+                                || (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                        })
+                        .ok_or("Geçersiz önizleme özeti")?
+                        .as_str(),
+                );
             }
             "--expected" if command == "revert" && expected.is_none() => {
                 expected = Some(
@@ -1189,9 +1394,14 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
             }
             "--yes" | "-y" => yes = true,
             "--dry-run" => dry = true,
+            "--review"
+                if command == "apply"
+                    && args.iter().any(|a| a == "--dry-run")
+                    && !args.iter().any(|a| matches!(a.as_str(), "--yes" | "-y")) => {}
             "--restart-explorer" => restart = true,
             "--details" | "--no-restore-point" if matches!(command, "audit" | "apply") => {}
-            "--journal-dir" | "--journal" | "--only" | "--catalog" | "--catalog-dir" => {
+            "--journal-dir" | "--journal" | "--only" | "--catalog" | "--catalog-dir"
+            | "--game-exe" => {
                 let s = iter
                     .next()
                     .filter(|s| !s.trim().is_empty() && !s.starts_with('-'))
@@ -1203,7 +1413,7 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
                     {
                         journal = Some(PathBuf::from(s))
                     }
-                    "--only" | "--catalog" | "--catalog-dir"
+                    "--only" | "--catalog" | "--catalog-dir" | "--game-exe"
                         if matches!(command, "audit" | "apply") => {}
                     _ => return Err(format!("Geçersiz seçenek: {flag}")),
                 }
@@ -1247,8 +1457,9 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
                     .next()
                     .ok_or("Geri alınacak kayıt yok")?,
             };
-            revert(&path, yes, dry, restart, expected.as_deref())
+            revert(&path, yes, dry, restart, expected.as_deref(), snapshot)
         }
+        "audit" if json => audit_json(args),
         "apply" | "audit" => plan(args, None, command == "apply", &dir, yes, dry, restart),
         _ => Err(format!("Bilinmeyen komut: {command}")),
     }
@@ -1336,7 +1547,19 @@ mod tests {
         let get = |name: &str| reg.get_value::<u32, _>(name).unwrap();
         assert_eq!((get("existing"), get("new")), (1, 1));
         reg.set_value("existing", &88u32).map_err(err)?;
-        assert!(revert(&file, true, false, false, Some(&first)).is_err());
+        let (conflict, summary, _) = undo_review(&read(&file)?)?;
+        assert!(summary.contains("1 engelli"));
+        assert!(summary.contains("1 geri alınabilir"));
+        assert_eq!((get("existing"), get("new")), (88, 1));
+        reg.set_value("existing", &1u32).map_err(err)?;
+        assert!(
+            revert(&file, true, false, false, Some(&first), Some(&conflict))
+                .unwrap_err()
+                .contains("Ayar durumu")
+        );
+        assert_eq!(get("new"), 1);
+        reg.set_value("existing", &88u32).map_err(err)?;
+        assert!(revert(&file, true, false, false, Some(&first), Some(&conflict)).is_err());
         assert_eq!(get("existing"), 88);
         assert_eq!(
             reg.get_raw_value("new").unwrap_err().kind(),
@@ -1349,15 +1572,55 @@ mod tests {
         );
         reg.set_value("existing", &1u32).map_err(err)?;
         assert!(
-            revert(&file, true, false, false, Some(&first))
+            revert(&file, true, false, false, Some(&first), None)
                 .unwrap_err()
                 .contains("önizlemeden")
         );
         assert_eq!(get("existing"), 1);
-        revert(&file, true, false, false, Some(&digest(&partial)?))?;
+        let (ready, summary, _) = undo_review(&partial)?;
+        assert!(summary.contains("0 engelli"));
+        revert(
+            &file,
+            true,
+            false,
+            false,
+            Some(&digest(&partial)?),
+            Some(&ready),
+        )?;
         assert_eq!(get("existing"), 42);
         assert!(active(&fixture.dir)?.is_empty());
         assert!(file.with_extension("json.reverted").is_file());
+        // Exercise the production GPU action and journal on the volatile test key only.
+        let exe = env::current_exe().map_err(err)?;
+        let exe = exe.to_str().ok_or("Test yolu")?;
+        let mut gpu = crate::games::gpu_tweaks(exe)?.pop().unwrap();
+        let action = &mut gpu["actions"][0];
+        let original = "AutoHDREnable=1;GpuPreference=1;Other=42;";
+        let desired = "AutoHDREnable=1;Other=42;GpuPreference=2;";
+        action["path"] = json!(path);
+        action["observed"] = json!(original);
+        action["value"] = json!(crate::games::merge(original, 2));
+        reg.set_value(exe, &original).map_err(err)?;
+        plan(
+            &["--no-restore-point".into()],
+            Some(vec![gpu]),
+            true,
+            &fixture.dir,
+            true,
+            false,
+            false,
+        )?;
+        let gpu_file = active(&fixture.dir)?.pop().unwrap();
+        let get_pref = || reg.get_value::<String, _>(exe).unwrap();
+        assert_eq!(get_pref(), desired);
+        reg.set_value(exe, &"Other=99;GpuPreference=2;")
+            .map_err(err)?;
+        assert!(revert(&gpu_file, true, false, false, None, None).is_err());
+        assert_eq!(get_pref(), "Other=99;GpuPreference=2;");
+        reg.set_value(exe, &desired).map_err(err)?;
+        revert(&gpu_file, true, false, false, None, None)?;
+        assert_eq!(get_pref(), original);
+        assert!(active(&fixture.dir)?.is_empty());
         drop(reg);
         let key = fixture.key.clone();
         let dir = fixture.dir.clone();

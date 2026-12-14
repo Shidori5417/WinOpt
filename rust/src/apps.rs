@@ -17,15 +17,60 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "app_history.rs"]
+mod app_history;
 #[path = "installed.rs"]
 mod installed;
 #[path = "portable.rs"]
 mod portable;
 pub(crate) use installed::protected_store;
 type Result<T> = std::result::Result<T, String>;
+pub const CANCELLED: &str = "Uygulama kuyruğu iptal edildi.";
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+
+// One queue per CLI process. The Windows callback cannot borrow stack data,
+// log to the console or wait for WinGet. A second Ctrl+C keeps its OS default.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+unsafe extern "system" fn interrupt(event: u32) -> i32 {
+    first_interrupt(event, &INTERRUPTED)
+}
+fn first_interrupt(event: u32, flag: &AtomicBool) -> i32 {
+    (event == CTRL_C_EVENT && !flag.swap(true, Ordering::AcqRel)) as i32
+}
+#[test]
+fn only_first_console_interrupt_is_consumed() {
+    let flag = AtomicBool::new(false);
+    assert_eq!(
+        first_interrupt(windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT, &flag),
+        0
+    );
+    assert!(!stopping(&flag));
+    assert_eq!(first_interrupt(CTRL_C_EVENT, &flag), 1);
+    assert!(stopping(&flag));
+    assert_eq!(first_interrupt(CTRL_C_EVENT, &flag), 0);
+}
+struct InterruptGuard(bool);
+impl InterruptGuard {
+    fn register(controlled: bool) -> Self {
+        Self(!controlled && unsafe { SetConsoleCtrlHandler(Some(interrupt), 1) } != 0)
+    }
+}
+impl Drop for InterruptGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                SetConsoleCtrlHandler(Some(interrupt), 0);
+            }
+        }
+    }
+}
+fn stopping(stop: &AtomicBool) -> bool {
+    stop.load(Ordering::Acquire) || INTERRUPTED.load(Ordering::Acquire)
+}
 const USAGE: &str = "winopt apps
   list [--category AD] [--preset AD] [--search METİN] [--installed] [--no-status] | list --json
-  presets | validate | history [--log-dir KLASÖR]
+  presets | validate | history [--log-dir KLASÖR] [--json]
   install KİMLİK... [--preset AD] [--scope user|machine]
   uninstall KİMLİK...
   upgrade [KİMLİK... | --all] [--include-unknown] | upgrade --json
@@ -36,6 +81,7 @@ const USAGE: &str = "winopt apps
   update-check [--previous] [--json] | update-install [--previous] --yes
   update-open [--previous] --expected SÜRÜM SHA256 --yes
 İşlem seçenekleri: --dry-run (yalnızca önizleme), --yes (onay), --log-dir KLASÖR
+Ctrl+C kuyruğu durdurur. Tamamlanan paketler yeniden denetlenir.
 Katalog dışı kimlikler: winget:Üretici.Uygulama veya msstore:9XXXXXXXXXXX";
 
 #[derive(Default)]
@@ -116,7 +162,7 @@ fn parse(args: &[String]) -> Result<Options> {
         return Err("Önizleme özeti geçersiz.".into());
     }
     if (o.json
-        && (!matches!(cmd, "upgrade" | "list")
+        && (!matches!(cmd, "upgrade" | "list" | "history")
             || o.installed
             || o.no_status
             || o.category.is_some()
@@ -690,6 +736,14 @@ fn logs(o: &Options) -> Vec<PathBuf> {
         .collect()
 }
 fn history(o: &Options) -> Result<()> {
+    if o.json {
+        let report = app_history::read(logs(o))?;
+        println!(
+            "{}",
+            serde_json::to_string(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     for dir in logs(o) {
         let path = dir.join("history.jsonl");
         if path.exists() {
@@ -779,7 +833,7 @@ fn execute(
         println!("{kind}. 20 saniye içinde tekrar denenecek.");
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(200));
-            if stop.load(std::sync::atomic::Ordering::Acquire) {
+            if stopping(stop) {
                 return Ok((out, retries.len() as u32));
             }
         }
@@ -935,10 +989,12 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
     let mut failures = 0;
     let mut changed = Vec::new();
     let controlled = env::var_os("WINOPT_QUEUE_PIPE").is_some();
+    let _guard = InterruptGuard::register(controlled);
+    let mut cancelled = false;
     let stop = queue_stop(controlled);
     let total = pending.len();
     for (index, job) in pending.into_iter().enumerate() {
-        if stop.load(std::sync::atomic::Ordering::Acquire) {
+        if stopping(&stop) {
             println!("Kuyruk durduruldu. {} paket başlatılmadı.", total - index);
             break;
         }
@@ -961,7 +1017,8 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
             0x8A150061 | 0x8A15010D if op == "install" => "Skipped",
             0x8A15002B if op == "upgrade" => "Skipped",
             0x8A150014 if op == "uninstall" => "Skipped",
-            1602 | 0x800704C7 => "Cancelled",
+            1602 | 0x800704C7 | 0xC000013A => "Cancelled",
+            _ if INTERRUPTED.load(Ordering::Acquire) => "Cancelled",
             _ => "Failed",
         };
         let message = match outcome {
@@ -975,22 +1032,35 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
         writeln!(history, "{row}").map_err(|e| e.to_string())?;
         match outcome {
             "Done" | "DoneRebootRequired" => changed.push(row),
-            "Cancelled" => return Err("İptal edildi".into()),
+            "Cancelled" => {
+                cancelled = true;
+                break;
+            }
             "Failed" => failures += 1,
             _ => (),
         }
     }
     if !changed.is_empty() {
-        let after = inventory().map_err(|e| format!("Sonuç doğrulanamadı: {e}"))?;
+        let after = inventory();
+        if let Err(reason) = &after {
+            eprintln!("Kurulu paketler yeniden okunamadı. {reason}");
+        }
         for mut row in changed {
             let id = row["package"]
                 .as_str()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if !verified(op, before.get(&id), after.get(&id)) {
+            if !after
+                .as_ref()
+                .is_ok_and(|now| verified(op, before.get(&id), now.get(&id)))
+            {
                 failures += 1;
                 row["outcome"] = json!("Unverified");
-                row["message"] = json!("WinGet işlem sonucu doğrulanamadı");
+                row["message"] = if after.is_err() {
+                    json!("Kurulu paketler yeniden okunamadı. İşlem doğrulanamadı.")
+                } else {
+                    json!("WinGet işlem sonucu doğrulanamadı")
+                };
                 row["verification"] = json!(true);
                 writeln!(history, "{row}").map_err(|e| e.to_string())?;
                 eprintln!("{id} işlem sonucu doğrulanamadı.");
@@ -1000,6 +1070,8 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
     println!("Geçmiş: {}", dir.join("history.jsonl").display());
     if failures > 0 {
         Err(format!("{failures} işlem başarısız veya doğrulanamadı."))
+    } else if cancelled || INTERRUPTED.load(Ordering::Acquire) {
+        Err(CANCELLED.into())
     } else {
         Ok(())
     }

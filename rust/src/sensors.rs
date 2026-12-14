@@ -4,19 +4,63 @@ mod cpu;
 use crate::sensor_sources::{temperatures, usage};
 use crate::thermals::driver_temperature;
 use serde_json::json;
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+// A cold PDH query can take several seconds. Keep this wait off the CPU and
+// temperature sampling path, with one shared deadline for the one-shot CLI.
+pub struct Load {
+    until: Instant,
+    result: mpsc::Receiver<Option<f64>>,
+}
+impl Load {
+    fn finish(self) -> Option<f64> {
+        self.result
+            .recv_timeout(self.until.saturating_duration_since(Instant::now()))
+            .ok()
+            .flatten()
+    }
+}
+pub fn start_load() -> Load {
+    let (tx, result) = mpsc::sync_channel(1);
+    let until = Instant::now() + Duration::from_secs(3);
+    std::thread::spawn(move || {
+        let native = crate::gpu_counter::Counter::open().and_then(|mut counter| {
+            if Instant::now() + Duration::from_secs(1) > until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            counter.read()
+        });
+        let value = native.or_else(|| {
+            if Instant::now() < until {
+                usage()
+            } else {
+                None
+            }
+        });
+        let _ = tx.send(value);
+    });
+    Load { until, result }
+}
 pub fn data() -> Result<(), String> {
+    let load = start_load();
     let [cpu, gpu] = temperatures();
     println!(
         "{}",
-        json!({"gpu":usage(),"cpuTemp":cpu.or_else(cpu::temperature),"gpuTemp":gpu.or_else(driver_temperature)})
+        json!({"gpu":load.finish(),"cpuTemp":cpu.or_else(||cpu::temperature().ok()),"gpuTemp":gpu.or_else(driver_temperature)})
     );
     Ok(())
 }
-pub fn report() -> Result<(), String> {
+
+pub fn report(load: Load) -> Result<(), String> {
     let [cpu_wmi, gpu_wmi] = temperatures();
-    let cpu = cpu_wmi.or_else(cpu::temperature);
+    let result = cpu_wmi.map_or_else(cpu::temperature, Ok);
+    let cpu = result.ok();
     let gpu = gpu_wmi.or_else(driver_temperature);
-    let usage = usage();
+    let usage = load.finish();
     let display = |v: Option<f64>, unit: &str| {
         v.map_or_else(|| "Veri yok".into(), |n| format!("{n:.1} {unit}"))
     };
@@ -31,10 +75,28 @@ pub fn report() -> Result<(), String> {
         display(cpu, "°C"),
         display(gpu, "°C")
     );
-    if cpu.is_none() {
+    if let Err(reason) = result {
         println!(
-            "CPU sıcaklığı alınamadı. Intel Alder Lake masaüstü için PawnIO 2.2.0 ve yönetici izni gerekebilir. LibreHardwareMonitor ve OpenHardwareMonitor WMI sensörleri de desteklenir."
+            "CPU sıcaklığı alınamadı. {reason} LibreHardwareMonitor ve OpenHardwareMonitor WMI sensörleri de desteklenir."
         );
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn expired_gpu_wait_returns_missing_or_already_queued_value() {
+        for expected in [None, Some(0.), Some(25.)] {
+            let (tx, result) = mpsc::sync_channel(1);
+            if expected.is_some() {
+                tx.send(expected).unwrap();
+            }
+            let load = Load {
+                until: Instant::now(),
+                result,
+            };
+            assert_eq!(load.finish(), expected);
+        }
+    }
 }

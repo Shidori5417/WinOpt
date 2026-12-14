@@ -102,6 +102,56 @@ fn cancel_after_first_package_and_verify_completed_work() {
         assert_eq!(history.lines().count(), 1);
         assert!(history.contains("Test.First") && history.contains("Done"));
         assert!(history.contains(op));
+        // WinGet receives a console interrupt during the second package.
+        // The first package still needs a fresh inventory and a journal entry.
+        fs::remove_file(root.join("complete")).unwrap();
+        let cancelled = make()
+            .env("TEST_QUEUE_CANCEL_SECOND", "1")
+            .args(["--yes", "--snapshot", hash])
+            .output()
+            .unwrap();
+        assert_eq!(
+            cancelled.status.code(),
+            Some(130),
+            "{}",
+            String::from_utf8_lossy(&cancelled.stderr)
+        );
+        assert!(root.join("verified-after-cancel").is_file());
+        let history = fs::read_to_string(root.join("history.jsonl")).unwrap();
+        assert_eq!(history.lines().count(), 3);
+        let last = history.lines().last().unwrap();
+        assert!(last.contains("Test.Second") && last.contains("Cancelled"));
+        fs::remove_file(root.join("complete")).unwrap();
+        let failed = make()
+            .env("TEST_QUEUE_EXPORT_FAIL", "1")
+            .args(["--yes", "--snapshot", hash])
+            .output()
+            .unwrap();
+        assert_eq!(failed.status.code(), Some(3));
+        let report = Command::new(&cli)
+            .args(["apps", "history", "--json", "--log-dir"])
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(
+            report.status.success(),
+            "{}",
+            String::from_utf8_lossy(&report.stderr)
+        );
+        let data: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+        let rows = data["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["outcome"] == "Unverified" && r["verification"] == true)
+                .count(),
+            2
+        );
+        assert_eq!(
+            rows.iter().filter(|r| r["outcome"] == "Cancelled").count(),
+            1
+        );
+        assert!(rows.iter().all(|r| r.get("log").is_none()));
     }
     fs::remove_dir_all(root).unwrap();
 }

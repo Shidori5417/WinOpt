@@ -77,6 +77,8 @@ pub struct Ping {
 #[derive(Deserialize, Serialize)]
 pub struct Report {
     pub run: DnsRun,
+    #[serde(default)]
+    pub vpn_adapters: Vec<String>,
     pub details: Vec<Detail>,
     pub pings: Vec<Ping>,
     pub message: String,

@@ -54,6 +54,10 @@ fn review(path: &str, diff: &Comparison) -> Option<Action> {
         date(&diff.time),
         diff.changes.len()
     );
+    for notice in &diff.notices {
+        text.push('\n');
+        text.push_str(notice);
+    }
     for change in &diff.changes {
         text.push_str(&format!(
             "\n\n{}\n{} → {}",
@@ -185,6 +189,9 @@ impl Backups {
                 if diff.changes.is_empty() {
                     ui.colored_label(p.green, "Yedekteki tüm değerler mevcut ayarlarla aynı.");
                 } else {
+                    for notice in &diff.notices {
+                        ui.colored_label(p.warn, notice);
+                    }
                     ui.separator();
                     ui.columns(2, |c| {
                         c[0].label(bold("Mevcut değer", 14.).color(p.muted));

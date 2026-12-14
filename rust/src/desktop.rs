@@ -1,4 +1,5 @@
 use crate::{
+    catalog_session::{self, Choice},
     chart::Metrics,
     jobs::Job,
     pages::PAGES,
@@ -49,18 +50,24 @@ fn initial_theme(legacy: &str) -> Settings {
         ..Default::default()
     }
 }
-fn elevate() -> bool {
+fn elevate(selection: Option<&str>) -> bool {
     use std::os::windows::ffi::OsStrExt;
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
     let path = exe.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let args = selection.map(|s| {
+        format!("{} {s}", catalog_session::FLAG)
+            .encode_utf16()
+            .chain([0])
+            .collect::<Vec<_>>()
+    });
     unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             windows_sys::w!("runas"),
             path.as_ptr(),
-            std::ptr::null(),
+            args.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
             std::ptr::null(),
             1,
         ) as usize
@@ -135,14 +142,17 @@ struct App {
     metrics: Metrics,
     clock: Instant,
     sensor_due: Instant,
+    sensor_since: Instant,
+    suspended: bool,
     gpu: crate::gpu::Worker,
     fallback: [Option<f64>; 3],
     fallback_due: Instant,
-    sensor: Option<std::sync::mpsc::Receiver<[Option<f64>; 3]>>,
+    sensor: Option<(Instant, std::sync::mpsc::Receiver<[Option<f64>; 3]>)>,
     net: crate::traffic_view::Traffic,
     paused: bool,
     task: Option<(usize, Job)>,
     pending: Option<Request>,
+    access: Option<Choice>,
     after: Option<Request>,
     admin: bool,
     notice: String,
@@ -222,7 +232,10 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
         {
             let k = a.iter().position(|s| s == "--yes")?;
             a[k] = "--dry-run".into();
-            if matches!(t, "storage" | "apply" | "startup" | "services" | "debloat") {
+            if matches!(
+                t,
+                "storage" | "apply" | "startup" | "services" | "debloat" | "games"
+            ) {
                 a.extend(["--snapshot".into(), "new".into()]);
             }
         }
@@ -251,7 +264,7 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
     Some(a)
 }
 impl App {
-    fn new(ctx: &Context) -> Self {
+    fn new(ctx: &Context, resume: Option<String>) -> Self {
         fonts(ctx);
         let mut settings: Settings = prefs()
             .and_then(|path| std::fs::read(path).ok())
@@ -273,14 +286,15 @@ impl App {
         settings.recent.retain(|i| *i < PAGES.len());
         settings.recent.truncate(4);
         let admin = unsafe { IsUserAnAdmin() != 0 };
-        let auto = !admin
+        let auto = resume.is_none()
+            && !admin
             && cfg!(target_arch = "x86_64")
             && settings.auto_update
             && !cfg!(feature = "image");
         Palette::get(settings.light).apply(ctx, settings.light);
         let mut metrics = Metrics::default();
         metrics.sample();
-        Self {
+        let mut app = Self {
             overview: Default::default(),
             health: Default::default(),
             scans: Default::default(),
@@ -316,6 +330,8 @@ impl App {
             metrics,
             clock: Instant::now(),
             sensor_due: Instant::now(),
+            sensor_since: Instant::now(),
+            suspended: false,
             gpu: crate::gpu::Worker::new(ctx),
             fallback: [None; 3],
             fallback_due: Instant::now(),
@@ -338,11 +354,44 @@ impl App {
                 )
             }),
             pending: None,
+            access: None,
             after: None,
             admin,
             notice: String::new(),
             system: facts(),
             monitor_error: String::new(),
+        };
+        if let Some(token) = resume {
+            if let Some(page) = catalog_session::restore(&token, &mut app.cats, &mut app.states) {
+                app.change(page);
+                app.notice =
+                    "Seçimler taşındı. Ayarları denetledikten sonra yeniden onaylayın.".into();
+            } else {
+                app.notice = "Önceki seçim doğrulanamadı. Hiçbir ayar uygulanmadı.".into();
+            }
+        }
+        app
+    }
+    fn reopen_admin(&mut self, ctx: &Context) {
+        if self.admin || self.task.is_some() {
+            return;
+        }
+        let token = if (2..=7).contains(&self.page) {
+            let Some(value) = self.cats[self.page]
+                .as_ref()
+                .and_then(|c| catalog_session::encode(c, &self.states[self.page]))
+            else {
+                self.notice = "Seçim taşınamadı. Mevcut pencere açık kaldı.".into();
+                return;
+            };
+            Some(value)
+        } else {
+            None
+        };
+        if elevate(token.as_deref()) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else {
+            self.notice = "Yönetici oturumu açılmadı. Seçimleriniz korundu.".into();
         }
     }
     fn save_ui(&mut self, ctx: &Context) {
@@ -359,6 +408,9 @@ impl App {
         self.notice = "Arayüz tercihleri diske kaydedilemedi.".into();
     }
     fn change(&mut self, i: usize) {
+        if (2..=7).contains(&i) {
+            self.states[i].scan_due = true;
+        }
         if i != 0 {
             self.overview.cancel();
         } else {
@@ -366,7 +418,7 @@ impl App {
         }
         if (matches!(
             self.page,
-            8 | 10..=17 | 19..=24 | 26..=28 | 31 | 33
+            2..=8 | 10..=17 | 19..=24 | 26..=28 | 31 | 33
         ) || self.after.is_some())
             && i != self.page
             && self
@@ -404,6 +456,7 @@ impl App {
             self.launch[i - 13].refresh = true;
         }
         self.security.refresh = i == 21;
+        self.frames.refresh = i == 18 && !cfg!(feature = "image");
         self.power.refresh = i == 20;
         self.tools.refresh = i == 30;
         self.driver_scan = i == 19 && self.settings.auto_drivers && !cfg!(feature = "image");
@@ -426,7 +479,7 @@ impl App {
         self.fallback = [None; 3];
         self.fallback_due = Instant::now();
         if i > 1 {
-            self.sensor = None;
+            self.suspended = true;
         }
         self.sensor_due = Instant::now();
     }
@@ -473,6 +526,23 @@ impl App {
             };
             self.states[i].input = path;
         }
+        if (2..=7).contains(&i)
+            && t.starts_with("apply ")
+            && t.contains("--yes")
+            && let Some(cat) = &self.cats[i]
+        {
+            match Choice::from_selection(i, cat, &self.states[i]) {
+                Err(e) => {
+                    self.states[i].result = Some(Err(e));
+                    return;
+                }
+                Ok(choice) if !self.admin && !choice.restricted.is_empty() => {
+                    self.access = Some(choice);
+                    return;
+                }
+                _ => {}
+            }
+        }
         let args = match self.states[i].command(i, t) {
             Ok(a) => a,
             Err(e) => {
@@ -480,6 +550,9 @@ impl App {
                 return;
             }
         };
+        self.dispatch(ctx, i, label, t, args)
+    }
+    fn dispatch(&mut self, ctx: &Context, i: usize, label: &str, t: &str, args: Vec<String>) {
         if args.iter().any(|x| x == "--yes") {
             let req = Request {
                 page: i,
@@ -487,7 +560,10 @@ impl App {
                 args,
                 preview: None,
             };
-            if let Some(a) = preview(&req.args) {
+            if let Some(mut a) = preview(&req.args) {
+                if (2..=7).contains(&i) && a[0] == "apply" {
+                    a.insert(1, "--review".into());
+                }
                 self.after = Some(req);
                 self.start(ctx, i, a, false)
             } else {
@@ -504,6 +580,15 @@ impl App {
         }
     }
     fn poll(&mut self, ctx: &Context) {
+        if self.page == 18 && self.frames.refresh && self.task.is_none() && self.pending.is_none() {
+            self.frames.refresh = false;
+            self.start(
+                ctx,
+                18,
+                vec!["frames".into(), "--json".into(), "--processes".into()],
+                false,
+            );
+        }
         if self.task.is_none() && self.page == 19 && self.pending.is_none() {
             if self.drivers.refresh {
                 self.drivers.refresh = false;
@@ -520,11 +605,20 @@ impl App {
             let i = *page;
             if job.write {
                 self.overview.invalidate();
+                if job.args.first().is_some_and(|a| a == "apps") {
+                    self.upgrades.invalidate();
+                    self.apps.refresh = true;
+                }
+                for state in &mut self.states[2..=7] {
+                    state.scan_due = true;
+                }
             }
             if job.args == ["measure", "--json"] {
                 r = r.and_then(|raw| self.states[i].readings.record(&raw));
             }
-            if i == 18 && job.args.get(1).is_some_and(|flag| flag == "--json") {
+            if job.args == ["frames", "--json", "--processes"] {
+                r = r.and_then(|raw| self.frames.load_targets(&raw));
+            } else if i == 18 && job.args.get(1).is_some_and(|flag| flag == "--json") {
                 r = r.and_then(|raw| self.frames.load(&raw));
             }
             if let Some(mut request) = self.after.take()
@@ -537,13 +631,15 @@ impl App {
                         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                     {
                         request.args.extend(["--snapshot".into(), key.to_string()]);
-                        request.preview = Some(
-                            summary
-                                .lines()
-                                .filter(|s| !s.starts_with("Önizleme özeti • "))
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        );
+                        let details = summary
+                            .lines()
+                            .filter(|s| !s.starts_with("Önizleme özeti • "))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        request.preview = Some(match request.preview.take() {
+                            Some(header) if i == 24 => format!("{header}\n\n{details}"),
+                            _ => details,
+                        });
                         self.pending = Some(request);
                     } else {
                         r = Err("Önizleme doğrulanamadı. İşlem başlatılmadı.".into());
@@ -579,7 +675,15 @@ impl App {
                 self.scans = Default::default();
             }
             self.states[i].last = job.args.join(" ");
-            if i == 30 && job.args.get(1).is_some_and(|s| s == "points") {
+            if (2..=7).contains(&i)
+                && job.args[0] == "audit"
+                && job.args.iter().any(|s| s == "--json")
+            {
+                if let Some(cat) = &self.cats[i] {
+                    self.states[i].receive_audit(cat, r);
+                }
+                ctx.request_repaint();
+            } else if i == 30 && job.args.get(1).is_some_and(|s| s == "points") {
                 #[cfg(feature = "image")]
                 if std::env::var_os("WINOPT_VISUAL_TEST").is_some()
                     && std::env::var_os("WINOPT_SAMPLE_POINTS").is_some()
@@ -644,7 +748,11 @@ impl App {
                 self.backups.receive(&job.args, r);
                 ctx.request_repaint()
             } else if i == 24 {
-                self.journals.receive(job.write, r);
+                if !job.write && job.args.first().is_some_and(|s| s == "revert") {
+                    self.journals.checked(r);
+                } else {
+                    self.journals.receive(job.write, r);
+                }
                 ctx.request_repaint()
             } else if i == 19 {
                 self.drivers.receive(&job.args, r);
@@ -658,19 +766,32 @@ impl App {
             }
         }
         if ctx.input(|i| i.viewport().minimized == Some(true)) || self.paused {
+            self.suspended = true;
             return;
         }
         if self.page < 2 {
+            if self.suspended {
+                self.suspended = false;
+                self.metrics.resume();
+                self.metrics.sample();
+                self.clock = Instant::now();
+                self.sensor_since = self.clock;
+                self.sensor_due = self.clock;
+                self.fallback_due = self.clock;
+                self.fallback = [None; 3];
+            }
             let interval = Duration::from_secs(if self.settings.slow { 3 } else { 1 });
             if self.clock.elapsed() >= interval {
                 self.clock = Instant::now();
                 self.metrics.sample();
             }
             ctx.request_repaint_after(interval.saturating_sub(self.clock.elapsed()));
-            if let Some(rx) = &self.sensor {
+            if let Some((started, rx)) = &self.sensor {
                 match rx.try_recv() {
+                    Ok(_) if *started < self.sensor_since => self.sensor = None,
                     Ok(sample) => {
                         self.fallback = sample;
+                        self.metrics.fallback(sample);
                         self.monitor_error.clear();
                         self.sensor = None;
                         self.fallback_due = Instant::now()
@@ -685,22 +806,26 @@ impl App {
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         self.sensor = None;
                         self.fallback = [None; 3];
+                        self.metrics.fallback(self.fallback);
                         self.monitor_error = "Sensör sorgusu tamamlanamadı.".into();
                         self.fallback_due = Instant::now() + Duration::from_secs(30);
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => (),
                 }
             }
-            if let Some(s) = self.gpu.read() {
+            if let Some(s) = self.gpu.read()
+                && s.requested >= self.sensor_since
+            {
                 let need_usage = s.usage.is_none();
-                let need_temp = s.gpu.is_none() || self.page == 1 && s.cpu.is_none();
+                let need_temp = s.gpu.is_none() || self.page == 1 && s.cpu.is_err();
+                self.metrics.cpu_hint = s.cpu.err();
                 if Instant::now() >= self.fallback_due
                     && self.sensor.is_none()
                     && (need_usage || need_temp)
                 {
                     let (tx, rx) = std::sync::mpsc::sync_channel(1);
                     let repaint = ctx.clone();
-                    self.sensor = Some(rx);
+                    self.sensor = Some((Instant::now(), rx));
                     std::thread::spawn(move || {
                         let [cpu, gpu] = if need_temp {
                             crate::sensor_sources::temperatures()
@@ -717,8 +842,8 @@ impl App {
                         }
                     });
                 }
-                self.metrics.load[2].add(s.usage.or(self.fallback[0]));
-                self.metrics.temp = [s.cpu.or(self.fallback[1]), s.gpu.or(self.fallback[2])];
+                self.metrics
+                    .sensors([s.usage, s.cpu.ok(), s.gpu], self.fallback);
             }
             if Instant::now() >= self.sensor_due {
                 self.gpu.request();
@@ -856,6 +981,7 @@ impl App {
                 if let Some((i, id)) = target {
                     if let Some(id) = id {
                         self.states[i].chosen_only = false;
+                        self.states[i].pending_only = false;
                         self.states[i].query = id.to_owned();
                     }
                     self.query.clear();
@@ -923,11 +1049,7 @@ impl App {
                     .add_enabled(self.task.is_none(), Button::new("Yönetici olarak aç"))
                     .clicked()
                 {
-                    if elevate() {
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                    } else {
-                        self.notice = "Yönetici oturumu açılmadı.".into()
-                    }
+                    self.reopen_admin(&ctx);
                 }
             });
         });
@@ -1238,6 +1360,7 @@ impl App {
                             }
                         }
                         page.selected.insert(id.to_owned());
+                        page.pending_only = false;
                         page.query = id.to_owned();
                         page.result = None;
                         self.open(7);
@@ -1508,12 +1631,16 @@ impl App {
                 self.start(ui.ctx(), i, args, false);
             }
             if let Some(review) = self.journals.draw(ui, p, self.admin, self.task.is_some()) {
-                self.pending = Some(Request {
+                let mut check = review.args.clone();
+                check.retain(|s| s != "--yes");
+                check.extend(["--dry-run".into(), "--snapshot".into(), "new".into()]);
+                self.after = Some(Request {
                     page: i,
                     label: "Kaydı incele".into(),
                     args: review.args,
                     preview: Some(review.preview),
                 });
+                self.start(ui.ctx(), i, check, false);
             }
             if self.journals.refresh && self.task.is_none() {
                 ui.ctx().request_repaint();
@@ -1615,36 +1742,36 @@ impl App {
                         self.paused = !self.paused;
                         self.monitor_error.clear();
                         self.net.suspend();
-                        self.sensor = None;
+                        self.suspended = true;
                         self.fallback = [None; 3];
                         self.fallback_due = Instant::now();
+                        ui.ctx().request_repaint();
+                    }
+                    if i == 1 {
+                        let (label, command) = page.actions[0];
+                        if ui
+                            .add_enabled_ui(self.task.is_none(), |ui| p.button(ui, label, true))
+                            .inner
+                            .clicked()
+                        {
+                            self.action(ui.ctx(), label, command);
+                        }
                     }
                 });
             }
         });
-        ui.colored_label(p.muted, page.hint);
+        if i != 1 {
+            ui.colored_label(p.muted, page.hint);
+        }
         ui.add_space(5.);
         if i == 1 {
-            self.metrics.draw(ui, p);
-            ui.label("En yüksek sensör sıcaklığı");
-            ui.horizontal(|ui| {
-                for (label, t) in ["CPU", "GPU"].iter().zip(self.metrics.temp) {
-                    ui.label(
-                        bold(
-                            format!(
-                                "{label}   {}",
-                                t.map_or("Veri yok".into(), |x| format!("{x:.1} °C"))
-                            ),
-                            17.,
-                        )
-                        .color(p.accent),
-                    );
-                }
-            });
-            if self.metrics.temp[0].is_none() {
-                ui.colored_label(p.muted,"CPU için desteklenen bir WMI sensörü veya uyumlu Intel işlemcide PawnIO ve yönetici erişimi gerekebilir.");
-            }
-            ui.colored_label(p.muted,"Grafikler son 60 örneği gösterir. GPU daha seyrek ölçülür. Kesintiler sıfır olarak kaydedilmez.");
+            self.metrics.monitor(
+                ui,
+                p,
+                self.paused,
+                self.settings.slow,
+                self.sensor.is_some(),
+            );
         }
         if i == 9 {
             self.net.controls(ui, p, &mut self.states[i].input);
@@ -1750,10 +1877,35 @@ impl App {
         }
         let cat = self.cats[i].is_some();
         if (2..=7).contains(&i) {
+            if self.states[i].scan_due
+                && self.task.is_none()
+                && self.pending.is_none()
+                && let Some(catalog) = &self.cats[i]
+            {
+                self.states[i].scan_due = false;
+                self.states[i].audit = None;
+                self.states[i].audit_error = None;
+                let mut args = vec![
+                    "audit".into(),
+                    "--catalog".into(),
+                    catalog["id"].as_str().unwrap_or_default().to_owned(),
+                    "--json".into(),
+                ];
+                if i == 4
+                    && let Some(path) = &self.states[i].game_exe
+                {
+                    args.extend(["--game-exe".into(), path.clone()]);
+                }
+                self.task = Some((i, Job::new(ui.ctx(), args, false)));
+            }
             ui.horizontal_wrapped(|ui| {
-                let mut point = !self.states[i].skip_point;
+                let mut point = self.admin && !self.states[i].skip_point;
                 if ui
-                    .checkbox(&mut point, "Geri yükleme noktası oluştur")
+                    .add_enabled(
+                        self.admin,
+                        Checkbox::new(&mut point, "Geri yükleme noktası oluştur"),
+                    )
+                    .on_disabled_hover_text("Geri yükleme noktası için yönetici izni gerekir.")
                     .changed()
                 {
                     self.states[i].skip_point = !point;
@@ -1762,6 +1914,9 @@ impl App {
                     &mut self.states[i].restart,
                     "Gerekirse Gezgin’i yeniden başlat",
                 );
+                if self.states[i].readings.show(ui, p, self.task.is_some()) {
+                    self.start(ui.ctx(), i, vec!["measure".into(), "--json".into()], false);
+                }
             });
         }
         if matches!(i, 11..=14) && !self.states[i].selected.is_empty() {
@@ -1782,21 +1937,60 @@ impl App {
             let ids = self.states[2..=7]
                 .iter()
                 .flat_map(|s| s.selected.iter().cloned())
+                .filter(|id| !id.starts_with("gaming.gpu."))
                 .collect();
             self.states[i].profile_toolbar(ui, &ids);
+        }
+        if i == 18 {
+            ui.label(bold("Canlı ölçüm", 15.).color(p.accent));
+            if let Some((label, args)) = ui
+                .add_enabled_ui(self.task.is_none(), |ui| self.frames.picker(ui, p))
+                .inner
+            {
+                self.pending = Some(Request {
+                    page: i,
+                    label,
+                    args,
+                    preview: None,
+                });
+            }
+            ui.add_space(6.);
+            ui.label(bold("CSV ve ölçüm geçmişi", 15.).color(p.muted));
         }
         if !cat && i != 9 {
             self.states[i].options(ui, i, p);
         }
-        if matches!(i, 2..=7) {
-            let busy = self.task.is_some();
-            if self.states[i].readings.show(ui, p, busy) {
-                self.start(ui.ctx(), i, vec!["measure".into(), "--json".into()], false);
-            }
-        }
         if matches!(i, 4 | 17 | 18 | 7..=9) {
             let mut target = None;
             ui.horizontal_wrapped(|ui| {
+                if i == 4
+                    && let Some(cat) = &mut self.cats[i]
+                {
+                    ui.add_enabled_ui(self.task.is_none(), |ui| {
+                        let selected = self.states[i].game_exe.is_some();
+                        if ui
+                            .button(if selected {
+                                "Oyunu değiştir"
+                            } else {
+                                "Oyun seç (.exe)"
+                            })
+                            .clicked()
+                            && let Some(path) = crate::panels::pick_exe()
+                        {
+                            self.states[i].select_game(cat, Some(path));
+                            ui.ctx().request_repaint();
+                        }
+                        if selected
+                            && ui
+                                .button("EXE seçimini temizle")
+                                .on_hover_text("Yalnızca bu ekrandaki dosya seçimini temizler")
+                                .clicked()
+                        {
+                            self.states[i].select_game(cat, None);
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                }
                 for idx in if matches!(i, 7..=9) {
                     [7, 8, 9]
                 } else {
@@ -1806,6 +2000,7 @@ impl App {
                         target = Some(idx);
                     }
                 }
+                self.inline_links(ui, i);
             });
             if let Some(idx) = target {
                 self.change(idx);
@@ -1816,6 +2011,9 @@ impl App {
         ui.add_enabled_ui(self.task.is_none(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for &(label, t) in page.actions {
+                    if i == 1 {
+                        continue;
+                    }
                     if cat && (t.starts_with("list ") || t == "apps presets") {
                         continue;
                     }
@@ -1824,7 +2022,12 @@ impl App {
                     } else {
                         t == page.actions[0].1
                     };
-                    if p.button(ui, label, primary)
+                    let enabled = !(2..=7).contains(&i)
+                        || !t.starts_with("apply ")
+                        || (self.states[i].audit.is_some() && !self.states[i].selected.is_empty());
+                    if ui
+                        .add_enabled_ui(enabled, |ui| p.button(ui, label, primary))
+                        .inner
                         .on_hover_text(format!("winopt {t}"))
                         .clicked()
                     {
@@ -1836,7 +2039,9 @@ impl App {
         if let Some((label, t)) = action {
             self.action(ui.ctx(), label, t)
         }
-        self.links(ui, i);
+        if !matches!(i, 4 | 17 | 18 | 7..=9) {
+            self.links(ui, i);
+        }
         if i == 18
             && let Some((path, body)) = self.frames.draw(ui, p, self.task.is_none())
         {
@@ -1854,6 +2059,9 @@ impl App {
         }
     }
     fn links(&mut self, ui: &mut Ui, i: usize) {
+        ui.horizontal_wrapped(|ui| self.inline_links(ui, i));
+    }
+    fn inline_links(&mut self, ui: &mut Ui, i: usize) {
         let links: &[(&str, &str)] = match i {
             4 | 17 | 18 => &[
                 ("Grafik tercihleri", "ms-settings:display-advancedgraphics"),
@@ -1879,31 +2087,75 @@ impl App {
             31 => &[("Windows yüklü uygulamalar", "ms-settings:appsfeatures")],
             _ => &[],
         };
-        if links.is_empty() {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            for (label, url) in links {
-                if ui.link(*label).clicked() {
-                    let url = url.encode_utf16().chain([0]).collect::<Vec<_>>();
-                    if unsafe {
-                        ShellExecuteW(
-                            std::ptr::null_mut(),
-                            windows_sys::w!("open"),
-                            url.as_ptr(),
-                            std::ptr::null(),
-                            std::ptr::null(),
-                            1,
-                        ) as usize
-                    } <= 32
-                    {
-                        self.notice = "Windows bu bağlantıyı açamadı.".into();
-                    }
+        for (label, url) in links {
+            if ui.link(*label).clicked() {
+                let url = url.encode_utf16().chain([0]).collect::<Vec<_>>();
+                if unsafe {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        windows_sys::w!("open"),
+                        url.as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        1,
+                    ) as usize
+                } <= 32
+                {
+                    self.notice = "Windows bu bağlantıyı açamadı.".into();
                 }
             }
+        }
+    }
+    fn access_dialog(&mut self, ctx: &Context, p: Palette) {
+        let Some(choice) = &self.access else { return };
+        let mut admin = false;
+        let mut local = false;
+        let mut cancel = false;
+        let modal=Modal::new(Id::new("catalog-access")).show(ctx,|ui|{
+            ui.set_width(510.);
+            ui.label(bold("Yönetici izni gerekiyor",21.));
+            ui.label("Aşağıdaki ayarlar sistem genelinde değişiklik yapar. Yönetici olarak açarsanız seçimler yeniden denetlenir.");
+            ScrollArea::vertical().max_height(215.).show(ui,|ui|{
+                for title in &choice.restricted {ui.colored_label(p.warn,format!("• {title}"));}
+            });
+            if !choice.local.is_empty() {
+                ui.label(format!("Bu oturumda {} ayarı ayrı önizleyebilirsiniz. Diğerleri seçili kalır.",choice.local.len()));
+            }
+            ui.separator();
+            ui.horizontal_wrapped(|ui|{
+                cancel=p.button(ui,"Vazgeç",false).clicked();
+                if !choice.local.is_empty() {
+                    local=p.button(ui,"Diğerlerini önizle",false).clicked();
+                }
+                admin=p.button(ui,"Yönetici olarak aç",true).clicked();
+            });
         });
+        if admin || local || cancel || modal.should_close() {
+            let Some(choice) = self.access.take() else {
+                return;
+            };
+            let i = choice.page;
+            if self.task.is_some() || self.page != i {
+                return;
+            }
+            if admin {
+                self.reopen_admin(ctx)
+            } else if local {
+                let template = PAGES[i].actions[3].1;
+                match self.states[i].command_with_ids(i, template, choice.local) {
+                    Ok(args) => {
+                        self.dispatch(ctx, i, "Kullanıcı ayarlarını uygula", template, args)
+                    }
+                    Err(e) => self.states[i].result = Some(Err(e)),
+                }
+            }
+        }
     }
     fn confirm(&mut self, ctx: &Context, p: Palette) {
+        if self.access.is_some() {
+            self.access_dialog(ctx, p);
+            return;
+        }
         let Some(r) = &self.pending else { return };
         let mut approve = false;
         let mut cancel = false;
@@ -1918,15 +2170,18 @@ impl App {
             17 if r.args[1]=="--save"=>"Profil kaydedilecek. İzleme başlatılana kadar sistem ayarları değişmez.",
             17 if r.args[1]=="--forget"=>"Yalnızca kayıtlı profil silinecek. Oyun dosyaları korunur.",
             17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
-            18=>"İlk kayıtta doğrulanmış PresentMon indirilir.",
+            18=>"İlk ölçümde PresentMon GitHub’dan indirilir ve SHA-256 ile doğrulanır. Performans günlüğü veya yönetici izni gerekebilir.",
             19 if r.args[1]=="--install"=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
             29 if r.args.iter().any(|v|v=="--yes")=>"Windows dosyaları değişebilir. İnternet bağlantısı ve yeniden başlatma gerekebilir.",
             25 if r.args[1]=="update-open"=>"Doğrulanan sürüm ayrı pencerede açılacak. Komut kaydınız değişmez.",
             25 if r.args[1]=="update-install"=>"Seçilen Rust sürümü ayrı bir klasörde hazırlanacak.",
             _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
         });
+        if let Some(warning)=r.preview.as_deref().and_then(|s|s.lines().find(|line|line.starts_with(crate::tweak_report::ADAPTER_WARNING))){
+            ui.label(bold(warning,15.).color(p.warn));
+        }
         ScrollArea::vertical().max_height(290.).show(ui,|ui|{
-            if r.page!=16{
+            if !matches!(r.page,16|18){
                 let shown=r.args.iter().take_while(|v|!matches!(v.as_str(),"--expected"|"--snapshot")).map(|v|if v.contains(' '){format!("\"{v}\"")}else{v.clone()}).collect::<Vec<_>>().join(" ");
                 ui.label(format!("winopt {shown}"));
             }
@@ -1962,12 +2217,40 @@ impl eframe::App for App {
             self.notice = "İşlem sürüyor. Tamamlandıktan sonra kapatabilirsiniz.".into();
         }
         #[cfg(feature = "image")]
-        if let Some((page, light)) =
-            crate::visual_test::step(ctx, self.files.ready(), self.overview.ready())
-        {
+        if let Some((page, light)) = crate::visual_test::step(
+            ctx,
+            self.files.ready(),
+            self.overview.ready(),
+            self.states[self.page].audit.as_ref().map(|_| self.page),
+        ) {
+            if page == 6
+                && self.page == page
+                && self.access.is_none()
+                && std::env::var_os("WINOPT_TEST_ACCESS").is_some()
+                && let Some(rows) = &self.states[page].audit
+                && let Some(cat) = &self.cats[page]
+            {
+                let ids = rows
+                    .iter()
+                    .filter(|(_, row)| row.pending())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                self.states[page].selected = ids;
+                self.access = Choice::from_selection(page, cat, &self.states[page]).ok();
+            }
             if self.page != page {
                 self.change(page);
+                if page == 11 && std::env::var_os("WINOPT_TEST_APP_HISTORY").is_some() {
+                    self.upgrades.history_sample();
+                }
                 #[cfg(feature = "image")]
+                if page == 4
+                    && std::env::var_os("WINOPT_TEST_GAME_EXE").is_some()
+                    && let Some(cat) = &mut self.cats[4]
+                    && let Ok(path) = std::env::current_exe()
+                {
+                    self.states[4].select_game(cat, Some(path.to_string_lossy().into_owned()));
+                }
                 if page == 26 && std::env::var_os("WINOPT_TEST_ADVICE").is_some() {
                     self.start(
                         ctx,
@@ -2030,10 +2313,25 @@ impl eframe::App for App {
         let p = Palette::get(self.settings.light);
         self.sidebar(ctx, p);
         if self.pending.is_none()
+            && self.access.is_none()
             && let Some(path) =
                 ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
-            if self.page == 15 {
+            if self.page == 4 {
+                if self.task.is_none()
+                    && let Some(cat) = &mut self.cats[4]
+                {
+                    if path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+                        && let Some(exe) = path.to_str()
+                    {
+                        self.states[4].select_game(cat, Some(exe.into()));
+                    } else {
+                        self.notice = "Oyunun .exe dosyasını bırakın.".into();
+                    }
+                }
+            } else if self.page == 15 {
                 if self.task.is_none() {
                     self.files.drop_path(&path);
                 }
@@ -2060,7 +2358,7 @@ impl eframe::App for App {
         self.confirm(ctx, p);
     }
 }
-pub fn run() {
+pub fn run(resume: Option<String>) {
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([1180., 800.])
         .with_min_inner_size([960., 610.])
@@ -2071,9 +2369,7 @@ pub fn run() {
     {
         viewport = viewport.with_inner_size([960., 610.]);
     }
-    if let Ok(icon) =
-        eframe::icon_data::from_png_bytes(include_bytes!("../../src/WinOpt.App/Assets/WinOpt.png"))
-    {
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/WinOpt.png")) {
         viewport = viewport.with_icon(icon)
     }
     let options = eframe::NativeOptions {
@@ -2084,7 +2380,7 @@ pub fn run() {
     if let Err(e) = eframe::run_native(
         "WinOpt",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
+        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, resume)))),
     ) {
         let msg=format!("Arayüz başlatılamadı. Grafik sürücüsünü kontrol edin. Komut satırı için winopt-cli.exe kullanılabilir.\n{e}\0").encode_utf16().collect::<Vec<_>>();
         unsafe {
@@ -2189,6 +2485,7 @@ mod tests {
         for command in [
             "apps upgrade --json",
             "apps history",
+            "apps history --json",
             "apps upgrade --json --include-unknown",
         ] {
             assert!(preview(&crate::pages::arguments(command, "").unwrap()).is_none());

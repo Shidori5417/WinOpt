@@ -6,6 +6,8 @@ mod app_view;
 mod backup_report;
 mod backup_view;
 mod baseline;
+mod catalog_path;
+mod catalog_session;
 mod chart;
 mod cleanup_report;
 mod cleanup_view;
@@ -23,6 +25,7 @@ mod file_report;
 mod file_view;
 mod frame_view;
 mod gpu;
+mod gpu_counter;
 mod hardware_view;
 mod health_report;
 mod health_view;
@@ -54,6 +57,7 @@ mod theme;
 mod thermals;
 mod traffic_view;
 mod transfer_view;
+mod tweak_report;
 mod upgrade_report;
 mod upgrade_view;
 mod version;
@@ -63,7 +67,9 @@ mod visual_test;
 mod wmi;
 use std::process::Command;
 fn main() {
-    if std::env::args_os().len() > 1 {
+    let mut args = std::env::args_os().skip(1);
+    let resume = args.next().is_some_and(|a| a == catalog_session::FLAG);
+    if !resume && std::env::args_os().len() > 1 {
         // Pipe users and the portable launcher can also invoke the console binary directly.
         unsafe {
             windows_sys::Win32::System::Console::AttachConsole(u32::MAX);
@@ -75,6 +81,14 @@ fn main() {
         });
         std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
     }
-    desktop::run();
+    let token = if resume {
+        match (args.next().and_then(|s| s.into_string().ok()), args.next()) {
+            (Some(value), None) => Some(value),
+            _ => std::process::exit(2),
+        }
+    } else {
+        None
+    };
+    desktop::run(token);
     jobs::finish_overview();
 }

@@ -12,6 +12,9 @@ path = "src/main.rs"
 name = "winopt-cli"
 path = "src/cli.rs"
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dependencies]
 windows = {version="0.62.2",default-features=false,features=[
  "std","Win32_System_Com_StructuredStorage","Win32_System_Ole","Win32_System_Variant",

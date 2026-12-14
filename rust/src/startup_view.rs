@@ -24,6 +24,7 @@ fn modes(service: bool) -> &'static [(&'static str, &'static str)] {
     if service {
         &[
             ("Otomatik", "--auto"),
+            ("Otomatik (gecikmeli)", "--delayed-auto"),
             ("Elle", "--manual"),
             ("Devre dışı", "--disable"),
         ]
@@ -96,9 +97,19 @@ impl Launch {
                     && (self.group.is_empty() || r.group == self.group)
                     && (self.state.is_empty() || r.mode == self.state || r.status == self.state)
                     && (q.is_empty()
-                        || [&r.title, &r.name, &r.note, &r.command]
-                            .iter()
-                            .any(|s| fold(s).contains(&q))))
+                        || [
+                            &r.title,
+                            &r.name,
+                            &r.note,
+                            &r.command,
+                            &r.group,
+                            &r.mode,
+                            &r.status,
+                            &r.required,
+                            &r.dependents,
+                        ]
+                        .iter()
+                        .any(|s| fold(s).contains(&q))))
                 .then_some(i)
             })
             .collect();
@@ -363,6 +374,17 @@ mod tests {
             v.command(true).unwrap(),
             ["services", "--auto", "A", "--yes"]
         );
+        v.target = Some(1);
+        v.rows[1].mode = "Otomatik (gecikmeli)".into();
+        assert_eq!(
+            v.command(true).unwrap(),
+            ["services", "--delayed-auto", "A", "--yes"]
+        );
+        assert!(
+            !modes(false)
+                .iter()
+                .any(|(_, flag)| *flag == "--delayed-auto")
+        );
         v.selected.insert(2);
         assert!(v.command(true).is_none());
         v.state = "Elle".into();
@@ -376,5 +398,12 @@ mod tests {
         v.state = "Çalışıyor".into();
         v.filter();
         assert_eq!(v.visible, [0, 1]);
+        v.search = "GECİKMELİ".into();
+        v.filter();
+        assert_eq!(v.visible, [1]);
+        v.rows[0].required = "RpcSs".into();
+        v.search = "rpcss".into();
+        v.filter();
+        assert_eq!(v.visible, [0]);
     }
 }

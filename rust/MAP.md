@@ -1,5 +1,7 @@
 # WinOpt • Rust geliştirme sürümü
 
+Yönetici izni gereken ve gerekmeyen ayarları birlikte seçtiğinizde **Diğerlerini önizle** ile yalnızca mevcut oturumda uygulanabilecek değişiklikleri inceleyebilirsiniz. **Yönetici olarak aç** seçeneği yalnızca açık kataloğun seçimlerini ve varsa seçilen oyun yolunu taşır. Yeni pencere ayarları tekrar tarar ve uygulamadan önce yeniden onay ister. Güç planını diğer ayarlardan ayrı uygulayın.
+
 ZIP dosyasını bir klasöre çıkarın ve **winopt.exe** dosyasını açın. Yanındaki **winopt-cli.exe**, kataloglar ve lisans klasörü aynı yerde kalmalı. Rust arayüzü ve komut motoru C# uygulaması, .NET 10 veya PowerShell başlatmadan çalışır. Bazı işlemler Windows'un yerleşik araçlarını kullanır. Uygulama kurulumu için WinGet gerekir.
 
 **Ctrl + K** ile ekran adı, işlem, ayar başlığı veya ayar kimliği arayın. Örneğin `telemetry.tasks.off` yazıp Enter tuşuna basarak Gizlilik ekranındaki ilgili ayarı açabilirsiniz. Arama yalnızca listeyi filtreler. Önceki seçimlerinizi korur ve ayarı uygulamaz. Yıldız düğmesi açık ekranı favorilere ekler.
@@ -8,7 +10,9 @@ ZIP dosyasını bir klasöre çıkarın ve **winopt.exe** dosyasını açın. Ya
 
 ## Windows x64 üzerinde derleme
 
-Kararlı Rust ve Windows derleme araçlarını kullanın. MSVC hedefi için Visual Studio C++ araçları, GNU hedefi için MinGW-w64 binutils (`as.exe` ve `dlltool.exe`) PATH üzerinde bulunmalıdır. Depo kökünde çalıştırın.
+Kaynak koddan derlemek için `rust/` ve `catalogs/` klasörleri yeterlidir. Paketleme için `scripts/Publish-Rust.ps1` dosyasını da alın. C# kaynakları, çözüm dosyası ve .NET SDK gerekmez.
+
+Kararlı Rust ve Windows derleme araçlarını kullanın. MSVC hedefi için Visual Studio C++ araçları ve Windows SDK, GNU hedefi için MinGW-w64 binutils (`as.exe`, `dlltool.exe` ve `windres.exe`) PATH üzerinde bulunmalıdır. Depo kökünde çalıştırın.
 
 ```powershell
 cargo build --manifest-path rust/Cargo.toml --locked --bins
@@ -18,6 +22,10 @@ cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnin
 ```
 
 Paketleme betiği iki programı, katalogları, simgeyi, komut dosyasını ve PawnIO modülünün lisansı ile kaynak kodunu yeni bir klasöre yazar. ZIP ve SHA-256 dosyaları `artifacts` altında oluşturulur. Yerel başlatıcı önce Release, ardından Debug derlemesini seçer.
+
+MinGW uzun bir dosya yolu nedeniyle `dlltool` hatası verirse `.\scripts\Publish-Rust.ps1 -TargetDir C:\WinOptBuild` komutuyla yazabildiğiniz kısa bir derleme yolu seçin. Bu seçenek yalnızca Cargo çıktılarını taşır. Uygulamayı `artifacts` içindeki yeni `WinOpt` klasöründen açın.
+
+Windows dosya özelliklerinde iki uygulamanın da ürün adı **WinOpt Rust** olarak görünür. Dosya açıklamaları **WinOpt Desktop** ve **WinOpt CLI** şeklindedir. Sürüm numarası `Cargo.toml` dosyasından alınır. Kataloglar taşınabilir pakette programın yanındaki `catalogs` klasöründen okunur. Geliştirme sırasında `rust\target\debug` ve `rust\target\release` altındaki programlar depo kökündeki katalogları da bulur.
 
 ## Genel bakış
 
@@ -39,9 +47,21 @@ Aşağıdaki komutları ZIP’i çıkardığınız klasörde veya kaynak kodunu 
 .\winopt.cmd revert --journal "C:\ProgramData\WinOpt\journals\örnek.json" --dry-run
 ```
 
-Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerleri inceleyin. **Uygula** seçeneği onay ister. Yalnızca güvendiğiniz katalog ve geri alma kayıtlarını kullanın. Disk temizliği ile paket kaldırma işlemleri geri alma günlüğüne dahil değildir. Dosyalar önizleme sonrasında değişirse arayüz temizliği durdurur.
+Eski komut dosyalarındaki seçenek sırası da desteklenir. Örneğin `winopt --only theme.light --dry-run apply` yalnızca önizleme yapar. Debloat taramasında birden çok `--only` filtresi birleştirilir.
+
+Terminalde WinGet kuyruğunu durdurmak için **Ctrl+C** kullanın. WinOpt kalan paketleri başlatmaz ve tamamlanan paketleri yeniden denetler. Devam eden kurulumun sonucu WinGet’e bağlıdır. İkinci Ctrl+C işlemi hemen sonlandırabilir. Arayüzde **Durdur** seçeneği mevcut paketin bitmesini bekler.
+
+Bir ayar kataloğu açıldığında WinOpt her kartın durumunu arka planda denetler. **Eksikler** yalnızca uygulanmamış ve kısmen uygulanmış ayarları gösterir. **Varsayılanları seç** arama filtresinden bağımsız olarak tüm katalogdaki eksik varsayılanları seçer. Desteklenmeyen ve okunamayan kartlar seçime kapalıdır. **Durumu tara** kartları yeniler. **Ayrıntılar** adım düzeyindeki mevcut değerleri gösterir.
+
+Kart verilerini komut satırında almak için `winopt audit --catalog gaming --json` kullanın. Her ayar için toplam ve uygulanmış adım sayıları, eksik adımların yönetici izni gerektirip gerektirmediği ve varsa okuma hatası döner. Genel bakıştaki grup sayısından farklı olarak her seçenek ayrı sayılır.
+
+**Önizle** ile değişecek değerleri inceleyin. **Uygula** seçeneği onay ister. Yalnızca güvendiğiniz katalog ve geri alma kayıtlarını kullanın. Disk temizliği ile paket kaldırma işlemleri geri alma günlüğüne dahil değildir. Dosyalar önizleme sonrasında değişirse arayüz temizliği durdurur.
 
 ## Kapsam
+
+**Güncellemeler → WinGet geçmişi** ekranında paket adı veya kimliğiyle arama yapabilirsiniz. **Dikkat gerektirenler** filtresi başarısız, doğrulanamayan, iptal edilen ve ek işlem gerektiren sonuçları gösterir. İşlem sonrasında kurulu paketler okunamazsa sonuç doğrulanamadı olarak kaydedilir.
+
+`winopt apps history --json` kullanıcı ve sistem günlüklerinin her birinden son 2 MiB veriyi okur, aynı işleme ait doğrulama kayıtlarını birleştirir ve en yeni 250 sonucu gösterir. `limited` alanı bu sınırların devreye girdiğini, `skipped` okunamayan satır sayısını belirtir. Tüm kayıtları ayrı satırlar halinde görmek için `winopt apps history` kullanın.
 
 | Alan | Rust sürümündeki durum |
 | --- | --- |
@@ -55,9 +75,15 @@ Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerl
 
 ## Rust arayüzünde kullanım
 
+**Ağ ayarları** ekranında Ethernet güç tasarrufu veya kesme yumuşatma değişirse önizleme etkilenen kartları gösterir. Onaydan sonra WinOpt, doğrulanan değişikliklerin ait olduğu her fiziksel kartı bir kez yeniden başlatmayı dener. Geri almada da aynı kural geçerlidir. Bu sırada internet, VPN veya uzak masaüstü bağlantısı kesilebilir. Kimliği belirsiz, sanal, gizli ya da devre dışı kartlar yeniden başlatılmaz. Etkinleşme doğrulanamazsa bilgisayarı yeniden başlatmanız önerilir.
+
+Yalnızca DNS sunucularını değiştirmek kartı yeniden başlatmaz. Salt okunur önizleme için `winopt apply --catalog ag --only nic.powersaving.off,nic.interruptmoderation.off --dry-run` kullanın.
+
 **DNS testi** 1–10 tur çalışır. Ping ölçümünü ve geçmişe kaydetmeyi ayrı ayrı kapatabilirsiniz. Yanıt süreleri milisaniye cinsindendir. **İlk tur** ilk turun medyanını, **P90** yanıtların yüzde 90’ının altında kaldığı süreyi gösterir. Üç denemede hiç yanıt alınmayan sunucu atlanır. **Ağ ayarlarında seç** yalnızca ilgili sağlayıcıyı işaretler. Uygulama için ayrıca onay gerekir.
 
-Geçmişteki son 20 ölçümden birini seçtiğinizde, koşullar uygunsa bir önceki kayda göre medyan farkını görürsünüz. Özel DNS adresleri ve ping hedefleri geçmişe yazılmaz. `bench --history --json` kayıtları okur. `bench --rounds 1 --json` canlı sonucu üretir ve `--save` eklenmedikçe kaydetmez. Canlı çıktı IP adresleri içerir.
+WinOpt aynı alan adını en fazla sekiz sunucuda eşzamanlı ölçer. Her sunucunun ayrı zamanlayıcısı ve iki saniyelik yanıt süresi vardır. VPN veya aracı DNS yanıtı algılandığında hız önerisi gösterilmez. Diğer durumlarda yeşil işaret, hata oranı yüzde 10'un altında olan en hızlı sunucuyu gösterir.
+
+Geçmişteki son 20 ölçümden birini seçtiğinizde, koşullar uygunsa bir önceki kayda göre medyan farkını görürsünüz. Özel DNS adresleri, VPN bağdaştırıcı adları ve ping hedefleri geçmişe yazılmaz. `bench --history --json` kayıtları okur. `bench --rounds 1 --json` canlı sonucu üretir ve `--save` eklenmedikçe kaydetmez. Canlı çıktı IP adreslerini ve algılanan VPN bağdaştırıcı adlarını içerir.
 
 **Test merkezi** dört grupta 16 ölçüm sunar. Karşılaştırma bölümünde aynı yükle önce ve sonra birer ölçüm alın. Her ölçüm yaklaşık 15 saniye sürer. Son 20 kayıt aynı hesaptaki `WinOpt/measurements.json` dosyasında tutulur. Son kaydı daha eski bir kayıtla karşılaştırmak için ilgili satırı seçin. Bellek kapasitesi değişirse karşılaştırma yapılmaz. `lab history --json` geçmişi okur, `lab baseline --json` yeni ölçümü ekler.
 
@@ -89,16 +115,21 @@ Komut satırında aynı veriyi almak için `winopt-cli.exe health --json --days 
 - **Profiller** ekranında hazır bir seçimle başlayın veya altı katalogdaki 106 ayardan kendi listenizi oluşturun. JSON açmak ayarları uygulamaz. Kayıt düğmesi ekrandaki seçimi dışa aktarır.
 - **Ayar ekranlarında** ilk ölçümü kaydedin ve benzer iş yükünde tekrar ölçün. CPU farkı yüzde puanı, bellek farkı MiB olarak görünür. Ölçümler yalnızca o ekranın açık uygulama oturumunda saklanır.
 - **Ağ trafiği** Windows bağdaştırıcı sayaçlarını arka planda okur. İndirme ve yükleme grafikleri aynı ölçeği kullanır. Bağdaştırıcı değişirse önceki hızlar ve toplamlar sıfırlanır. Duraklatılan süre toplama dahil edilmez. **Bağdaştırıcı bilgileri** bölümünde IP, ağ geçidi ve DNS adresleri görünür. **Kaydet** bu bilgileri kullanıcı klasörüne JSON olarak yazar. Bu dosya ağınıza özel adresler içerir.
-- **Servisler** ekranındaki **Tümü** seçeneği Windows hizmetlerini, başlangıç türlerini ve bağımlılıklarını listeler. Değişiklikler yalnızca **Düzenlenebilir** listesindeki hizmetlerle sınırlıdır.
+- **Servisler** ekranında ad, durum, başlangıç türü veya bağımlılık arayın. Düzenlenebilir hizmetlerde **Otomatik**, **Otomatik (gecikmeli)**, **Elle** veya **Devre dışı** seçeneklerinden birini seçip önizleyin. Hedef türdeki kayıtlar değişiklik listesinden çıkarılır. Örneğin `winopt services --delayed-auto Spooler --dry-run` yazdırma hizmetinin gecikmeli başlangıç önizlemesini gösterir. Bu seçenek başlangıç uygulamalarına uygulanmaz.
 - **Donanım** açıldığında Windows, işlemci, ekran kartı, bellek, anakart, BIOS, disk ve ağ kartı bilgilerini okur. **Özeti kopyala** yalnızca okunabilen satırları panoya gönderir. Yenileme başarısız olduğunda önceki sonuç ve tarama saati korunur. `hardware --json` her satır için kategori, değerler ve okuma durumunu döndürür.
+- **Oyun ayarları** ekranına yerel bir `.exe` dosyası bırakın veya **Oyun seç** düğmesini kullanın. Windows seçsin, Güç tasarrufu ve Yüksek performans seçeneklerinden birini diğer oyun ayarlarıyla birlikte önizleyebilirsiniz. Dosyayı değiştirmek önceki GPU seçimini temizler. Oyuna özel seçim genel profillere aktarılmaz. Dosyanın tam yolunu görmek için adının üzerinde bekleyin.
+- `winopt audit --catalog gaming --game-exe "C:\Oyunlar\Oyun.exe" --json` dört genel ayarı ve üç GPU tercihini denetler. `winopt apply --catalog gaming --game-exe "C:\Oyunlar\Oyun.exe" --only gaming.mode.on,gaming.gpu.2 --dry-run --snapshot new` birleşik önizleme üretir. Önizleme özeti seçilen yolu, dosya boyutunu, oluşturma ve son yazma zamanlarını ve mevcut grafik tercihini kapsar. Dosya içeriği taranmaz, oyun başlatılmaz.
 - **Oyun kitaplığı** Steam, Epic Games ve Xbox oyunlarını kayıtlı profillerle birleştirir. Oyun, mağaza veya dosya arayabilir, `.exe` seçebilir ve GPU tercihini önizleyebilirsiniz. Profil kaydetmek izlemeyi başlatmaz. `games --json` aynı listeyi ve varsa profil okuma hatasını döndürür.
-- **Kare süreleri** ekranında bir CSV açın veya geçmişten bir kayıt seçin. Aynı oyuna ait bir referans seçerek FPS, %1 düşük FPS ve P99 değerlerini karşılaştırın. Grafikte her bölüm en uzun kareyi gösterir.
+- **Kare süreleri** ekranında açık pencerelerden oyunu seçip **30 sn ölç** düğmesine basın. İlk canlı ölçümde PresentMon indirilir ve SHA-256 ile doğrulanır. Oyun yeniden başladıysa listeyi yenileyip tekrar seçin. İşlem numarası aynı kalsa da başlangıç zamanı değişen hedef ölçülmez. Komut satırında `frames --json --processes` ile alınan `pid` ve `started` değerlerini `frames --capture PID --started FILETIME --yes` komutuna verin. Başlangıç zamanı Windows FILETIME değeridir ve tam sayı olarak korunmalıdır.
+- CSV inceleme ve geçmişten karşılaştırma için oyun seçmeniz gerekmez. Aynı oyuna ait bir referans seçerek FPS, %1 düşük FPS ve P99 değerlerini karşılaştırın. Grafikte her bölüm en uzun kareyi gösterir.
 - **Depolama** ekranında klasör seçip alan haritasını açın. Klasör kutusuna tıklayarak içeriğine inin. Harita dosya boyutlarını gösterir, dosya silmez.
 - **Büyük dosyalar** ad ve kategori filtrelerini, beş sıralama seçeneğini ve 200 kayıtlık sayfaları destekler. **Kopyalar** aynı boyuttaki dosyaları SHA-256 ile karşılaştırır. Yolda arama bütün grubu getirir. Korunacak kopyayı seçip TXT inceleme listesi hazırlayabilir veya filtrelenmiş grupları CSV olarak kaydedebilirsiniz. Bu işlemler dosya silmez. Komut satırında `storage --large KLASÖR --json` ve `storage --duplicates KLASÖR --json` aynı tarama verilerini döndürür.
 
 ## Bilinen farklar ve açık kontroller
 
 - Canlı izleme sensörleri aynı Rust işlemi içinde arka planda okunur. Donanım, pil, sürücüler, güvenlik, yüklü güncellemeler ve disk raporları doğrudan Windows API'lerini veya WMI'ı kullanır. Güç ve TRIM sorguları Windows'un `powercfg.exe` ve `fsutil.exe` araçlarını çağırır. Erişim izni olmayan bölümler ayrı bildirilir.
+- Canlı izlemede CPU ve RAM yaklaşık 1 saniyede, GPU ve sıcaklıklar 2 saniyede güncellenir. Düşük güç modunda aralıklar 3 ve 6 saniyedir. Son 60 örneğin geçerli sıcaklıkları için en düşük ve en yüksek değerler gösterilir. Duraklatma veya simge durumuna küçültme sonrası ilk CPU ölçümü yeni bir başlangıç değeri alır. Önceki oturumdan geciken yanıtlar yok sayılır.
+- `monitor` ve `sensor-data` komutları GPU yükü için en fazla 3 saniye bekler. Yük sayacı gecikirse sıcaklıklar yine raporlanabilir. PawnIO erişimi reddedilirse neden gösterilir. WinOpt bu işlem için kendi kendine yetki yükseltmez.
 - Başlangıç ekranı kullanıcı ve makine Run anahtarlarını, 32 bit makine kayıtlarını ve iki başlangıç klasörünü tarar. Makine kayıtları ve birden çok kullanıcı girdisiyle eşleşen adlar yalnızca görüntülenir.
 - Debloat ve yüklü uygulama ekranları geçerli kullanıcının Appx paketlerini WinRT üzerinden okur. Kaldırma öncesinde paket ailesi, tam ad, sürüm ve kaldırma izni yeniden denetlenir. Windows'un kaldırma engeli listesine erişilemiyorsa kaldırma kapalı kalır. Bu sorguda kullanılan `appxalluserstore.dll` işlevi Windows sürümüne bağlıdır.
 - Debloat ekranı `debloat --json` ile kurulu katalog paketlerini, `debloat --history --json` ile mevcut geçmişi okur. Hazır profil yalnızca seçim hazırlar. Filtre dışında kalan seçimler sayılır ve önizlemeye dahil edilir. Kuyruğu durdurmak çalışan paketin tamamlanmasını bekler.
@@ -116,6 +147,8 @@ Komut satırında aynı veriyi almak için `winopt-cli.exe health --json --days 
 
 ## Doğrulama
 
+`cargo test --manifest-path rust/Cargo.toml --test journal_cycle` komutu geçici bir katalog ve yalnızca teste ait yeni bir `HKCU\Software\WinOpt-Journal-Test-*` anahtarıyla gerçek yazma ve geri alma işlemlerini sınar. Testler aynı anahtardaki birden çok değeri, eski onayın reddedilmesini, kesintiyi ve sonradan değişen değerlerin korunmasını kapsar. Test sonunda anahtar ve geçici günlükler temizlenir.
+
 Pil ve güç ekranı `battery --json` ile etkin planı ve altı ayarın priz ve pil değerlerini ayrı okur. Pil takılı değilken de planda saklanan pil değerleri gösterilir. Uyku ve güç raporları açıldığında `lab power --json` beş ayrı Windows sorgusu çalıştırır. Yetki hataları ilgili sorguda gösterilir.
 
 Katalog ve profil seçimleri için Rust arayüzü önizlemede `--snapshot new` kullanır. Onaylanan komut, ayar tanımlarından, çözümlenmiş hedeflerden, değişecek değerlerin önceki durumundan ve varsa etkin güç planından üretilen SHA-256 özetini yeniden kontrol eder. Eski komutlar bu seçenek olmadan da çalışır.
@@ -126,9 +159,26 @@ Windows onarımı ekranı üç denetim ve iki onarım için aynı sabit DISM ve 
 
 Ayar yedekleri ekranı `profiles backups --json` ile eski ve yeni yedekleri listeler. `profiles diff DOSYA --json` farkları ve karşılaştırma özetini verir. Geri yüklemede `profiles restore DOSYA --expected ÖZET --yes` yedek veya mevcut ayarlar değişmişse işlemi durdurur. Değişiklik varsa yazmadan önce otomatik yedek oluşturulur. Yalnızca katalogdaki kullanıcı kayıt defteri değerleri kapsanır.
 
+Karşılaştırma ve onay ekranları, değişen ayarlara göre fare yenilemesini, yeni oturum veya yeniden başlatma gereksinimini gösterir. JSON çıktısındaki `notices` alanı aynı bilgiyi taşır. WinOpt yinelenen ayar adlarını ve yazıldıktan sonra aynı biçimde okunamayacak değerleri ilk yazmadan önce reddeder. Geri yükleme sonrasında yalnızca doğrulanan değişiklikler için Windows'a bildirim gönderilir. Gezgin otomatik olarak kapatılmaz.
+
+İki yönlü uyumluluk testi için depo kökünden `./rust/tests/Verify-Settings.ps1 -Cli ./rust/target/release/winopt-cli.exe -Core ./src/WinOpt.Cli/bin/Release/net10.0-windows10.0.19041.0/WinOpt.Core.dll` çalıştırın. Test mevcut eski derlemeyi ve .NET 10 SDK'yı kullanır. Her iki motorun geçici bir dizine kaydettiği yedekleri diğer motorla karşılaştırır, ayarları geri yüklemez. Taşınabilir Rust uygulaması bu araçlara ihtiyaç duymaz.
+
 `cargo test --manifest-path rust/Cargo.toml --bin winopt-cli restore_preserves -- --ignored` geçici HKCU anahtarında karşılaştırma, otomatik yedek ve geri yükleme davranışını sınar.
 
-Geri alma ekranı etkin kayıtları otomatik listeler. `journals --json` özetleri, ayar gruplarını ve kayıt başına SHA-256 değerini üretir. Tek dosya için `--journal dosya.json` eklenebilir. Arayüz, onayda `revert --journal dosya.json --expected ÖZET --yes` kullanır. Kayıt içeriği değiştiyse işlem durur. Özet, dosyanın güvenilir bir kaynaktan geldiğini kanıtlamaz. Yalnızca kendi oluşturduğunuz kayıtları geri alın.
+Geri alma ekranı etkin kayıtları otomatik listeler. **İncele ve geri al** düğmesi önce adımları Windows'taki güncel değerlerle karşılaştırır. Önizleme geri alınabilecek adımları, zaten eski değerinde olanları ve engellenenleri gösterir. Engellenen adımlar yeniden denemek için kayıtta kalır.
+
+İlk uygulaması doğrulanmamış adımlar ayrıca işaretlenir. Bu durum yazma veya doğrulama sırasında kesinti yaşandığında ortaya çıkabilir. WinOpt her adımı yeniden okur. Bir değer başka bir uygulama tarafından değiştirilmişse üzerine yazmaz.
+
+Masaüstü ayarları uygulandığında ve geri alındığında ilgili değişiklikler Windows kabuğuna bildirilir. Fare ivmesi ayarları kayıt defterinden okunarak açık oturuma aktarılır. Bir değer eksik veya hatalıysa WinOpt varsayılan değer atamaz.
+
+`journals --json` ayar gruplarını ve her kaydın SHA-256 özetini verir. Tek dosya için `--journal dosya.json` ekleyin. Arayüzün kullandığı canlı kontrolü komut satırından da çalıştırabilirsiniz.
+
+```powershell
+.\winopt.cmd revert --journal dosya.json --expected KAYIT_ÖZETİ --dry-run --snapshot new
+.\winopt.cmd revert --journal dosya.json --expected KAYIT_ÖZETİ --snapshot ÖNİZLEME_ÖZETİ --yes
+```
+
+İkinci komutta ilk kontrolün ürettiği önizleme özetini kullanın. Kayıt içeriği veya adımlardan birinin geri alınabilirlik durumu değiştiyse işlem başlamaz. Özet dosyanın güvenilir bir kaynaktan geldiğini kanıtlamaz. Yalnızca kendi oluşturduğunuz kayıtları geri alın.
 
 Geçici bir HKCU anahtarında uygulama, sonradan yapılan değişikliği koruma, kısmi geri alma ve arşivlemeyi sınamak için `cargo test --manifest-path rust/Cargo.toml --bin winopt-cli isolated_apply -- --ignored` çalıştırın. Test yalnızca kendisinin oluşturduğu anahtarı ve geçici günlük dizinini kullanır.
 

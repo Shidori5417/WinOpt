@@ -2,6 +2,13 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
+
+#[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct CaptureTarget {
+    pub pid: u32,
+    pub started: u64,
+    pub name: String,
+}
 pub(crate) const BUCKETS: usize = 60;
 pub(crate) const MAX_HISTORY: u64 = 512 * 1024;
 pub(crate) const UNNAMED: &str = "Kayıt";

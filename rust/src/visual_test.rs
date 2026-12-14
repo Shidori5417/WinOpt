@@ -1,5 +1,18 @@
 //! Optional screenshot harness. Never built into the portable distribution.
 use eframe::egui::*;
+pub fn app_history() -> String {
+    let rows=[
+        ("Video.Editor","upgrade","Unverified","WinGet işlem sonucu doğrulanamadı."),
+        ("Tools.Archive","install","Done",""),
+        ("Sample.Driver","upgrade","DoneRebootRequired","Değişikliklerin tamamlanması için bilgisayarı yeniden başlatın."),
+        ("Office.Notes","uninstall","Cancelled","İşlem kullanıcı tarafından iptal edildi."),
+        ("Dev.Terminal","upgrade","Failed","Paket indirilemedi."),
+        ("Editor.Text","install","Done",""),
+    ].into_iter().enumerate().map(|(i,(pkg,op,status,msg))|serde_json::json!({
+        "time":format!("2026-12-14T{:02}:04:31+03:00",20-i),"key":pkg,"package":pkg,"op":op,"outcome":status,"message":msg,"seconds":5.6,"attempts":if i==4 {2}else{1}
+    })).collect::<Vec<_>>();
+    serde_json::json!({"rows":rows,"limited":false,"skipped":0}).to_string()
+}
 pub fn frame_data() -> String {
     let peaks: Vec<_> = (0..60)
         .map(|i| if i % 17 == 8 { 55 } else { 13 + i * 23 % 8 })
@@ -10,7 +23,12 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
-pub fn step(ctx: &Context, files_ready: bool, overview_ready: bool) -> Option<(usize, bool)> {
+pub fn step(
+    ctx: &Context,
+    files_ready: bool,
+    overview_ready: bool,
+    audited: Option<usize>,
+) -> Option<(usize, bool)> {
     static START: OnceLock<Instant> = OnceLock::new();
     let dir = std::env::var_os("WINOPT_VISUAL_TEST").map(std::path::PathBuf::from)?;
     let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
@@ -60,6 +78,7 @@ pub fn step(ctx: &Context, files_ready: bool, overview_ready: bool) -> Option<(u
     let driver = std::env::var_os("WINOPT_TEST_DRIVER").is_some();
     let journals = std::env::var_os("WINOPT_TEST_JOURNALS").is_some();
     let next = [
+        (1, compact),
         (26, compact),
         (33, compact),
         (17, compact),
@@ -83,6 +102,11 @@ pub fn step(ctx: &Context, files_ready: bool, overview_ready: bool) -> Option<(u
         (27, compact),
         (0, false),
         (2, false),
+        (3, true),
+        (4, false),
+        (5, true),
+        (6, false),
+        (7, true),
         (15, compact),
         (16, compact),
         (22, false),
@@ -91,7 +115,21 @@ pub fn step(ctx: &Context, files_ready: bool, overview_ready: bool) -> Option<(u
     ]
     .into_iter()
     .filter(|(id, _)| {
-        if std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
+        if std::env::var_os("WINOPT_TEST_FRAME_PICKER").is_some() {
+            *id == 18
+        } else if std::env::var_os("WINOPT_TEST_MONITOR").is_some() {
+            *id == 1
+        } else if std::env::var_os("WINOPT_TEST_APP_HISTORY").is_some() {
+            *id == 11
+        } else if std::env::var_os("WINOPT_TEST_ACCESS").is_some() {
+            *id == 6
+        } else if std::env::var_os("WINOPT_TEST_GAME_EXE").is_some() {
+            *id == 4
+        } else if std::env::var_os("WINOPT_TEST_CATALOGS").is_some() {
+            matches!(*id, 2..=7)
+        } else if matches!(*id, 3..=7) {
+            false
+        } else if std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
             *id == 0
         } else if std::env::var_os("WINOPT_TEST_ADVICE").is_some() {
             *id == 26
@@ -152,6 +190,10 @@ pub fn step(ctx: &Context, files_ready: bool, overview_ready: bool) -> Option<(u
         } else {
             40.
         }
+    } else if page == 1 {
+        7.
+    } else if matches!(page, 2..=7) {
+        if audited == Some(page) { 1. } else { 40. }
     } else if matches!(page, 12..=16) {
         9.
     } else if matches!(page, 10 | 11) {

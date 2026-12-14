@@ -24,7 +24,7 @@ use winreg::{
 
 const LIMIT: u64 = 1024 * 1024;
 const GPU_KEY: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
-const MODES: [&str; 3] = ["Windows seçsin", "Güç tasarrufu", "Yüksek performans"];
+use crate::tweak_report::GPU_MODES as MODES;
 
 struct Game {
     title: String,
@@ -411,7 +411,7 @@ fn gpu_mode(value: &str) -> Option<usize> {
     let mode = field.split_once('=')?.1.trim().parse::<usize>().ok()?;
     (mode < MODES.len()).then_some(mode)
 }
-fn merge(value: &str, mode: usize) -> String {
+pub(crate) fn merge(value: &str, mode: usize) -> String {
     let mut result = String::new();
     for field in value.split(';').filter(|s| !s.is_empty() && !is_gpu(s)) {
         result.push_str(field);
@@ -420,13 +420,7 @@ fn merge(value: &str, mode: usize) -> String {
     result.push_str(&format!("GpuPreference={mode};"));
     result
 }
-fn gpu(input: &str, mode: &str, dry: bool) -> Result<(), String> {
-    let mode = match mode {
-        "0" => 0,
-        "1" => 1,
-        "2" => 2,
-        _ => return Err("GPU tercihi 0, 1 veya 2 olmalı.".into()),
-    };
+pub(crate) fn gpu_tweaks(input: &str) -> Result<Vec<Value>, String> {
     let path = Path::new(input);
     let exe = path
         .parent()
@@ -435,21 +429,22 @@ fn gpu(input: &str, mode: &str, dry: bool) -> Result<(), String> {
         .ok_or("Yerel bir sabit sürücüde mevcut bir .exe dosyası seçin.")?;
     let exe = exe.to_str().ok_or("Geçersiz oyun yolu.")?;
     let current = current_gpu(exe)?;
-    println!(
-        "{exe} • {} → {}",
-        gpu_mode(&current).map_or("Özel tercih", |m| MODES[m]),
-        MODES[mode]
-    );
-    if gpu_mode(&current) == Some(mode) {
-        println!("Zaten etkin.");
-        return Ok(());
+    let meta = fs::symlink_metadata(exe).map_err(|e| e.to_string())?;
+    let mut cards = crate::tweak_report::gpu_cards(exe);
+    for (mode, card) in cards.iter_mut().enumerate() {
+        card["fileStamp"] = json!([
+            meta.creation_time(),
+            meta.last_write_time(),
+            meta.file_size()
+        ]);
+        card["actions"] = json!([{"type":"registry","path":format!(r"HKCU\{GPU_KEY}"),"name":exe,
+            "kind":"String","value":merge(&current,mode),"observed":current,"gpuMode":mode}]);
     }
-    if mode == 2 {
-        println!("Pil tüketimi artabilir. Tercih donanım ve sürücü desteğine bağlıdır.");
-    }
-    let tweak = json!({"id":format!("gaming.gpu.{mode}"),"title":format!("GPU • {}",MODES[mode]),"catalogId":"gaming","refresh":"none",
-        "actions":[{"type":"registry","path":format!(r"HKCU\{GPU_KEY}"),"name":exe,"kind":"String","value":merge(&current,mode),"observed":current}]});
-    crate::engine::startup_change(vec![tweak], !dry, dry, None)
+    Ok(cards)
+}
+
+pub(crate) fn mode_matches(current: &str, mode: u64) -> bool {
+    gpu_mode(current).is_some_and(|v| v as u64 == mode)
 }
 
 use crate::library::{Library, Row};
@@ -588,10 +583,26 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        [flag, path, mode, action]
-            if flag == "--gpu" && matches!(action.as_str(), "--dry-run" | "--yes") =>
+        [flag, path, mode, action, rest @ ..]
+            if flag == "--gpu"
+                && matches!(action.as_str(), "--dry-run" | "--yes")
+                && (rest.is_empty() || matches!(rest,[s,_] if s=="--snapshot")) =>
         {
-            gpu(path, mode, action == "--dry-run")
+            if !matches!(mode.as_str(), "0" | "1" | "2") {
+                return Err("GPU tercihi 0, 1 veya 2 olmalı.".into());
+            }
+            let mut apply = vec![
+                "--catalog".into(),
+                "gaming".into(),
+                "--game-exe".into(),
+                path.clone(),
+                "--only".into(),
+                format!("gaming.gpu.{mode}"),
+                action.clone(),
+                "--no-restore-point".into(),
+            ];
+            apply.extend_from_slice(rest);
+            crate::engine::run("apply", &apply)
         }
         _ => play::run(args),
     }

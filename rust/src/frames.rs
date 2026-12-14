@@ -107,10 +107,60 @@ fn history() -> Result<Vec<Report>, String> {
     }
 }
 
+fn window_targets() -> Result<Vec<CaptureTarget>, String> {
+    use std::collections::BTreeSet;
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::*,
+    };
+    unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> i32 {
+        let mut pid = 0;
+        // SAFETY: EnumWindows calls us synchronously with the pointer below.
+        unsafe {
+            if IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowThreadProcessId(window, &mut pid) != 0
+                && pid != 0
+            {
+                (*(data as *mut BTreeSet<u32>)).insert(pid);
+            }
+        }
+        1
+    }
+    let mut ids = BTreeSet::<u32>::new();
+    // SAFETY: ids lives until enumeration completes and only visit accesses it.
+    if unsafe { EnumWindows(Some(visit), std::ptr::from_mut(&mut ids) as LPARAM) } == 0 {
+        return Err("Açık pencereler okunamadı.".into());
+    }
+    let mut rows = Vec::new();
+    for pid in ids {
+        let Ok(target) = play::Target::get(pid) else {
+            continue;
+        };
+        let (Some(path), Ok(started)) = (target.path(), target.started()) else {
+            continue;
+        };
+        let name = basename(&path);
+        if target.running()
+            && !name.eq_ignore_ascii_case("winopt.exe")
+            && !name.eq_ignore_ascii_case("winopt-cli.exe")
+        {
+            rows.push(CaptureTarget {
+                pid,
+                started,
+                name: name.into(),
+            });
+        }
+    }
+    rows.sort_by_cached_key(|row| row.name.to_lowercase());
+    Ok(rows)
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     let structured = args.first().is_some_and(|s| s == "--json");
     let args = if structured { &args[1..] } else { args };
     match args {
+        [f] if f=="--processes" && structured=>println!("{}",serde_json::to_string(&window_targets()?).map_err(err)?),
         [f] if f=="--processes"=>{
             let mut rows=play::processes()?;
             rows.sort_by_key(|(_,name)|name.to_lowercase());
@@ -118,7 +168,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 if pid!=std::process::id()&&play::Target::get(pid).is_ok(){println!("{pid} • {name}")}
             }
         },
-        [f,pid,yes] if f=="--capture"&&yes=="--yes"=>save(capture(pid.parse().map_err(|_|"Geçerli bir PID girin.")?)?,false,structured)?,
+        [f,pid,yes] if f=="--capture"&&yes=="--yes"=>save(capture(pid,None)?,false,structured)?,
+        [f,pid,flag,started,yes] if f=="--capture"&&flag=="--started"&&yes=="--yes"=>
+            save(capture(pid,Some(started.parse().map_err(|_|"Başlangıç zamanı geçersiz.")?))?,false,structured)?,
         [f,path] if f=="--import"=>save(parse(File::open(path).map_err(err)?)?,true,structured)?,
         [f,pair] if f=="--compare"=>println!("{}",comparison(&history()?,Some(pair))?),
         [f,path,..] if f=="--export"&&args.len()<=3=>{
@@ -276,8 +328,17 @@ fn presentmon(system: &Path) -> Result<(PathBuf, File), String> {
     verify(&bytes)?;
     Ok((path, image))
 }
-fn capture(pid: u32) -> Result<Metrics, String> {
+fn capture(pid: &str, expected: Option<u64>) -> Result<Metrics, String> {
+    let pid = pid.parse().map_err(|_| "Geçerli bir PID girin.")?;
     let target = play::Target::get(pid)?;
+    if let Some(started) = expected
+        && target.started()? != started
+    {
+        return Err("Seçilen işlem değişti. Listeyi yenileyip oyunu tekrar seçin.".into());
+    }
+    if !target.running() {
+        return Err("İşlem kapandı. Listeyi yenileyin.".into());
+    }
     let system =
         PathBuf::from(env::var_os("SystemRoot").ok_or("Windows dizini yok.")?).join("System32");
     let (path, _image) = presentmon(&system)?;
@@ -344,6 +405,14 @@ fn capture(pid: u32) -> Result<Metrics, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stale_selection_stops_before_presentmon() {
+        let pid = std::process::id();
+        let started = play::Target::get(pid).unwrap().started().unwrap();
+        assert!(started > 0);
+        let error = capture(&pid.to_string(), Some(started + 1)).unwrap_err();
+        assert!(error.contains("işlem değişti"));
+    }
     use serde_json::json;
     #[test]
     fn handles_quotes_and_filters_by_application_pid_and_swap() {

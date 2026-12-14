@@ -14,6 +14,8 @@ pub struct Item {
     pub build: String,
     pub count: usize,
     pub completed: usize,
+    #[serde(default)]
+    pub unverified: usize,
     pub admin: bool,
     pub digest: String,
     pub groups: Vec<Group>,

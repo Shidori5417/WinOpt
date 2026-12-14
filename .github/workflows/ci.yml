@@ -10,10 +10,25 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /rust/
+            /catalogs/
+            /scripts/Publish-Rust.ps1
+      - name: Verify standalone Rust checkout
+        run: |
+          if ((Test-Path src) -or (Test-Path WinOpt.slnx)) { throw 'Unexpected .NET sources' }
       - run: cargo fmt --manifest-path rust/Cargo.toml --check
       - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-features -- -D warnings
       - run: cargo test --manifest-path rust/Cargo.toml --locked --all-targets
       - run: ./scripts/Publish-Rust.ps1
+      - name: Verify archive against the Rust updater
+        run: |
+          $env:WINOPT_VERIFY_PACKAGE = (Get-ChildItem artifacts -Recurse -Filter WinOpt-Rust-win-x64.zip -File -ErrorAction Stop | Select-Object -First 1).FullName
+          if (!$env:WINOPT_VERIFY_PACKAGE) { throw 'Missing Rust package' }
+          cargo test --manifest-path rust/Cargo.toml --locked --bin winopt-cli apps::portable::tests::verify_local_build_if_supplied -- --exact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path rust/Cargo.toml --locked --test distribution
       - name: Check Rust launcher
         run: ./rust/winopt.cmd validate
   build:

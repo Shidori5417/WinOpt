@@ -103,9 +103,9 @@ impl Drop for Session {
     }
 }
 
-pub(super) fn temperature() -> Option<f64> {
+pub(super) fn temperature() -> Result<f64, &'static str> {
     if !supported() {
-        return None;
+        return Err("Bu işlemci için uyumlu bir WMI sensörü gerekiyor.");
     }
     use winreg::{
         RegKey,
@@ -116,15 +116,20 @@ pub(super) fn temperature() -> Option<f64> {
             r"SOFTWARE\Microsoft\Windows\CurrentVersion",
             KEY_READ | KEY_WOW64_64KEY,
         )
-        .ok()?
+        .map_err(|_| "PawnIO kurulum yolu bulunamadı.")?
         .get_value("ProgramFilesDir")
-        .ok()?;
+        .map_err(|_| "PawnIO kurulum yolu bulunamadı.")?;
     let path = PathBuf::from(base).join("PawnIO").join("PawnIOLib.dll");
     if !path.is_absolute() {
-        return None;
+        return Err("PawnIO kurulum yolu bulunamadı.");
     }
-    let (_guard, _) = checked_file(&path, LIB_HASH)?;
-    let (_, module) = checked_file(&module_path()?, MODULE_HASH)?;
+    let (_guard, _) = checked_file(&path, LIB_HASH)
+        .ok_or("PawnIO 2.2.0 kitaplığı bulunamadı veya doğrulanamadı.")?;
+    let (_, module) = checked_file(
+        &module_path().ok_or("Intel modülü bulunamadı.")?,
+        MODULE_HASH,
+    )
+    .ok_or("WinOpt paketindeki Intel modülü doğrulanamadı.")?;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: signatures follow PawnIOLib.h 2.2.0. Resolve all symbols before
     // opening a session, keep buffers alive across each synchronous call and
@@ -132,24 +137,36 @@ pub(super) fn temperature() -> Option<f64> {
     unsafe {
         let handle = LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if handle.is_null() {
-            return None;
+            return Err("PawnIO kitaplığı yüklenemedi.");
         }
         let lib = Library(handle);
-        let open: Open =
-            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_open".as_ptr().cast())?);
-        let load: Load =
-            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_load".as_ptr().cast())?);
-        let execute: Execute =
-            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_execute".as_ptr().cast())?);
-        let close: Close =
-            std::mem::transmute(GetProcAddress(lib.0, c"pawnio_close".as_ptr().cast())?);
+        let open: Open = std::mem::transmute(
+            GetProcAddress(lib.0, c"pawnio_open".as_ptr().cast())
+                .ok_or("PawnIO kitaplığı yüklenemedi.")?,
+        );
+        let load: Load = std::mem::transmute(
+            GetProcAddress(lib.0, c"pawnio_load".as_ptr().cast())
+                .ok_or("PawnIO kitaplığı yüklenemedi.")?,
+        );
+        let execute: Execute = std::mem::transmute(
+            GetProcAddress(lib.0, c"pawnio_execute".as_ptr().cast())
+                .ok_or("PawnIO kitaplığı yüklenemedi.")?,
+        );
+        let close: Close = std::mem::transmute(
+            GetProcAddress(lib.0, c"pawnio_close".as_ptr().cast())
+                .ok_or("PawnIO kitaplığı yüklenemedi.")?,
+        );
         let mut io = null_mut();
-        if open(&mut io) < 0 || io.is_null() {
-            return None;
+        let status = open(&mut io);
+        if status == 0x80070005u32 as i32 {
+            return Err("PawnIO erişimi reddedildi. WinOpt’u yönetici olarak açın.");
+        }
+        if status < 0 || io.is_null() {
+            return Err("PawnIO sürücüsü açılamadı. Hizmeti ve erişim iznini kontrol edin.");
         }
         let session = Session(io, close);
         if load(session.0, module.as_ptr(), module.len()) < 0 {
-            return None;
+            return Err("PawnIO, Intel sensör modülünü yükleyemedi.");
         }
         // IA32_TEMPERATURE_TARGET, IA32_PACKAGE_THERM_STATUS. No user input.
         let mut readings = [0u64; 2];
@@ -166,10 +183,10 @@ pub(super) fn temperature() -> Option<f64> {
             ) < 0
                 || count != 1
             {
-                return None;
+                return Err("İşlemcinin sıcaklık sayacı okunamadı.");
             }
         }
-        package_celsius(readings[0], readings[1])
+        package_celsius(readings[0], readings[1]).ok_or("İşlemci geçerli bir sıcaklık bildirmedi.")
     }
 }
 

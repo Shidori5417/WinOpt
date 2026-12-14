@@ -2,17 +2,82 @@
 //! same validated snapshots as the CLI, never from parsing localized labels.
 use crate::{
     panels::save_path,
-    reports::{self, Metrics, Report},
+    reports::{self, CaptureTarget, Metrics, Report},
     theme::*,
 };
 use eframe::egui::*;
 #[derive(Default)]
 pub struct Frames {
+    pub refresh: bool,
+    targets: Vec<CaptureTarget>,
+    selected: Option<usize>,
     reports: Vec<Report>,
     current: usize,
     reference: Option<usize>,
 }
 impl Frames {
+    pub fn load_targets(&mut self, raw: &str) -> Result<String, String> {
+        let previous = self.selected.take().and_then(|i| self.targets.get(i));
+        let targets: Vec<CaptureTarget> =
+            serde_json::from_str(raw).map_err(|_| "İşlem listesi okunamadı.")?;
+        self.selected = previous.and_then(|row| targets.iter().position(|new| new == row));
+        self.targets = targets;
+        Ok(if self.targets.is_empty() {
+            "Açık oyun bulunamadı. Oyunu başlatıp listeyi yenileyin.".into()
+        } else {
+            format!("{} açık uygulama bulundu.", self.targets.len())
+        })
+    }
+    fn selection(&self) -> Option<&CaptureTarget> {
+        self.selected.and_then(|i| self.targets.get(i))
+    }
+    fn capture(&self) -> Option<(String, Vec<String>)> {
+        let row = self.selection()?;
+        Some((
+            format!("{}  ·  PID {}  ·  30 saniye", row.name, row.pid),
+            vec![
+                "frames".into(),
+                "--json".into(),
+                "--capture".into(),
+                row.pid.to_string(),
+                "--started".into(),
+                row.started.to_string(),
+                "--yes".into(),
+            ],
+        ))
+    }
+    pub fn picker(&mut self, ui: &mut Ui, p: Palette) -> Option<(String, Vec<String>)> {
+        let mut measure = false;
+        ui.horizontal_wrapped(|ui| {
+            let label = |row: &CaptureTarget| format!("{}  ·  {}", row.name, row.pid);
+            ComboBox::from_id_salt("frame-process")
+                .width(290.)
+                .truncate()
+                .selected_text(
+                    self.selection()
+                        .map(label)
+                        .unwrap_or_else(|| "Çalışan oyun seçin".into()),
+                )
+                .show_ui(ui, |ui| {
+                    for (i, row) in self.targets.iter().enumerate() {
+                        ui.selectable_value(&mut self.selected, Some(i), label(row));
+                    }
+                    if self.targets.is_empty() {
+                        ui.label("Listeyi yenileyin.");
+                    }
+                });
+            if p.button(ui, "Listeyi yenile", false).clicked() {
+                self.refresh = true;
+            }
+            measure = ui
+                .add_enabled_ui(self.selection().is_some(), |ui| {
+                    p.button(ui, "30 sn ölç", true)
+                })
+                .inner
+                .clicked();
+        });
+        if measure { self.capture() } else { None }
+    }
     pub fn load(&mut self, output: &str) -> Result<String, String> {
         let rows = reports::read_reports(output.as_bytes())?;
         let count = rows.len();
@@ -179,6 +244,38 @@ fn timeline(ui: &mut Ui, p: Palette, m: &Metrics, prior: Option<&Metrics>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refreshed_picker_tracks_identity_instead_of_row_or_pid() {
+        let mut frames = Frames::default();
+        let game = serde_json::json!({"name":"Örnek.exe","pid":31,"started":134550000000000001u64});
+        let other = serde_json::json!({"name":"A.exe","pid":15,"started":42});
+        frames
+            .load_targets(&serde_json::json!([game]).to_string())
+            .unwrap();
+        assert!(frames.capture().is_none());
+        frames.selected = Some(0);
+        frames
+            .load_targets(&serde_json::json!([other, game]).to_string())
+            .unwrap();
+        let (title, args) = frames.capture().unwrap();
+        assert!(title.contains("Örnek.exe"));
+        assert_eq!(
+            args,
+            [
+                "frames",
+                "--json",
+                "--capture",
+                "31",
+                "--started",
+                "134550000000000001",
+                "--yes"
+            ]
+        );
+        frames
+            .load_targets(r#"[{"name":"Örnek.exe","pid":31,"started":134550000000000002}]"#)
+            .unwrap();
+        assert!(frames.capture().is_none());
+    }
     fn record(name: &str, fps: f64) -> serde_json::Value {
         serde_json::json!({"Time":"2026-12-12T10:00:00Z","Imported":true,"Metrics":{"Source":name,"Count":240,"Fps":fps,"Low":40.,"Mean":16.,"P99":23.,"Peaks":vec![23.;60],"Spikes":0,"Threshold":50.}})
     }

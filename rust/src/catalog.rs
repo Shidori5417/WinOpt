@@ -19,6 +19,7 @@ struct Catalog {
 
 #[derive(Default)]
 struct Filters {
+    game_exe: Option<String>,
     dir: Option<PathBuf>,
     catalogs: Vec<String>,
     only: Vec<String>,
@@ -30,9 +31,16 @@ impl Filters {
         let mut iter = args.iter();
         while let Some(flag) = iter.next() {
             match flag.as_str() {
+                "--review"
+                    if args.iter().any(|a| a == "--dry-run")
+                        && !args.iter().any(|a| matches!(a.as_str(), "--yes" | "-y")) =>
+                {
+                    continue;
+                }
                 "--details" | "--dry-run" | "--yes" | "-y" | "--no-restore-point"
                 | "--restart-explorer" => continue,
-                "--catalog-dir" | "--catalog" | "--only" | "--journal-dir" | "--snapshot" => {}
+                "--catalog-dir" | "--catalog" | "--only" | "--journal-dir" | "--snapshot"
+                | "--game-exe" => {}
                 _ => return Err(format!("Bilinmeyen seçenek: {flag}")),
             }
             let value = iter
@@ -40,6 +48,11 @@ impl Filters {
                 .filter(|s| !s.starts_with('-') && !s.trim().is_empty())
                 .ok_or_else(|| format!("{flag} bir değer bekliyor"))?;
             match flag.as_str() {
+                "--game-exe" => {
+                    if opts.game_exe.replace(value.clone()).is_some() {
+                        return Err("Tek bir oyun seçin.".into());
+                    }
+                }
                 "--catalog-dir" => opts.dir = Some(value.into()),
                 "--journal-dir" | "--snapshot" => {}
                 _ => {
@@ -67,19 +80,7 @@ impl Filters {
         if let Some(path) = &self.dir {
             return Ok(path.clone());
         }
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let dir = exe.parent().ok_or("Uygulama klasörü bulunamadı")?;
-        let catalogs = dir.join("catalogs");
-        if catalogs.is_dir() {
-            return Ok(catalogs);
-        }
-        // A development build lives under target/{debug,release}. Never search the caller's CWD.
-        for ancestor in dir.ancestors().take(4) {
-            if ancestor.join("WinOpt.slnx").is_file() && ancestor.join("catalogs").is_dir() {
-                return Ok(ancestor.join("catalogs"));
-            }
-        }
-        Err(format!("Katalog klasörü yok: {}", catalogs.display()))
+        crate::catalog_path::directory()
     }
 }
 
@@ -347,6 +348,20 @@ fn read(opts: &Filters) -> Result<Vec<Catalog>, String> {
         }
     }
     cats.retain(|c| opts.catalogs.is_empty() || opts.catalogs.contains(&c.id.to_lowercase()));
+    if let Some(exe) = &opts.game_exe {
+        if opts.catalogs != ["gaming"] || opts.dir.is_some() {
+            return Err("Oyun dosyasını yalnızca yerleşik gaming kataloğuyla kullanın.".into());
+        }
+        let cat = cats.first_mut().ok_or("Oyun kataloğu bulunamadı.")?;
+        if cat.tweaks.iter().any(|t| {
+            text(t, "id")
+                .to_ascii_lowercase()
+                .starts_with("gaming.gpu.")
+        }) {
+            return Err("GPU tercihi kimliği çakışıyor.".into());
+        }
+        cat.tweaks.splice(0..0, crate::games::gpu_tweaks(exe)?);
+    }
     for id in &opts.only {
         if !cats
             .iter()
@@ -368,6 +383,9 @@ fn read(opts: &Filters) -> Result<Vec<Catalog>, String> {
 
 fn select(args: &[String], apply: bool) -> Result<Vec<Value>, String> {
     let opts = Filters::parse(args)?;
+    if apply && opts.game_exe.is_some() && opts.only.is_empty() {
+        return Err("Oyun dosyası için uygulanacak ayarları --only ile seçin.".into());
+    }
     let mut tweaks: Vec<_> = read(&opts)?.into_iter().flat_map(|c| c.tweaks).collect();
     if !opts.only.is_empty() {
         tweaks.sort_by_cached_key(|t| {
