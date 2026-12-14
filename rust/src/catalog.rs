@@ -32,7 +32,7 @@ impl Filters {
             match flag.as_str() {
                 "--details" | "--dry-run" | "--yes" | "-y" | "--no-restore-point"
                 | "--restart-explorer" => continue,
-                "--catalog-dir" | "--catalog" | "--only" | "--journal-dir" => {}
+                "--catalog-dir" | "--catalog" | "--only" | "--journal-dir" | "--snapshot" => {}
                 _ => return Err(format!("Bilinmeyen seçenek: {flag}")),
             }
             let value = iter
@@ -41,7 +41,7 @@ impl Filters {
                 .ok_or_else(|| format!("{flag} bir değer bekliyor"))?;
             match flag.as_str() {
                 "--catalog-dir" => opts.dir = Some(value.into()),
-                "--journal-dir" => {}
+                "--journal-dir" | "--snapshot" => {}
                 _ => {
                     let ids = if flag == "--only" {
                         &mut opts.only

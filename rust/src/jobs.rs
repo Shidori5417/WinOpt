@@ -1,0 +1,244 @@
+//! Worker supervision. A cancelled scan cannot leave a child process behind.
+//! Never terminate a mutation in progress or retry it automatically.
+use std::{
+    io::Read,
+    os::windows::{io::AsRawHandle, process::CommandExt},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, HANDLE},
+    System::JobObjects::*,
+};
+struct ProcessGroup(HANDLE);
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+impl ProcessGroup {
+    fn attach(child: &std::process::Child) -> Option<Self> {
+        // A group is optional inside restrictive host jobs. The child handle remains ours.
+        unsafe {
+            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if h.is_null() {
+                return None;
+            }
+            let job = Self(h);
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of_val(&info) as u32,
+            ) == 0
+                || AssignProcessToJobObject(h, child.as_raw_handle()) == 0
+            {
+                return None;
+            }
+            Some(job)
+        }
+    }
+}
+fn drain(mut stream: impl Read) -> String {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let mut buf = [0; 8192];
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    while let Ok(n) = stream.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let take = n.min(LIMIT - bytes.len());
+        bytes.extend_from_slice(&buf[..take]);
+        truncated |= take < n;
+    }
+    let mut s = String::from_utf8_lossy(&bytes).into_owned();
+    if truncated {
+        s.push_str("\nÇıktı 4 MiB ile sınırlandı. Daha dar bir filtre seçin.")
+    }
+    s
+}
+pub type Report = Result<String, String>;
+fn execute(args: Vec<String>, cancel: &AtomicBool, write: bool) -> Report {
+    let exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("winopt-cli.exe");
+    let mut child = Command::new(exe)
+        .args(&args)
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("WinOpt motoru açılamadı. {e}"))?;
+    let group = if write {
+        None
+    } else {
+        ProcessGroup::attach(&child)
+    };
+    let stdout = child.stdout.take().ok_or("Çıktı kanalı yok")?;
+    let stderr = child.stderr.take().ok_or("Hata kanalı yok")?;
+    let out = thread::spawn(move || drain(stdout));
+    let err = thread::spawn(move || drain(stderr));
+    let start = Instant::now();
+    let limit = if args[0] == "sensor-data" { 20 } else { 900 };
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if !write && (cancel.load(Ordering::Relaxed) || start.elapsed().as_secs() >= limit) {
+            drop(group);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(if cancel.load(Ordering::Relaxed) {
+                "Tarama durduruldu."
+            } else {
+                "Süre doldu. Yeniden deneyin."
+            }
+            .into());
+        }
+        thread::sleep(Duration::from_millis(100))
+    };
+    drop(group);
+    let mut s = out.join().map_err(|_| "Çıktı okunamadı")?;
+    let e = err.join().map_err(|_| "Hata iletisi okunamadı")?;
+    if !e.is_empty() {
+        s.push('\n');
+        s.push_str(&e);
+    }
+    if status.success() {
+        Ok(s)
+    } else if s.trim().is_empty() {
+        Err(format!("İşlem başarısız. {status}"))
+    } else {
+        Err(s)
+    }
+}
+pub struct Job {
+    pub args: Vec<String>,
+    pub write: bool,
+    pub start: Instant,
+    progress: Arc<AtomicU8>,
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Report>,
+}
+impl Job {
+    pub fn new(ctx: &eframe::egui::Context, args: Vec<String>, write: bool) -> Self {
+        let copy = args.clone();
+        if args.first().is_some_and(|cmd| cmd == "maintenance") {
+            // Servicing can exceed the scan deadline. Never interrupt it, even during verification.
+            return Self::spawn(ctx, args, true, move |_, progress| {
+                crate::maintenance::run(
+                    &copy[1..].iter().map(String::as_str).collect::<Vec<_>>(),
+                    progress,
+                )
+            });
+        }
+        Self::spawn(ctx, args, write, move |token, _| {
+            execute(copy, token, write)
+        })
+    }
+    pub fn progress(&self) -> Option<u8> {
+        let v = self.progress.load(Ordering::Relaxed);
+        (v <= 100).then_some(v)
+    }
+    pub fn save_text(ctx: &eframe::egui::Context, path: String, body: String) -> Self {
+        Self::spawn(
+            ctx,
+            vec!["frames".into(), "--export".into(), path.clone()],
+            true,
+            move |_, _| {
+                use std::io::Write;
+                if !std::path::Path::new(&path)
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("txt"))
+                {
+                    return Err("Yeni bir .txt dosyası seçin.".into());
+                }
+                let mut file = std::fs::File::create_new(&path).map_err(|e| e.to_string())?;
+                file.write_all(body.as_bytes())
+                    .and_then(|_| file.sync_all())
+                    .map_err(|e| e.to_string())?;
+                Ok(format!("Rapor kaydedildi • {path}"))
+            },
+        )
+    }
+    fn spawn(
+        ctx: &eframe::egui::Context,
+        args: Vec<String>,
+        write: bool,
+        op: impl FnOnce(&AtomicBool, &AtomicU8) -> Report + Send + 'static,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = cancel.clone();
+        let progress = Arc::new(AtomicU8::new(255));
+        let meter = progress.clone();
+
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(op(&token, &meter));
+            ctx.request_repaint();
+        });
+        Self {
+            args,
+            write,
+            start: Instant::now(),
+            progress,
+            cancel,
+            rx,
+        }
+    }
+    pub fn poll(&self) -> Option<Report> {
+        match self.rx.try_recv() {
+            Ok(r) => Some(r),
+            Err(TryRecvError::Empty) => None,
+            Err(_) => Some(Err("Çalışan işlem sonlandı.".into())),
+        }
+    }
+    pub fn stop(&self) {
+        if !self.write {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_servicing_is_protected_even_for_checks() {
+        let ctx = eframe::egui::Context::default();
+        // Unsupported operation cannot launch a servicing tool, even in elevated CI.
+        let job = Job::new(&ctx, vec!["maintenance".into(), "invalid".into()], false);
+        job.stop();
+        assert!(job.write);
+        assert!(!job.cancel.load(Ordering::Relaxed));
+        assert_eq!(job.progress(), None);
+        assert!(
+            job.rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .is_err()
+        );
+    }
+    #[test]
+    fn long_output_does_not_grow_indefinitely() {
+        let out = drain(std::io::repeat(b'A').take(5_000_000));
+        assert!(out.len() < 4_200_000 && out.contains("sınırlandı"));
+    }
+}

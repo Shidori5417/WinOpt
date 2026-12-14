@@ -11,8 +11,11 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --manifest-path rust/Cargo.toml --check
-      - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --locked --all-targets
       - run: ./scripts/Publish-Rust.ps1
+      - name: Check Rust launcher
+        run: ./rust/winopt.cmd validate
   build:
     runs-on: windows-latest
     timeout-minutes: 20

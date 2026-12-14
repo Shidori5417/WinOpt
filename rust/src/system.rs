@@ -1,4 +1,36 @@
-use std::{process::Command, time::Duration};
+use std::time::Duration;
+#[path = "care.rs"]
+mod care;
+#[path = "intel.rs"]
+pub(crate) mod intel;
+#[path = "lab.rs"]
+mod lab;
+#[path = "traffic.rs"]
+mod traffic;
+fn local() -> Result<std::path::PathBuf, String> {
+    Ok(
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA eksik.")?)
+            .join("WinOpt"),
+    )
+}
+fn write_json(path: &std::path::Path, value: &impl serde::Serialize) -> Result<(), String> {
+    use std::{fs, io::Write};
+    let tmp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        chrono::Utc::now().timestamp_micros()
+    ));
+    fs::create_dir_all(path.parent().ok_or("Hedef klasör eksik.")?).map_err(|e| e.to_string())?;
+    let data = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    let mut file = fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
+    let result = file.write_all(&data).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(e) = result.and_then(|_| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
 use windows_sys::Win32::{
     Foundation::FILETIME,
     System::{
@@ -28,7 +60,10 @@ fn usage(start: (u64, u64), end: (u64, u64)) -> Option<f64> {
     }
     Some(100. * total.checked_sub(idle)? as f64 / total as f64)
 }
-fn measure(seconds: u32) -> Result<(), String> {
+pub(crate) fn sample(seconds: u32) -> Result<(f64, f64, f64), String> {
+    if seconds == 0 {
+        return Err("Ölçüm süresi sıfır olamaz.".into());
+    }
     let start = times()?;
     let mut mem = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -47,26 +82,48 @@ fn measure(seconds: u32) -> Result<(), String> {
     }
     let cpu = usage(start, times()?).ok_or("İşlemci sayaçları tutarsız.")?;
     let gib = 1073741824.;
+    Ok((
+        cpu,
+        used / seconds as f64 / gib,
+        mem.ullTotalPhys as f64 / gib,
+    ))
+}
+#[path = "services.rs"]
+pub(crate) mod services;
+fn measure(seconds: u32) -> Result<(), String> {
+    let (cpu, used, total) = sample(seconds)?;
     println!(
         "{}   CPU %{cpu:.1}   RAM {:.2} / {:.2} GiB",
         chrono::Local::now().format("%H:%M:%S"),
-        used / seconds as f64 / gib,
-        mem.ullTotalPhys as f64 / gib
+        used,
+        total
     );
     Ok(())
 }
-const HARDWARE: &str = r#"
-Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture,LastBootUpTime
-Get-CimInstance Win32_Processor | Format-Table Name,NumberOfCores,NumberOfLogicalProcessors
-Get-CimInstance Win32_VideoController | Format-Table Name,DriverVersion,CurrentRefreshRate
-Get-CimInstance Win32_PhysicalMemory | Format-Table Manufacturer,DeviceLocator,ConfiguredClockSpeed,@{n='GiB';e={$_.Capacity / 1GB}}
-Get-CimInstance Win32_BaseBoard | Format-Table Manufacturer,Product
-Get-CimInstance Win32_BIOS | Format-Table Manufacturer,SMBIOSBIOSVersion
-Get-CimInstance Win32_DiskDrive | Format-Table Model,MediaType,@{n='GiB';e={[math]::Round($_.Size / 1GB)}}
-Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True' | Format-Table Name,NetConnectionID,NetEnabled
-"#;
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    if cmd == "measure" && args == ["--json"] {
+        let values = sample(5)?;
+        println!(
+            "{}",
+            serde_json::to_string(&values).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
+    if cmd == "security" && argv == ["--json"] {
+        return crate::inventory::security(true);
+    }
+    if cmd == "battery" && argv == ["--json"] {
+        return crate::inventory::battery(true);
+    }
+    match cmd {
+        "lab" => return lab::run(&argv),
+        "analysis" => return lab::analysis(&argv),
+        "traffic" => return traffic::run(&argv),
+        "maintenance" | "drivers" | "health" | "recovery" => return care::run(cmd, &argv),
+        _ => (),
+    }
     let mut only = Vec::new();
     let mut details = false;
     let mut iter = args.iter();
@@ -82,59 +139,28 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             _ => return Err(format!("Bilinmeyen seçenek: {a}")),
         }
     }
-    let script = match cmd {
-        "measure" => return measure(5),
+    match cmd {
+        "measure" => measure(5),
         "monitor" => {
             measure(1)?;
-            return crate::sensors::report();
+            crate::sensors::report()
         }
-        "hardware" => HARDWARE,
-        "startup" => {
-            r#"Get-CimInstance Win32_StartupCommand | Where-Object {$names.Count -eq 0 -or $_.Name -in $names} | Format-List Name,Command,Location,User"#
+        "hardware" => {
+            crate::inventory::hardware()?;
+            if let Some(report) = intel::read(false) {
+                println!("{report}")
+            }
+            Ok(())
         }
-        "services" => {
-            r#"Get-CimInstance Win32_Service | Where-Object {$names.Count -eq 0 -or $_.Name -in $names} | Sort-Object Name | ForEach-Object {"$($_.Name)  •  $($_.DisplayName)  •  $($_.State) / $($_.StartMode)";if($env:WINOPT_DETAIL -eq '1'){(Get-Service -Name $_.Name).ServicesDependedOn.DisplayName; $_.PathName}}"#
-        }
-        "drivers" => {
-            "Get-CimInstance Win32_PnPSignedDriver | Where-Object DeviceName | Sort-Object DeviceName | Format-Table DeviceName,DriverVersion,Manufacturer,IsSigned -AutoSize"
-        }
-        "traffic" => {
-            "Get-NetAdapterStatistics | Format-Table Name,ReceivedBytes,SentBytes; Get-NetTCPConnection -State Established | Sort-Object OwningProcess | Format-Table OwningProcess,LocalPort,RemoteAddress,RemotePort"
-        }
-        "battery" => {
-            "powercfg.exe /getactivescheme; Get-CimInstance Win32_Battery | Format-List Name,BatteryStatus,EstimatedChargeRemaining,EstimatedRunTime"
-        }
-        "health" => {
-            "Get-PhysicalDisk | Format-Table FriendlyName,HealthStatus,OperationalStatus; Get-Volume | Where-Object DriveLetter | Format-Table DriveLetter,HealthStatus,SizeRemaining,Size; Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2} -MaxEvents 12 -ErrorAction SilentlyContinue | Format-Table TimeCreated,ProviderName,Id"
-        }
-        "security" => {
-            "Get-MpComputerStatus | Format-List AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated; Get-NetFirewallProfile | Format-Table Name,Enabled"
-        }
-        "updates" => {
-            "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 25 | Format-Table HotFixID,Description,InstalledOn"
-        }
-        _ => return Err("Bilinmeyen komut".into()),
-    };
-    // Never interpolate filters into PowerShell source.
-    let ps = std::env::var_os("SystemRoot").ok_or("SystemRoot")?;
-    let result=Command::new(std::path::PathBuf::from(ps).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
-        .args(["-NoProfile","-NonInteractive","-Command"])
-        .arg(format!(r#"[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference='Stop';$names=@($env:WINOPT_NAMES -split ',' | Where-Object {{$_}}); & {{ {script} }} | Out-String -Width 240;exit 0"#))
-        .env("WINOPT_NAMES",only.join(",")).env("WINOPT_DETAIL",if details{"1"}else{"0"}).output().map_err(|e|e.to_string())?;
-    if !result.status.success() {
-        return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+        "startup" => crate::startup::applications(&only, details, false),
+        "services" => services::list(&only, details),
+        "battery" => crate::inventory::battery(false),
+        "security" => crate::inventory::security(false),
+        "updates" => crate::inventory::updates(),
+        _ => Err("Bilinmeyen komut".into()),
     }
-    let output = String::from_utf8_lossy(&result.stdout);
-    println!(
-        "{}",
-        if output.trim().is_empty() {
-            "Kayıt bulunamadı."
-        } else {
-            output.trim_end()
-        }
-    );
-    Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

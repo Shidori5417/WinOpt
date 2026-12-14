@@ -1,5 +1,6 @@
 //! Curated package selection, WinGet inventory, installation queue and verification.
 use chrono::Local;
+use sha2::{Digest,Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -12,6 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "installed.rs"]
+mod installed;
+#[path = "portable.rs"]
+mod portable;
+pub(crate) use installed::protected_store;
 type Result<T> = std::result::Result<T, String>;
 const USAGE: &str = "winopt apps
   list [--category AD] [--preset AD] [--search METİN] [--installed] [--no-status]
@@ -21,6 +27,9 @@ const USAGE: &str = "winopt apps
   upgrade [KİMLİK... | --all] [--include-unknown]
   export -o DOSYA [--others]
   import -i DOSYA [--scope user|machine]
+  installed [--search METİN] [--kind MSI|Win32|Store] [--size] [--json]
+  remove-installed KİMLİK --dry-run|--yes
+  update-check | update-install --yes
 İşlem seçenekleri: --dry-run (yalnızca önizleme), --yes (onay), --log-dir KLASÖR
 Katalog dışı kimlikler: winget:Üretici.Uygulama veya msstore:9XXXXXXXXXXX";
 
@@ -43,6 +52,8 @@ struct Options {
     all: bool,
     unknown: bool,
     others: bool,
+    snapshot:Option<String>,
+    file_hash:Option<String>,
 }
 fn parse(args: &[String]) -> Result<Options> {
     let mut o = Options::default();
@@ -55,6 +66,7 @@ fn parse(args: &[String]) -> Result<Options> {
                 .ok_or_else(|| format!("{arg} bir değer bekliyor"))
         };
         match arg.as_str() {
+            "--snapshot" if o.snapshot.is_none()=>o.snapshot=Some(value()?),
             "--preset" => o.preset = Some(value()?),
             "--category" => o.category = Some(value()?),
             "--search" => o.search = Some(value()?),
@@ -88,6 +100,9 @@ fn parse(args: &[String]) -> Result<Options> {
         }
     }
     let cmd = o.cmd.as_str();
+    if let Some(hash)=&o.snapshot && (!matches!(cmd,"install"|"import"|"uninstall"|"upgrade") || (hash=="new" && (!o.dry||o.yes)) || (hash!="new" && (hash.len()!=64||!hash.bytes().all(|b|b.is_ascii_hexdigit())))){
+        return Err("Önizleme özeti geçersiz.".into());
+    }
     if (o.all && (cmd != "upgrade" || !o.ids.is_empty()))
         || (o.unknown && cmd != "upgrade")
         || (o.preset.is_some() && !matches!(cmd, "list" | "install"))
@@ -674,12 +689,30 @@ fn verified(op: &str, old: Option<&Package>, now: Option<&Package>) -> bool {
     }
 }
 
+fn verify_plan(op:&str,jobs:&[Job<'_>],o:&Options,before:&Inventory)->Result<()>{
+    let Some(expected)=&o.snapshot else{return Ok(())};
+    let plan:Vec<_>=jobs.iter().map(|j|{
+        let installed=before.get(&j.pkg.id.to_ascii_lowercase());
+        (&j.pkg.id,&j.pkg.source,&j.pkg.version,j.app.map(|a|(&a.id,&a.scope,&a.note)),installed.map(|p|(&p.id,&p.source,&p.version)))
+    }).collect();
+    let data=serde_json::to_vec(&(op,&o.cmd,&o.scope,o.unknown,&o.file_hash,plan)).map_err(|e|e.to_string())?;
+    let digest=format!("{:x}",Sha256::digest(data));
+    if expected=="new" && o.dry&&!o.yes{
+        println!("Önizleme özeti • {digest}");
+    }else if expected!=&digest{
+        return Err("Dosya, paket listesi veya kurulu sürümler değişti. Tekrar önizleyin.".into());
+    }
+    Ok(())
+}
+
 fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
     if jobs.is_empty() {
+        verify_plan(op,&jobs,o,&Inventory::new())?;
         println!("Yapılacak bir şey yok.");
         return Ok(());
     }
     let before = inventory()?;
+    verify_plan(op,&jobs,o,&before)?;
     let mut pending = Vec::new();
     let verb = match op {
         "install" => "KURULACAK",
@@ -701,7 +734,8 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
             );
             continue;
         }
-        println!("{verb} • {} ({})", pkg.id, pkg.source);
+        let scope=if op=="install"&&pkg.source=="winget" {match o.scope.as_deref().or_else(||job.app.and_then(|a|a.scope.as_deref())){Some("user")=>" • Bu hesap",Some("machine")=>" • Tüm kullanıcılar",_=>""}}else{""};
+        println!("{verb} • {} ({}){scope}", pkg.id, pkg.source);
         if let Some(note) = job.app.and_then(|a| a.note.as_ref()) {
             println!(" ! {note}");
         }
@@ -798,7 +832,12 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
 }
 
 pub fn run(args: &[String]) -> Result<()> {
-    let o = parse(args)?;
+    match args.first().map(String::as_str) {
+        Some("installed" | "remove-installed") => return installed::run(args),
+        Some("update-check" | "update-install") => return portable::run(args),
+        _ => {}
+    }
+    let mut o = parse(args)?;
     match o.cmd.as_str() {
         "" | "help" => {
             println!("{USAGE}");
@@ -835,11 +874,15 @@ pub fn run(args: &[String]) -> Result<()> {
             let file =
                 fs::File::create_new(path).map_err(|e| format!("{}: {e}", path.display()))?;
             serde_json::to_writer_pretty(file, &set).map_err(|e| e.to_string())?;
+            println!("{} katalog uygulaması • {} ek paket",set["apps"].as_array().map_or(0,Vec::len),set["packages"].as_array().map_or(0,Vec::len));
             println!("Uygulama listesi yazıldı: {}", path.display());
         }
         "import" => {
             let path = Path::new(o.input.as_ref().ok_or("import için -i DOSYA gerekli")?);
-            let ids = import(&cat, &read_json(path)?)?;
+            let raw=fs::read_to_string(path).map_err(|e|format!("{}: {e}",path.display()))?;
+            let value=serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e|e.to_string())?;
+            o.file_hash=Some(format!("{:x}",Sha256::digest(raw.as_bytes())));
+            let ids = import(&cat,&value)?;
             return queue("install", cat.resolve(&ids)?, &o);
         }
         "install" | "uninstall" => {
@@ -856,6 +899,9 @@ pub fn run(args: &[String]) -> Result<()> {
             let mut jobs = cat.resolve(&o.ids)?;
             let available = upgrades(o.unknown)?;
             if !o.all && o.ids.is_empty() {
+                for pkg in available.values() {
+                    println!("Paket • {}:{} • Güncelleme var", pkg.source, pkg.id);
+                }
                 return Ok(());
             }
             if o.all {

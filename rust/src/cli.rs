@@ -1,26 +1,46 @@
 mod actions;
 mod apps;
+mod backup_report;
 mod catalog;
+mod console;
 mod debloat;
+mod driver_model;
 mod engine;
+mod events;
+mod explorer;
 mod frames;
 mod games;
+mod health_report;
+mod installed_report;
+mod interfaces;
+mod inventory;
+mod journal_report;
+mod maintenance;
 mod network;
 mod path;
+mod power_report;
 mod profiles;
+mod recovery;
+mod scheduled;
+mod security_report;
+mod sensor_sources;
 mod sensors;
 mod startup;
 mod storage;
 mod system;
+mod thermals;
+mod wmi;
 
 const HELP: &str = r#"WinOpt • Windows x64
 
   winopt list | validate | audit [--catalog ad,...] [--only id,...] [--details]
   winopt apply [--catalog ad,...] [--only id,...] [--dry-run] [--yes]
                [--no-restore-point] [--restart-explorer]
-  winopt journals | revert [--journal dosya] [--yes] [--restart-explorer]
-  winopt hardware | measure | monitor | health | drivers | traffic | battery
-  winopt startup | services [--only ad,...] [--details]
+  winopt journals [--json] [--journal dosya]
+  winopt revert [--journal dosya] [--dry-run] [--expected SHA256] [--yes] [--restart-explorer]
+  winopt hardware | measure | monitor | health | drivers | traffic | battery [--json] | security [--json]
+  winopt lab power [--json]
+  winopt startup | services [--only ad,...] [--details] | --editable
   winopt startup --enable AD | --disable AD [--dry-run] [--yes]
   winopt services --manual AD | --auto AD | --disable AD [--dry-run] [--yes]
   winopt storage [--details] [--browsers] | --history | --large dizin | --duplicates dizin
@@ -29,11 +49,26 @@ const HELP: &str = r#"WinOpt • Windows x64
   winopt storage --clean --dry-run | --yes
   winopt bench [--rounds 1-10] [--no-ping] [--save] | --history | --quality
   winopt apps help
-  winopt frames dosya.csv | --history
+  winopt analysis [auto|oyun|gelistirici|gizlilik]
+  winopt health --json [--days 1|7|30]
+  winopt health [--days 1|7|30] [--filter critical|system|crash|hang] [--search metin]
+  winopt lab baseline|history|game-load|game-check|cpu30|cpu60|boot|disk|power|thermal|ipv4|ipv6|idle|download|upload
+  winopt maintenance check|scan|verify | repair-image --yes | repair-files --yes
+  winopt recovery points [--json] | enable --yes | point --yes | wizard --yes
+  winopt drivers [--json] | --scan [--json] | --cached [--json]
+  winopt drivers --export INF [KLASÖR] --yes | --install GUID:REV --yes
+  winopt traffic --watch|--sample|--save [bağdaştırıcı]
+  winopt storage --map DİZİN --json | --clean --days 7|14|30 [--only ID,...] --dry-run|--yes
+  winopt bench --export DOSYA.json | --clear-history --yes
+  winopt frames dosya.csv | --history | --processes | --capture PID --yes
+  winopt frames --import dosya.csv | --compare 1,2 | --export dosya.txt
+  winopt games --profiles | --save EXE gaming|competitive --yes | --forget EXE --yes
+  winopt games --watch EXE --yes | --status | --stop --yes | --recover --yes | --check | --load
   winopt games [--gpu DOSYA 0|1|2 --dry-run | --yes]
   winopt profiles list | recommend | preview AD | apply AD --yes
   winopt profiles export DOSYA [AD] | preview-import DOSYA | import DOSYA --yes
-  winopt profiles backup [DOSYA] | backups | diff DOSYA | restore DOSYA --yes
+  winopt profiles backup [DOSYA] | backups [--json] | diff DOSYA [--json]
+  winopt profiles restore DOSYA [--expected SHA256] --yes
   winopt path [enable|disable --yes]
 
 Katalog ve kayıt dizinlerini --catalog-dir ve --journal-dir ile seçebilirsiniz."#;
@@ -54,6 +89,9 @@ fn dispatch(cmd: &str, args: &[String]) -> Result<(), String> {
         "games" => games::run(args),
         "profiles" => profiles::run(args),
         "path" => path::run(args),
+        "sensor-data" if args.is_empty() => sensors::data(),
+        "analysis" | "lab" | "recovery" | "maintenance" => system::run(cmd, args),
+        "services" | "startup" if args == ["--editable"] => startup::editable(cmd),
         "services" | "startup"
             if args.iter().any(|s| {
                 matches!(s.as_str(), "--enable" | "--disable" | "--manual" | "--auto")

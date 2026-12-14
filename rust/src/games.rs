@@ -1,4 +1,6 @@
 //! Read local launcher manifests without starting games or recursively scanning drives.
+#[path = "play.rs"]
+pub(crate) mod play;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -51,7 +53,7 @@ fn safe_meta(m: &fs::Metadata) -> bool {
     m.file_attributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT) == 0
 }
 
-fn directory(input: &Path) -> Option<PathBuf> {
+pub(crate) fn directory(input: &Path) -> Option<PathBuf> {
     let mut parts = input.components();
     if !matches!(parts.next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
         || parts.next() != Some(Component::RootDir)
@@ -447,7 +449,7 @@ fn gpu(input: &str, mode: &str, dry: bool) -> Result<(), String> {
     }
     let tweak = json!({"id":format!("gaming.gpu.{mode}"),"title":format!("GPU • {}",MODES[mode]),"catalogId":"gaming","refresh":"none",
         "actions":[{"type":"registry","path":format!(r"HKCU\{GPU_KEY}"),"name":exe,"kind":"String","value":merge(&current,mode),"observed":current}]});
-    crate::engine::startup_change(tweak, !dry, dry, None)
+    crate::engine::startup_change(vec![tweak], !dry, dry, None)
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -479,7 +481,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         {
             gpu(path, mode, action == "--dry-run")
         }
-        _ => Err("games [--gpu TAM_EXE_YOLU 0|1|2 --dry-run|--yes]".into()),
+        _ => play::run(args),
     }
 }
 

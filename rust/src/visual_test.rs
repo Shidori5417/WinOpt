@@ -1,0 +1,107 @@
+//! Optional screenshot harness. Never built into the portable distribution.
+use eframe::egui::*;
+pub fn frame_data() -> String {
+    let peaks: Vec<_> = (0..60)
+        .map(|i| if i % 17 == 8 { 55 } else { 13 + i * 23 % 8 })
+        .collect();
+    serde_json::json!([{"Time":"2026-12-12T20:00:00+03:00","Imported":true,"Metrics":{"Source":"Örnek.exe","Count":300,"Fps":75.0,"Low":18.0,"Mean":13.33,"P99":55.0,"Peaks":peaks,"Spikes":4,"Threshold":50.0}}]).to_string()
+}
+use std::{
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+pub fn step(ctx: &Context) -> Option<(usize, bool)> {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let dir = std::env::var_os("WINOPT_VISUAL_TEST").map(std::path::PathBuf::from)?;
+    let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+    ctx.input(|input| {
+        for event in &input.events {
+            if let Event::Screenshot {
+                image, user_data, ..
+            } = event
+                && let Some(id) = user_data
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.downcast_ref::<usize>())
+                && !dir.join(format!("screen-{id}.png")).exists()
+            {
+                let pixels = image
+                    .pixels
+                    .iter()
+                    .flat_map(|p| p.to_array())
+                    .collect::<Vec<u8>>();
+                let _ = image::save_buffer(
+                    dir.join(format!("screen-{id}.png")),
+                    &pixels,
+                    image.width() as u32,
+                    image.height() as u32,
+                    image::ColorType::Rgba8,
+                );
+            }
+        }
+    });
+    let compact = std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some();
+    if compact {
+        static RESIZE: std::sync::Once = std::sync::Once::new();
+        RESIZE.call_once(|| ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(960., 610.))));
+    }
+    let driver = std::env::var_os("WINOPT_TEST_DRIVER").is_some();
+    let journals = std::env::var_os("WINOPT_TEST_JOURNALS").is_some();
+    let next = [
+        (31, compact),
+        (21, compact),
+        (20, compact),
+        (29, false),
+        (30, true),
+        (23, compact),
+        (24, compact),
+        (19usize, compact),
+        (28, compact),
+        (0, false),
+        (2, false),
+        (16, true),
+        (22, false),
+        (18, false),
+        (9, false),
+    ]
+    .into_iter()
+    .filter(|(id, _)| {
+        if std::env::var_os("WINOPT_TEST_PROGRAMS").is_some() {
+            *id == 31
+        } else if std::env::var_os("WINOPT_TEST_SECURITY").is_some() {
+            *id == 21
+        } else if std::env::var_os("WINOPT_TEST_POWER").is_some() {
+            *id == 20
+        } else if std::env::var_os("WINOPT_TEST_TOOLS").is_some() {
+            matches!(*id, 29 | 30)
+        } else if std::env::var_os("WINOPT_TEST_BACKUPS").is_some() {
+            *id == 23
+        } else if journals {
+            *id == 24
+        } else if driver {
+            *id == 19
+        } else {
+            !compact || *id == 28
+        }
+    })
+    .find(|(page, _)| !dir.join(format!("screen-{page}.png")).exists());
+    let Some((page, light)) = next.filter(|_| elapsed < 45.) else {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+        return None;
+    };
+    let last =
+        ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
+    if elapsed - last
+        > if page == 21 || page == 31 {
+            9.
+        } else if matches!(page, 0 | 9 | 28 | 19 | 20 | 23 | 24 | 30) {
+            6.
+        } else {
+            1.
+        }
+    {
+        ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::new(page)));
+    }
+    ctx.request_repaint_after(Duration::from_millis(150));
+    Some((page, light))
+}

@@ -1,0 +1,205 @@
+//! Interactive timeline of measured frame durations. Reports come from the
+//! same validated snapshots as the CLI, never from parsing localized labels.
+use crate::{
+    panels::save_path,
+    reports::{self, Metrics, Report},
+    theme::*,
+};
+use eframe::egui::*;
+#[derive(Default)]
+pub struct Frames {
+    reports: Vec<Report>,
+    current: usize,
+    reference: Option<usize>,
+}
+impl Frames {
+    pub fn load(&mut self, output: &str) -> Result<String, String> {
+        let rows = reports::read_reports(output.as_bytes())?;
+        let count = rows.len();
+        self.reports = rows;
+        self.choose(0);
+        if count == 0 {
+            Ok("Henüz ölçüm yok. Canlı ölçüm başlatın veya bir CSV dosyası seçin.".into())
+        } else {
+            Ok(format!("{count} ölçüm hazır."))
+        }
+    }
+    fn choose(&mut self, index: usize) {
+        self.current = index;
+        self.reference = self.reports.get(index).and_then(|r| {
+            self.reports
+                .iter()
+                .enumerate()
+                .filter(|(j, other)| *j != index && r.metrics.matches(&other.metrics))
+                .min_by_key(|(j, _)| (*j < index, j.abs_diff(index)))
+                .map(|(j, _)| j)
+        });
+    }
+    fn label(&self, i: usize) -> String {
+        let r = &self.reports[i];
+        format!(
+            "{}  ·  {}  ·  {:.1} FPS",
+            r.metrics.source,
+            r.label(),
+            r.metrics.fps
+        )
+    }
+    fn text(&self) -> Option<String> {
+        let report = self.reports.get(self.current)?;
+        if let Some(reference) = self.reference {
+            reports::comparison(
+                &self.reports,
+                Some(&format!("{},{}", self.current + 1, reference + 1)),
+            )
+            .ok()
+        } else {
+            Some(reports::render(report, None))
+        }
+    }
+    pub fn draw(&mut self, ui: &mut Ui, p: Palette, idle: bool) -> Option<(String, String)> {
+        if self.reports.is_empty() {
+            return None;
+        }
+        let mut save = None;
+        p.card().show(ui,|ui|{
+            ui.set_width(ui.available_width());
+            let mut selected=self.current;
+            ui.horizontal_wrapped(|ui|{
+                ui.label(bold("Ölçüm",15.));
+                ComboBox::from_id_salt("report").width(380.).selected_text(self.label(selected)).show_ui(ui,|ui|{
+                    for j in 0..self.reports.len(){ui.selectable_value(&mut selected,j,self.label(j));}
+                });
+                if idle&&p.button(ui,"Raporu kaydet",false).clicked()&&let Some(path)=save_path("txt")&&let Some(body)=self.text(){save=Some((path,body))}
+            });
+            if selected!=self.current{self.choose(selected)}
+            let m=&self.reports[self.current].metrics;
+            let mut reference=self.reference;
+            ui.horizontal_wrapped(|ui|{
+                ui.label(bold("Referans",15.).color(p.purple));
+                ComboBox::from_id_salt("reference").width(375.).selected_text(reference.map_or("Karşılaştırma yok".into(),|j|self.label(j))).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut reference,None,"Karşılaştırma yok");
+                    for (j,r) in self.reports.iter().enumerate(){
+                        if j!=self.current&&m.matches(&r.metrics){ui.selectable_value(&mut reference,Some(j),self.label(j));}
+                    }
+                });
+            });
+            self.reference=reference;
+            let prior=reference.map(|j|&self.reports[j].metrics);
+            ui.separator();
+            ui.columns(3,|cols|{
+                for (col,(title,value,old,unit,lower)) in cols.iter_mut().zip([
+                    ("Ortalama",m.fps,prior.map(|x|x.fps),"FPS",false),
+                    ("%1 düşük",m.low,prior.map(|x|x.low),"FPS",false),
+                    ("P99 kare süresi",m.p99,prior.map(|x|x.p99),"ms",true)]){
+                    col.colored_label(p.muted,title);
+                    col.label(bold(format!("{value:.2} {unit}").replace('.',","),22.));
+                    if let Some(base)=old{
+                        let diff=value-base;
+                        let c=if diff.abs()<0.005{p.muted}else if (diff<0.)==lower{p.green}else{p.warn};
+                        col.colored_label(c,format!("{diff:+.2} {unit}").replace('.',","));
+                    }
+                }
+            });
+            ui.add_space(5.);
+            timeline(ui,p,m,prior);
+            ui.horizontal_wrapped(|ui|{
+                ui.colored_label(p.accent,format!("{} kare aralığı",m.count));
+                ui.colored_label(p.warn,format!("{} olası takılma",m.spikes));
+                ui.colored_label(p.muted,format!("Eşik {:.2} ms   ·   Ortalama {:.2} ms",m.threshold,m.mean));
+            });
+            ui.small("İlk kareden son kareye 60 bölümün en uzun kare süresi. Aynı sahneyi ve ayarları karşılaştırın.");
+        });
+        save
+    }
+}
+fn timeline(ui: &mut Ui, p: Palette, m: &Metrics, prior: Option<&Metrics>) {
+    let (full, hover) = ui.allocate_exact_size(vec2(ui.available_width(), 170.), Sense::hover());
+    let painter = ui.painter();
+    let r = Rect::from_min_max(full.min + vec2(66., 10.), full.max - vec2(8., 10.));
+    let max = m
+        .peaks
+        .iter()
+        .chain(prior.into_iter().flat_map(|b| b.peaks.iter()))
+        .copied()
+        .fold(1., f64::max)
+        * 1.06;
+    let pt = |i: usize, value: f64| {
+        pos2(
+            r.left() + r.width() * i as f32 / (reports::BUCKETS - 1) as f32,
+            r.bottom() - r.height() * (value / max) as f32,
+        )
+    };
+    for i in 0..=4 {
+        let ms = max * i as f64 / 4.;
+        let y = pt(0, ms).y;
+        painter.hline(r.x_range(), y, Stroke::new(1_f32, p.border));
+        painter.text(
+            pos2(r.left() - 8., y),
+            Align2::RIGHT_CENTER,
+            format!("{ms:.1}"),
+            FontId::proportional(12.),
+            p.muted,
+        );
+    }
+    if max >= m.threshold {
+        painter.hline(
+            r.x_range(),
+            pt(0, m.threshold).y,
+            Stroke::new(1_f32, p.warn),
+        );
+    }
+    for (sample, c) in [(prior, p.purple), (Some(m), p.accent)] {
+        if let Some(sample) = sample {
+            let points = sample
+                .peaks
+                .iter()
+                .enumerate()
+                .map(|(j, v)| pt(j, *v))
+                .collect();
+            painter.add(Shape::line(points, Stroke::new(2_f32, c)));
+        }
+    }
+    for (i, &v) in m.peaks.iter().enumerate() {
+        if v > m.threshold {
+            painter.circle_filled(pt(i, v), 3., p.warn);
+        }
+    }
+    if let Some(at) = hover.hover_pos().filter(|a| r.contains(*a)) {
+        let j = (((at.x - r.left()) / r.width()) * (reports::BUCKETS - 1) as f32).round() as usize;
+        let point = pt(j, m.peaks[j]);
+        painter.vline(point.x, r.y_range(), Stroke::new(1_f32, p.muted));
+        painter.circle_filled(point, 4., p.accent);
+        let mut hint = format!("Bölüm {} • {:.2} ms", j + 1, m.peaks[j]);
+        if let Some(other) = prior {
+            hint.push_str(&format!("\nReferans {:.2} ms", other.peaks[j]));
+        }
+        hover.on_hover_text(hint);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn record(name: &str, fps: f64) -> serde_json::Value {
+        serde_json::json!({"Time":"2026-12-12T10:00:00Z","Imported":true,"Metrics":{"Source":name,"Count":240,"Fps":fps,"Low":40.,"Mean":16.,"P99":23.,"Peaks":vec![23.;60],"Spikes":0,"Threshold":50.}})
+    }
+    #[test]
+    fn comparisons_follow_the_selected_game() {
+        let input = serde_json::json!([
+            record("game.exe", 70.),
+            record("other.exe", 62.),
+            record("GAME.exe", 60.)
+        ]);
+        let mut frames = Frames::default();
+        frames.load(&input.to_string()).unwrap();
+        assert_eq!(frames.reference, Some(2));
+        assert!(frames.text().unwrap().contains("+10.0 FPS"));
+        frames.choose(1);
+        assert_eq!(frames.reference, None);
+        assert!(!frames.text().unwrap().contains("Referans"));
+        frames.choose(2);
+        assert_eq!(frames.reference, Some(0));
+        assert!(frames.text().unwrap().contains("-10.0 FPS"));
+        frames.load("[]").unwrap();
+        assert!(frames.text().is_none());
+    }
+}

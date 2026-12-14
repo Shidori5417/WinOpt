@@ -2,7 +2,7 @@
 use crate::storage::{local_data, new_log, save_log};
 use chrono::{DateTime, FixedOffset, Local};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fs, path::PathBuf, process::Command};
+use std::{collections::BTreeSet, fs};
 
 const APPS: &[(&str, &str, &str, &str, &str)] = &[
     (
@@ -346,83 +346,18 @@ const PROFILES: &[Profile] = &[
     },
 ];
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "PascalCase")]
-struct Entry {
-    family: String,
-    full_name: String,
-    version: String,
-    removable: bool,
+pub(crate) struct Entry {
+    pub(crate) family: String,
+    pub(crate) full_name: String,
+    pub(crate) version: String,
+    pub(crate) removable: bool,
 }
 
-const CHECK: &str = r#"
-$ErrorActionPreference='Stop'
-[Console]::OutputEncoding=[Text.Encoding]::UTF8
-Import-Module "$PSHOME\Modules\Appx\Appx.psd1" -ErrorAction Stop
-function Test-Removable($p) {
-    ($p.NonRemovable -eq $false -and $p.IsFramework -eq $false -and
-        $p.IsResourcePackage -eq $false -and $p.IsDevelopmentMode -eq $false -and
-        $p.IsPartiallyStaged -eq $false -and $p.SignatureKind -eq 'Store' -and $p.Status -eq 'Ok')
-}
-$packages=@(Appx\Get-AppxPackage -PackageTypeFilter Main)
-"#;
-
-const SCAN: &str = r#"
-$rows=@(foreach($p in $packages){
-    [pscustomobject]@{
-        Family=$p.PackageFamilyName
-        FullName=$p.PackageFullName
-        Version="$($p.Version)"
-        Removable=(Test-Removable $p)
-    }
-})
-ConvertTo-Json -InputObject $rows -Compress
-"#;
-const REMOVE: &str = r#"
-$targets=@($packages | Where-Object { $_.PackageFamilyName -eq $env:WINOPT_FAMILY })
-if ($targets.Count -ne 1 -or $targets[0].PackageFullName -ne $env:WINOPT_FULLNAME -or
-    !(Test-Removable $targets[0])) { throw 'Paket değişti veya korumalı.' }
-Appx\Remove-AppxPackage -Package $targets[0].PackageFullName -ErrorAction Stop
-"#;
-
-fn appx(target: Option<&Entry>) -> Result<String, String> {
-    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-    let mut buf = [0u16; 260];
-    // SAFETY: the buffer holds exactly the advertised number of UTF-16 units.
-    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 || n >= buf.len() {
-        return Err("Sistem klasörü bulunamadı.".into());
-    }
-    let exe = PathBuf::from(String::from_utf16_lossy(&buf[..n]))
-        .join(r"WindowsPowerShell\v1.0\powershell.exe");
-    let mut command = Command::new(exe);
-    let action = if let Some(p) = target {
-        command
-            .env("WINOPT_FAMILY", &p.family)
-            .env("WINOPT_FULLNAME", &p.full_name);
-        REMOVE
-    } else {
-        SCAN
-    };
-    let out = command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            &format!("{CHECK}\n{action}"),
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-fn scan() -> Result<Vec<Entry>, String> {
-    serde_json::from_str(appx(None)?.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Paket listesi okunamadı. {e}"))
-}
+#[path = "packages.rs"]
+mod packages;
+pub(crate) use packages::{Labels, scan, scan_labels};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
@@ -512,6 +447,18 @@ fn match_family<'a>(entries: &'a [Entry], family: &str) -> (Option<&'a Entry>, b
     )
 }
 
+pub(crate) fn remove_installed(entry: &Entry) -> Result<(), String> {
+    let name = entry.family.split('_').next().unwrap_or_default();
+    if crate::apps::protected_store(name)
+        || name.is_empty()
+        || !entry.removable
+        || entry.full_name.is_empty()
+    {
+        return Err("Uygulama korumalı.".into());
+    }
+    packages::remove(entry)
+}
+
 fn remove(entry: &Entry, profile: &str) -> Result<(), String> {
     let app = APPS
         .iter()
@@ -532,13 +479,15 @@ fn remove(entry: &Entry, profile: &str) -> Result<(), String> {
         error: None,
     };
     save_log(&mut file, &r)?;
-    let result = appx(Some(entry)).and_then(|_| scan()).and_then(|entries| {
-        if match_family(&entries, &entry.family).0.is_some() {
-            Err("Kaldırma doğrulanamadı. Paket hâlâ kurulu.".into())
-        } else {
-            Ok(())
-        }
-    });
+    let result = packages::remove(entry)
+        .and_then(|_| scan())
+        .and_then(|entries| {
+            if match_family(&entries, &entry.family).0.is_some() {
+                Err("Kaldırma doğrulanamadı. Paket hâlâ kurulu.".into())
+            } else {
+                Ok(())
+            }
+        });
     match &result {
         Ok(()) => r.status = "Kaldırıldı".into(),
         Err(e) => r.error = Some(e.clone()),

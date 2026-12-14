@@ -13,6 +13,14 @@ name = "winopt-cli"
 path = "src/cli.rs"
 
 [dependencies]
+windows = {version="0.62.2",default-features=false,features=[
+ "std","Win32_System_Com_StructuredStorage","Win32_System_Ole","Win32_System_Variant",
+ "Win32_System_Wmi","Win32_System_Rpc","Win32_System_TaskScheduler","Win32_Security",
+ "Win32_System_WinRT","Management_Deployment","ApplicationModel","Win32_System_UpdateAgent"
+]}
+image = {version="0.25",default-features=false,features=["png"],optional=true}
+zip = {version="4.6",default-features=false,features=["deflate"]}
+eframe = {version="0.33",default-features=false,features=["default_fonts","glow"]}
 roxmltree = "0.20"
 base64 = "0.22"
 csv = "1"
@@ -22,12 +30,15 @@ serde_json = "1"
 sha2 = "0.10"
 winreg = "0.55"
 windows-sys = {version="0.61",features=[
+ "Win32_System_IO","Win32_System_Services","Win32_Globalization","Win32_System_EventLog",
+ "Win32_System_Restore","Win32_System_RestartManager",
+ "Win32_System_Diagnostics_ToolHelp","Win32_System_Performance","Win32_UI_Controls_Dialogs",
  "Win32_Foundation","Win32_Storage_FileSystem","Win32_NetworkManagement_IpHelper",
  "Win32_NetworkManagement_Ndis","Win32_Networking_WinSock","Win32_Security_Cryptography",
- "Win32_System_Power","Win32_System_Registry","Win32_System_SystemInformation",
+ "Win32_System_Power","Win32_System_Registry","Win32_System_SystemInformation","Win32_System_TpmBaseServices",
  "Win32_System_LibraryLoader","Win32_System_Threading","Win32_UI_WindowsAndMessaging",
  "Win32_UI_Controls","Win32_UI_HiDpi","Win32_Graphics_Gdi","Win32_System_Console",
- "Win32_UI_Input_KeyboardAndMouse"
+ "Win32_UI_Input_KeyboardAndMouse","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_System_Com","Win32_System_JobObjects","Win32_Security"
 ]}
 
 [profile.release]

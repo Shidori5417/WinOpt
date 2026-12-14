@@ -1,524 +1,1627 @@
-//! Native Windows front end. Keep command execution and file IO off the message loop.
-use crate::pages::{PAGES, arguments};
+use crate::{
+    chart::Metrics,
+    jobs::Job,
+    pages::PAGES,
+    panels::{State, catalog, fold},
+    theme::*,
+};
+use eframe::egui::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
-    os::windows::process::CommandExt,
-    process::Command,
-    ptr::{null, null_mut},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
-    },
+    collections::BTreeSet,
+    path::PathBuf,
+    time::{Duration, Instant},
 };
-use windows_sys::Win32::{
-    Foundation::*,
-    Graphics::Gdi::*,
-    System::LibraryLoader::GetModuleHandleW,
-    UI::{HiDpi::*, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
-};
-
-const NAV: usize = 101;
-const ACTION: usize = 110;
-const DISPATCH: u32 = WM_APP + 1;
-static WRITING: AtomicBool = AtomicBool::new(false);
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
+use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+const GROUPS: &[(&str, &[usize])] = &[
+    ("SİSTEM", &[0, 1, 26, 28, 27, 21]),
+    ("OPTİMİZASYON", &[22, 3, 4, 5, 2, 6, 7]),
+    ("OYUN", &[17, 18]),
+    ("AĞ", &[8, 9]),
+    ("UYGULAMALAR", &[10, 31, 11, 12, 32]),
+    ("BAKIM", &[13, 14, 15, 16, 19, 20, 29]),
+    ("KURTARMA", &[24, 23, 30, 25]),
+];
+const ICONS: &[char] = &[
+    '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+    '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+];
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Settings {
+    auto_update: bool,
+    auto_drivers: bool,
+    recent: Vec<usize>,
+    light: bool,
+    stars: BTreeSet<usize>,
+    slow: bool,
 }
-unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
-    // All UI state belongs to the message loop, including events sent synchronously by controls.
+fn prefs() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"WinOpt\Rust\ui.json"))
+}
+fn elevate() -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let path = exe.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
     unsafe {
-        match msg {
-            WM_GETMINMAXINFO => {
-                let min = &mut (*(l as *mut MINMAXINFO)).ptMinTrackSize;
-                let dpi = GetDpiForSystem() as i32;
-                min.x = (780 * dpi / 96).min(GetSystemMetrics(SM_CXSCREEN));
-                min.y = (490 * dpi / 96).min(GetSystemMetrics(SM_CYSCREEN));
-                0
-            }
-            WM_COMMAND | WM_SIZE => {
-                PostMessageW(hwnd, DISPATCH, w, msg as isize);
-                0
-            }
-            WM_CLOSE if WRITING.load(Ordering::Relaxed) => {
-                inform(
-                    hwnd,
-                    "İşlem sürüyor. Kapatmadan önce tamamlanmasını bekleyin.",
-                );
-                0
-            }
-            WM_DESTROY => {
-                PostQuitMessage(0);
-                0
-            }
-            _ => DefWindowProcW(hwnd, msg, w, l),
-        }
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            windows_sys::w!("runas"),
+            path.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        ) as usize
+            > 32
     }
 }
-
-fn inform(parent: HWND, msg: &str) {
-    unsafe {
-        MessageBoxW(
-            parent,
-            wide(msg).as_ptr(),
-            wide("WinOpt").as_ptr(),
-            MB_ICONINFORMATION,
-        );
-    }
-}
-fn set(h: HWND, s: &str) {
-    unsafe {
-        SetWindowTextW(h, wide(s).as_ptr());
-    }
-}
-fn input(h: HWND) -> String {
-    unsafe {
-        let mut buf = vec![0; GetWindowTextLengthW(h) as usize + 1];
-        let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
-        String::from_utf16_lossy(&buf[..n as usize])
-    }
-}
-
-fn execute(args: &[String]) -> Result<String, String> {
-    let exe = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("winopt-cli.exe");
-    let out = Command::new(exe)
-        .args(args)
-        .creation_flags(0x08000000)
-        .output()
-        .map_err(|e| format!("winopt-cli.exe başlatılamadı. {e}"))?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if !out.stderr.is_empty() {
-        text.push('\n');
-        text.push_str(&String::from_utf8_lossy(&out.stderr))
-    }
-    if out.status.success() {
-        Ok(text)
+fn facts() -> (String, String) {
+    use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
+    let root = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let get = |path: &str, key: &str| {
+        root.open_subkey(path)
+            .and_then(|k| k.get_value::<String, _>(key))
+            .unwrap_or_default()
+    };
+    let ver = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let build = get(ver, "CurrentBuildNumber");
+    let os = if build.parse::<u32>().unwrap_or_default() >= 22000 {
+        "Windows 11"
     } else {
-        Err(text)
-    }
+        "Windows"
+    };
+    let cpu = get(
+        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+        "ProcessorNameString",
+    )
+    .replace("(R)", "")
+    .replace("(TM)", "");
+    (
+        format!("{os} {}   /   {build}", get(ver, "DisplayVersion")),
+        cpu.trim().into(),
+    )
 }
-
-struct Ui {
-    hwnd: HWND,
-    nav: HWND,
-    title: HWND,
-    hint: HWND,
-    edit: HWND,
-    actions: [HWND; 4],
-    output: HWND,
-    status: HWND,
-    brand: HWND,
+struct Request {
     page: usize,
-    scale: i32,
-    job: Option<Receiver<Result<String, String>>>,
-    live: bool,
-    chart: crate::chart::Chart,
+    label: String,
+    args: Vec<String>,
+    preview: Option<String>,
 }
-impl Ui {
-    fn layout(&mut self) {
-        unsafe {
-            let mut rect = RECT::default();
-            GetClientRect(self.hwnd, &mut rect);
-            let s = self.scale;
-            let width = rect.right * 96 / s;
-            let height = rect.bottom * 96 / s;
-            let nav = if width < 800 { 160 } else { 210 };
-            let left = nav + 40;
-            let space = (width - left - 20).max(240);
-            let place = |h, x, y, w, ht| {
-                MoveWindow(h, x * s / 96, y * s / 96, w * s / 96, ht * s / 96, 1);
-            };
-            place(self.brand, 18, 17, nav, 40);
-            place(self.nav, 14, 68, nav, (height - 84).max(80));
-            place(self.title, left, 17, space, 38);
-            place(self.hint, left, 60, space, 48);
-            let editable = PAGES[self.page]
-                .actions
-                .iter()
-                .any(|(_, cmd)| cmd.contains('@'));
-            let top = if editable { 152 } else { 108 };
-            place(self.edit, left, 108, space, 280);
-            ShowWindow(self.edit, if editable { SW_SHOW } else { SW_HIDE });
-            for (i, b) in self.actions.iter().enumerate() {
-                place(*b, left + (space / 4) * i as i32, top, space / 4 - 6, 36);
+struct App {
+    programs: crate::installed_view::Programs,
+    security: crate::security_view::SecurityView,
+    power: crate::power_view::PowerView,
+    tools: crate::maintenance_view::Tools,
+    backups: crate::backup_view::Backups,
+    journals: crate::journal_view::Journals,
+    health: crate::health_view::Health,
+    frames: crate::frame_view::Frames,
+    drivers: crate::driver_view::Drivers,
+    driver_scan: bool,
+    page: usize,
+    states: Vec<State>,
+    cats: Vec<Option<Value>>,
+    query: String,
+    settings: Settings,
+    prev: Vec<usize>,
+    next: Vec<usize>,
+    metrics: Metrics,
+    clock: Instant,
+    sensor_due: Instant,
+    gpu: crate::gpu::Worker,
+    fallback: [Option<f64>; 3],
+    fallback_due: Instant,
+    sensor: Option<std::sync::mpsc::Receiver<[Option<f64>; 3]>>,
+    net: crate::traffic_view::Traffic,
+    paused: bool,
+    task: Option<(usize, Job)>,
+    pending: Option<Request>,
+    after: Option<Request>,
+    admin: bool,
+    notice: String,
+    system: (String, String),
+    monitor_error: String,
+}
+fn catalogs() -> Vec<Option<Value>> {
+    let mut cats: Vec<_> = (0..PAGES.len()).map(catalog).collect();
+    let mut combined = Vec::new();
+    for c in cats[2..=7].iter().flatten() {
+        for row in c["tweaks"].as_array().into_iter().flatten() {
+            let mut entry = serde_json::json!({});
+            for key in [
+                "id",
+                "title",
+                "category",
+                "risk",
+                "breaks",
+                "description",
+                "exclusiveGroup",
+            ] {
+                entry[key] = row[key].clone();
             }
-            place(self.status, left, top + 48, space, 24);
-            let available = (height - top - 98).max(44);
-            let out_h = if self.page == 1 && available >= 315 {
-                148
-            } else {
-                available
-            };
-            place(self.output, left, top + 80, space, out_h);
-            self.chart.area = RECT {
-                left: left * s / 96,
-                top: (top + 90 + out_h) * s / 96,
-                right: (left + space) * s / 96,
-                bottom: (height - 10) * s / 96,
-            };
-            InvalidateRect(self.hwnd, null(), 1);
+            combined.push(entry);
         }
     }
-    fn select(&mut self, index: usize) {
-        if self.job.is_some() && WRITING.load(Ordering::Relaxed) {
-            return;
-        }
-        self.page = index;
-        self.chart = Default::default();
-        unsafe {
-            SendMessageW(self.edit, CB_RESETCONTENT, 0, 0);
-        }
-        self.live = false;
-        self.job = None;
-        let p = &PAGES[index];
-        set(self.title, p.name);
-        set(self.hint, p.hint);
-        set(self.edit, "");
-        set(self.output, "");
-        set(self.status, "Hazır");
-        for (i, b) in self.actions.iter().enumerate() {
-            unsafe {
-                EnableWindow(*b, 1);
-            }
-            if let Some((name, _)) = p.actions.get(i) {
-                set(*b, name);
-                unsafe {
-                    ShowWindow(*b, SW_SHOW);
-                }
+    cats[22] = Some(serde_json::json!({"tweaks":combined}));
+    cats
+}
+fn dns_suggestion<'a>(report: &str, network: &'a Value) -> Option<&'a str> {
+    let id = report
+        .lines()
+        .find(|line| line.starts_with("Öneri: "))?
+        .rsplit_once("ayar kimliği ")?
+        .1
+        .trim();
+    network["tweaks"]
+        .as_array()?
+        .iter()
+        .find(|row| row["id"] == id && row["exclusiveGroup"] == "dns")?["id"]
+        .as_str()
+}
+fn preview(args: &[String]) -> Option<Vec<String>> {
+    let mut a = args.to_vec();
+    let t = args.first()?.as_str();
+    match t {
+        "profiles" if a[1] == "apply" || a[1] == "import" => {
+            a[1] = if a[1] == "apply" {
+                "preview"
             } else {
-                unsafe {
-                    ShowWindow(*b, SW_HIDE);
-                }
+                "preview-import"
             }
+            .into();
+            a.pop();
         }
-        self.layout();
-        if (matches!(
-            p.actions[0].1.split_whitespace().next(),
-            Some(
-                "list"
-                    | "hardware"
-                    | "monitor"
-                    | "journals"
-                    | "apps"
-                    | "services"
-                    | "startup"
-                    | "drivers"
-                    | "games"
-                    | "security"
-                    | "battery"
-                    | "traffic"
-            )
-        ) || matches!(
-            p.actions[0].1,
-            "profiles list" | "profiles backups" | "debloat --profiles"
-        )) && p.actions[0].1 != "apps upgrade"
+        "apply" | "revert" | "startup" | "services" | "debloat" | "storage" | "games"
+            if t != "games" || a[1] == "--gpu" =>
         {
-            self.start(0)
+            let k = a.iter().position(|s| s == "--yes")?;
+            a[k] = "--dry-run".into();
+            if matches!(t, "storage" | "apply") {
+                a.extend(["--snapshot".into(), "new".into()]);
+            }
+        }
+        "profiles" if a[1] == "restore" => {
+            a[1] = "diff".into();
+            a.pop();
+        }
+        "apps"
+            if matches!(
+                a[1].as_str(),
+                "remove-installed" | "install" | "uninstall" | "upgrade" | "import"
+            ) =>
+        {
+            *a.last_mut()? = "--dry-run".into();
+        }
+        _ => return None,
+    }
+    if t == "profiles" && a[1] == "preview" && a.get(2).is_some_and(|s| s == "--only") {
+        a.extend(["--snapshot".into(), "new".into()]);
+    }
+    Some(a)
+}
+impl App {
+    fn new(ctx: &Context) -> Self {
+        fonts(ctx);
+        let mut settings: Settings = prefs()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        settings.stars.retain(|i| *i < PAGES.len());
+        settings.recent.retain(|i| *i < PAGES.len());
+        settings.recent.truncate(4);
+        let auto = settings.auto_update && !cfg!(feature = "image");
+        Palette::get(settings.light).apply(ctx, settings.light);
+        let mut metrics = Metrics::default();
+        metrics.sample();
+        Self {
+            health: Default::default(),
+            journals: Default::default(),
+            backups: Default::default(),
+            programs: Default::default(),
+            security: Default::default(),
+            power: Default::default(),
+            tools: Default::default(),
+            frames: Default::default(),
+            drivers: Default::default(),
+            driver_scan: false,
+            page: 0,
+            states: (0..PAGES.len()).map(State::new).collect(),
+            cats: catalogs(),
+            query: String::new(),
+            settings,
+            prev: Vec::new(),
+            next: Vec::new(),
+            metrics,
+            clock: Instant::now(),
+            sensor_due: Instant::now(),
+            gpu: crate::gpu::Worker::new(ctx),
+            fallback: [None; 3],
+            fallback_due: Instant::now(),
+            sensor: None,
+            net: Default::default(),
+            paused: false,
+            task: auto.then(|| {
+                (
+                    25,
+                    Job::new(
+                        ctx,
+                        vec!["apps".into(), "update-install".into(), "--yes".into()],
+                        true,
+                    ),
+                )
+            }),
+            pending: None,
+            after: None,
+            admin: unsafe { IsUserAnAdmin() != 0 },
+            notice: String::new(),
+            system: facts(),
+            monitor_error: String::new(),
         }
     }
-    fn start(&mut self, i: usize) {
-        let Some(&(label, cmd)) = PAGES[self.page].actions.get(i) else {
-            return;
-        };
-        if cmd == "stop" {
-            self.live = false;
-            set(self.status, "Duraklatıldı");
+    fn save_ui(&mut self, ctx: &Context) {
+        Palette::get(self.settings.light).apply(ctx, self.settings.light);
+        if let Some(path) = prefs()
+            && let Some(parent) = path.parent()
+            && let Ok(bytes) = serde_json::to_vec(&self.settings)
+            && std::fs::create_dir_all(parent)
+                .and_then(|_| std::fs::write(path, bytes))
+                .is_ok()
+        {
             return;
         }
-        if self.job.is_some() {
+        self.notice = "Arayüz tercihleri diske kaydedilemedi.".into();
+    }
+    fn change(&mut self, i: usize) {
+        if matches!(self.page, 19 | 20 | 23 | 24 | 28)
+            && i != self.page
+            && self
+                .task
+                .as_ref()
+                .is_some_and(|(page, job)| *page == self.page && !job.write)
+        {
+            // Dropping a read-only Job cancels its worker and disconnects late results.
+            self.task = None;
+        }
+        if i == 28 {
+            self.health.refresh = !self.task.as_ref().is_some_and(|(page, _)| *page == 28);
+        }
+        self.drivers.refresh = i == 19;
+        self.journals.refresh = i == 24;
+        self.backups.refresh = i == 23;
+        self.programs.refresh = i == 31;
+        self.security.refresh = i == 21;
+        self.power.refresh = i == 20;
+        self.tools.refresh = i == 30;
+        self.driver_scan = i == 19 && self.settings.auto_drivers && !cfg!(feature = "image");
+        if !matches!(i, 0 | 25) && !cfg!(feature = "image") {
+            self.settings.recent.retain(|k| *k != i);
+            self.settings.recent.insert(0, i);
+            self.settings.recent.truncate(4);
+            if let Some(path) = prefs()
+                && let Some(parent) = path.parent()
+                && let Ok(bytes) = serde_json::to_vec(&self.settings)
+            {
+                let _ = std::fs::create_dir_all(parent).and_then(|_| std::fs::write(path, bytes));
+            }
+        }
+        self.page = i;
+        self.query.clear();
+        self.paused = false;
+        self.net.suspend();
+        self.monitor_error.clear();
+        self.fallback = [None; 3];
+        self.fallback_due = Instant::now();
+        if i > 1 {
+            self.sensor = None;
+        }
+        self.sensor_due = Instant::now();
+    }
+    fn open(&mut self, i: usize) {
+        if i == self.page {
             return;
         }
-        let args = match arguments(cmd, &input(self.edit)) {
+        if self.prev.len() >= 64 {
+            self.prev.remove(0);
+        }
+        self.prev.push(self.page);
+        self.next.clear();
+        self.change(i)
+    }
+    fn start(&mut self, ctx: &Context, i: usize, args: Vec<String>, write: bool) {
+        if self.task.is_some() {
+            return;
+        }
+        self.states[i].result = None;
+        self.states[i].only.clear();
+        self.task = Some((i, Job::new(ctx, args, write)));
+    }
+    fn action(&mut self, ctx: &Context, label: &str, t: &str) {
+        if self.task.is_some() {
+            return;
+        }
+        let i = self.page;
+        if matches!(
+            t,
+            "profiles export @" | "bench --export @" | "apps export -o @"
+        ) {
+            if i == 22 && self.states[i].selected.is_empty() {
+                self.states[i].result = Some(Err("Kaydetmek için önce ayar seçin.".into()));
+                return;
+            }
+            let Some(path) = crate::panels::save_path("json") else {
+                return;
+            };
+            self.states[i].input = path;
+        }
+        if t == "profiles inspect @" {
+            let Some(path) = crate::panels::pick(false) else {
+                return;
+            };
+            self.states[i].input = path;
+        }
+        let args = match self.states[i].command(i, t) {
             Ok(a) => a,
             Err(e) => {
-                set(self.status, &e);
+                self.states[i].result = Some(Err(e));
                 return;
             }
         };
-        let write = args.iter().any(|a| a == "--yes");
-        if write {
-            let detail = match args[0].as_str() {
-                "apps" => {
-                    "WinGet paket ve kaynak sözleşmeleri kabul edilir. Yönetici onayı istenebilir."
-                }
-                "storage" | "debloat" => "Bu silme işlemi WinOpt ile geri alınamaz.",
-                _ => "Bu işlem bilgisayarınızdaki ayarları değiştirecek.",
+        if args.iter().any(|x| x == "--yes") {
+            let req = Request {
+                page: i,
+                label: label.into(),
+                args,
+                preview: None,
             };
-            let confirm = format!(
-                "{} • {label}\n\n{}\n\n{detail} Devam edilsin mi?",
-                PAGES[self.page].name,
-                args[..args.len() - 1].join(" ")
-            );
-            if unsafe {
-                MessageBoxW(
-                    self.hwnd,
-                    wide(&confirm).as_ptr(),
-                    wide("WinOpt").as_ptr(),
-                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-                )
-            } != IDYES
+            if let Some(a) = preview(&req.args) {
+                self.after = Some(req);
+                self.start(ctx, i, a, false)
+            } else {
+                self.pending = Some(req)
+            }
+        } else {
+            let writes = t.contains("--export")
+                || t.contains("--save")
+                || t.contains("--import")
+                || t.contains(" backup")
+                || t.contains(" export")
+                || args.iter().any(|v| v == "--export");
+            self.start(ctx, i, args, writes);
+        }
+    }
+    fn poll(&mut self, ctx: &Context) {
+        if self.task.is_none() && self.page == 19 && self.pending.is_none() {
+            if self.drivers.refresh {
+                self.drivers.refresh = false;
+                self.start(ctx, 19, vec!["drivers".into(), "--json".into()], false);
+            } else if self.driver_scan {
+                self.driver_scan = false;
+                let args = self.drivers.read("--scan");
+                self.start(ctx, 19, args, false);
+            }
+        }
+        if let Some((page, job)) = &self.task
+            && let Some(mut r) = job.poll()
+        {
+            let i = *page;
+            if job.args == ["measure", "--json"] {
+                r = r.and_then(|raw| self.states[i].readings.record(&raw));
+            }
+            if i == 18 && job.args.get(1).is_some_and(|flag| flag == "--json") {
+                r = r.and_then(|raw| self.frames.load(&raw));
+            }
+            if let Some(mut request) = self.after.take()
+                && let Ok(summary) = &r
             {
+                if job.args.ends_with(&["--snapshot".into(), "new".into()]) {
+                    if let Some(key) = summary
+                        .lines()
+                        .find_map(|s| s.strip_prefix("Önizleme özeti • "))
+                        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        request.args.extend(["--snapshot".into(), key.to_string()]);
+                        request.preview = Some(
+                            summary
+                                .lines()
+                                .filter(|s| !s.starts_with("Önizleme özeti • "))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
+                        self.pending = Some(request);
+                    } else {
+                        r = Err("Önizleme doğrulanamadı. İşlem başlatılmadı.".into());
+                    }
+                } else {
+                    request.preview = Some(summary.clone());
+                    self.pending = Some(request);
+                }
+            }
+            if job.write && r.is_ok() && matches!(i, 11..=14 | 16) {
+                self.states[i].selected.clear();
+            }
+            if i == 22 && job.args.get(1).is_some_and(|s| s == "inspect") {
+                r = r.and_then(|raw| {
+                    let ids: Vec<String> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                    let page = &mut self.states[i];
+                    page.selected = ids.into_iter().collect();
+                    page.preset = 0;
+                    page.chosen_only = true;
+                    page.query.clear();
+                    Ok(format!(
+                        "{} ayar seçildi. Sistem değişmedi.",
+                        page.selected.len()
+                    ))
+                })
+            }
+            if i == 22
+                && job.args.get(1).is_some_and(|s| s == "recommend")
+                && let Ok(raw) = &r
+                && let Some((key, _)) = raw.split_once(" • ")
+            {
+                self.states[i].load_preset(key);
+            }
+            if i == 15 {
+                self.states[i].map =
+                    match (&r, job.args.get(1).map(String::as_str), job.args.get(2)) {
+                        (Ok(raw), Some("--map"), Some(root)) => {
+                            crate::disk_map::Map::parse(root, raw)
+                        }
+                        _ => None,
+                    };
+            }
+            self.states[i].last = job.args.join(" ");
+            if i == 30 && job.args.get(1).is_some_and(|s| s == "points") {
+                #[cfg(feature = "image")]
+                if std::env::var_os("WINOPT_VISUAL_TEST").is_some()
+                    && std::env::var_os("WINOPT_SAMPLE_POINTS").is_some()
+                {
+                    r=Ok(r#"[{"SequenceNumber":45,"Description":"Örnek • WinOpt ayar yedeği","CreationTime":"20261213221400.000000+180"},{"SequenceNumber":42,"Description":"Örnek • Windows güncellemesi","CreationTime":"20261212092000.000000+180"}]"#.into());
+                }
+                self.tools.receive(r);
+                ctx.request_repaint()
+            } else if i == 30 {
+                if job.args.get(1).is_some_and(|s| s == "point") {
+                    self.tools.refresh = true;
+                }
+                self.states[i].result = Some(r);
+                ctx.request_repaint()
+            } else if i == 28 {
+                self.health.receive(r)
+            } else if i == 31 {
+                self.programs.receive(&job.args, job.write, r);
+                ctx.request_repaint()
+            } else if i == 21 {
+                self.security.receive(r);
+                ctx.request_repaint()
+            } else if i == 20 {
+                self.power.receive(&job.args, r);
+                ctx.request_repaint()
+            } else if i == 23 {
+                self.backups.receive(&job.args, r);
+                ctx.request_repaint()
+            } else if i == 24 {
+                self.journals.receive(job.write, r);
+                ctx.request_repaint()
+            } else if i == 19 {
+                self.drivers.receive(&job.args, r);
+                ctx.request_repaint()
+            } else {
+                self.states[i].result = Some(r);
+            }
+            self.task = None;
+            if i != self.page {
+                self.notice = format!("{} ekranında sonuç hazır.", PAGES[i].name);
+            }
+        }
+        if ctx.input(|i| i.viewport().minimized == Some(true)) || self.paused {
+            return;
+        }
+        if self.page < 2 {
+            let interval = Duration::from_secs(if self.settings.slow { 3 } else { 1 });
+            if self.clock.elapsed() >= interval {
+                self.clock = Instant::now();
+                self.metrics.sample();
+            }
+            ctx.request_repaint_after(interval.saturating_sub(self.clock.elapsed()));
+            if let Some(rx) = &self.sensor {
+                match rx.try_recv() {
+                    Ok(sample) => {
+                        self.fallback = sample;
+                        self.monitor_error.clear();
+                        self.sensor = None;
+                        self.fallback_due = Instant::now()
+                            + Duration::from_secs(
+                                if self.settings.slow || sample.iter().all(Option::is_none) {
+                                    30
+                                } else {
+                                    6
+                                },
+                            );
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.sensor = None;
+                        self.fallback = [None; 3];
+                        self.monitor_error = "Sensör sorgusu tamamlanamadı.".into();
+                        self.fallback_due = Instant::now() + Duration::from_secs(30);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => (),
+                }
+            }
+            if let Some(s) = self.gpu.read() {
+                let need_usage = s.usage.is_none();
+                let need_temp = s.gpu.is_none() || self.page == 1 && s.cpu.is_none();
+                if Instant::now() >= self.fallback_due
+                    && self.sensor.is_none()
+                    && (need_usage || need_temp)
+                {
+                    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                    let repaint = ctx.clone();
+                    self.sensor = Some(rx);
+                    std::thread::spawn(move || {
+                        let [cpu, gpu] = if need_temp {
+                            crate::sensor_sources::temperatures()
+                        } else {
+                            [None; 2]
+                        };
+                        let load = if need_usage {
+                            crate::sensor_sources::usage()
+                        } else {
+                            None
+                        };
+                        if tx.send([load, cpu, gpu]).is_ok() {
+                            repaint.request_repaint();
+                        }
+                    });
+                }
+                self.metrics.load[2].add(s.usage.or(self.fallback[0]));
+                self.metrics.temp = [s.cpu.or(self.fallback[1]), s.gpu.or(self.fallback[2])];
+            }
+            if Instant::now() >= self.sensor_due {
+                self.gpu.request();
+                self.sensor_due =
+                    Instant::now() + Duration::from_secs(if self.settings.slow { 6 } else { 2 });
+            }
+        }
+        if self.page == 9 {
+            self.net.poll(
+                ctx,
+                &self.states[9].input,
+                self.settings.slow,
+                &mut self.metrics.traffic,
+                &mut self.monitor_error,
+            );
+        }
+    }
+    fn sidebar(&mut self, ctx: &Context, p: Palette) {
+        SidePanel::left("left")
+            .exact_width(226.)
+            .resizable(false)
+            .frame(Frame::new().inner_margin(14).fill(p.panel))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(42., 46.), Sense::hover());
+                    let a = r.center();
+                    ui.painter().rect_filled(
+                        Rect::from_center_size(a, vec2(36., 36.)),
+                        10,
+                        rgb(0x2264df),
+                    );
+                    for (x, h) in [(-7., 9.), (0., 16.), (7., 23.)] {
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(a + vec2(x - 2., 10. - h), vec2(4., h)),
+                            2,
+                            Color32::WHITE,
+                        );
+                    }
+                    ui.label(bold("WinOpt", 23.));
+                    ui.label(RichText::new("RUST").size(11.).color(p.accent));
+                });
+                ui.add_space(3.);
+                let response = ui.add_sized(
+                    [ui.available_width(), 34.],
+                    TextEdit::singleline(&mut self.query)
+                        .margin(8)
+                        .hint_text("Ekran ara             Ctrl + K"),
+                );
+                if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
+                    response.request_focus()
+                }
+                if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                    self.query.clear();
+                }
+                let q = fold(&self.query);
+                ui.add_space(4.);
+                let mut target = None;
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    ScrollArea::vertical()
+                        .id_salt(("navigation", q.is_empty()))
+                        .auto_shrink([false, false])
+                        .max_height((ui.available_height() - 57.).max(160.))
+                        .show(ui, |ui| {
+                            let fav = self.settings.stars.iter().copied().collect::<Vec<_>>();
+                            let mut first = None;
+                            for &(name, group) in
+                                std::iter::once(&("FAVORİLER", fav.as_slice())).chain(GROUPS.iter())
+                            {
+                                let mut shown = false;
+                                for &i in group {
+                                    let page = &PAGES[i];
+                                    if !q.is_empty()
+                                        && (name == "FAVORİLER"
+                                            || !(fold(page.name).contains(&q)
+                                                || page
+                                                    .actions
+                                                    .iter()
+                                                    .any(|a| fold(a.0).contains(&q))))
+                                    {
+                                        continue;
+                                    }
+                                    if !shown {
+                                        ui.add_space(9.);
+                                        ui.label(bold(format!("   {name}"), 11.).color(p.muted));
+                                        ui.add_space(2.);
+                                        shown = true;
+                                    }
+                                    first.get_or_insert(i);
+                                    if nav(ui, p, ICONS[i], page.name, i == self.page).clicked() {
+                                        target = Some(i);
+                                    }
+                                }
+                            }
+                            if first.is_none() {
+                                ui.label("Ekran bulunamadı.");
+                            }
+                            if response.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
+                                target = first
+                            }
+                        });
+                });
+                ui.separator();
+                if nav(ui, p, '', "Ayarlar ve sürüm", self.page == 25).clicked() {
+                    target = Some(25)
+                }
+                if let Some(i) = target {
+                    self.open(i)
+                }
+            });
+    }
+    fn header(&mut self, ui: &mut Ui, p: Palette) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!self.prev.is_empty(), Button::new(symbol('', 14.)))
+                .on_hover_text("Geri")
+                .clicked()
+                && let Some(i) = self.prev.pop()
+            {
+                self.next.push(self.page);
+                self.change(i)
+            }
+            if ui
+                .add_enabled(!self.next.is_empty(), Button::new(symbol('', 14.)))
+                .on_hover_text("İleri")
+                .clicked()
+                && let Some(i) = self.next.pop()
+            {
+                self.prev.push(self.page);
+                self.change(i)
+            }
+            let group = GROUPS
+                .iter()
+                .find(|g| g.1.contains(&self.page))
+                .map_or("", |g| g.0);
+            ui.label(bold(format!("  {group}    /"), 12.).color(p.muted));
+            ui.label(bold(PAGES[self.page].name, 13.));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let starred = self.settings.stars.contains(&self.page);
+                if ui
+                    .button(
+                        symbol(if starred { '' } else { '' }, 15.).color(if starred {
+                            p.warn
+                        } else {
+                            p.fg
+                        }),
+                    )
+                    .on_hover_text("Favorilere ekle veya çıkar")
+                    .clicked()
+                {
+                    if !self.settings.stars.remove(&self.page) {
+                        self.settings.stars.insert(self.page);
+                    }
+                    self.save_ui(&ctx);
+                }
+                if ui
+                    .button(symbol(if self.settings.light { '' } else { '' }, 15.))
+                    .on_hover_text("Temayı değiştir")
+                    .clicked()
+                {
+                    self.settings.light = !self.settings.light;
+                    self.save_ui(&ctx)
+                }
+                if self.admin {
+                    ui.colored_label(p.green, "Yönetici");
+                } else if ui
+                    .add_enabled(self.task.is_none(), Button::new("Yönetici olarak aç"))
+                    .clicked()
+                {
+                    if elevate() {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    } else {
+                        self.notice = "Yönetici oturumu açılmadı.".into()
+                    }
+                }
+            });
+        });
+        ui.add_space(5.);
+        ui.separator();
+        ui.add_space(5.);
+        if !self.notice.is_empty() {
+            ui.horizontal(|ui| {
+                ui.colored_label(p.warn, &self.notice);
+                if ui.small_button("Kapat").clicked() {
+                    self.notice.clear();
+                }
+            });
+        }
+        if let Some((i, j)) = &self.task {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!(
+                    "{}   •   {} sn",
+                    PAGES[*i].name,
+                    j.start.elapsed().as_secs()
+                ));
+                if j.write {
+                    ui.label("İşlem bitene kadar bekleyin.");
+                } else if ui.button("Durdur").clicked() {
+                    j.stop();
+                }
+            });
+        }
+    }
+
+    fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
+        ui.horizontal(|ui| {
+            ui.label(bold("Genel bakış", 29.));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if p.button(ui, "Sistem analizi", true).clicked() {
+                    self.open(26)
+                }
+            });
+        });
+        ui.label(
+            RichText::new(format!("{}     •     {}", self.system.0, self.system.1)).color(p.muted),
+        );
+        ui.add_space(9.);
+        self.metrics.draw(ui, p);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Son 60 ölçüm   /   İşlemci, bellek ve GPU kullanımı")
+                    .size(13.)
+                    .color(p.muted),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.link("Canlı izlemeyi aç  →").clicked() {
+                    self.open(1)
+                }
+            });
+        });
+        ui.add_space(13.);
+        ui.label(bold("Hızlı erişim", 19.));
+        ui.add_space(3.);
+        for pair in [
+            [
+                (22, "Hazır ayarları incele ve uygula", p.accent),
+                (13, "Oturum açılışını düzenle", p.green),
+            ],
+            [
+                (16, "Geçici dosyaları önizle", p.purple),
+                (24, "Değişiklik geçmişini incele", p.warn),
+            ],
+            [
+                (27, "Performans ve gecikmeyi ölç", p.green),
+                (11, "WinGet ve Windows geçmişini gör", p.accent),
+            ],
+        ] {
+            ui.columns(2, |cols| {
+                for (col, (i, sub, c)) in cols.iter_mut().zip(pair) {
+                    let (r, resp) =
+                        col.allocate_exact_size(vec2(col.available_width(), 78.), Sense::click());
+                    let paint = col.painter();
+                    paint.rect_filled(r, 12, if resp.hovered() { p.sub } else { p.panel });
+                    paint.rect_stroke(
+                        r,
+                        12,
+                        Stroke::new(1_f32, if resp.hovered() { c } else { p.border }),
+                        StrokeKind::Inside,
+                    );
+                    let origin = r.left_center() + vec2(36., 0.);
+                    paint.rect_filled(
+                        Rect::from_center_size(origin, vec2(40., 40.)),
+                        11,
+                        c.gamma_multiply(0.13),
+                    );
+                    paint.text(
+                        origin,
+                        Align2::CENTER_CENTER,
+                        ICONS[i],
+                        icon(ICONS[i], 20.),
+                        c,
+                    );
+                    paint.text(
+                        origin + vec2(34., -11.),
+                        Align2::LEFT_CENTER,
+                        PAGES[i].name,
+                        FontId::new(16., FontFamily::Name("bold".into())),
+                        p.fg,
+                    );
+                    paint.text(
+                        origin + vec2(34., 12.),
+                        Align2::LEFT_CENTER,
+                        sub,
+                        FontId::proportional(13.),
+                        p.muted,
+                    );
+                    paint.text(
+                        r.right_center() - vec2(21., 0.),
+                        Align2::CENTER_CENTER,
+                        "›",
+                        FontId::proportional(22.),
+                        p.muted,
+                    );
+                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.open(i)
+                    }
+                }
+            });
+        }
+        ui.add_space(7.);
+        ui.horizontal_wrapped(|ui| {
+            for &(label, cmd) in PAGES[0].actions {
+                if ui
+                    .add_enabled(self.task.is_none(), Button::new(label))
+                    .clicked()
+                {
+                    if cmd == "health" {
+                        self.open(28);
+                    } else {
+                        self.action(ui.ctx(), label, cmd)
+                    }
+                }
+            }
+        });
+        if !self.settings.recent.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(p.muted, "Son kullanılanlar");
+                for i in self.settings.recent.clone() {
+                    if ui.link(PAGES[i].name).clicked() {
+                        self.open(i)
+                    }
+                }
+            });
+        }
+        self.states[0].output(ui, p, 0);
+    }
+    fn page(&mut self, ui: &mut Ui, p: Palette) {
+        let i = self.page;
+        let page = &PAGES[i];
+        if i == 31 {
+            if self.programs.refresh && self.task.is_none() && self.pending.is_none() {
+                self.programs.start();
+                self.start(
+                    ui.ctx(),
+                    i,
+                    vec!["apps".into(), "installed".into(), "--json".into()],
+                    false,
+                );
+            }
+            if let Some((id, name)) =
+                self.programs
+                    .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                let req = Request {
+                    page: i,
+                    label: format!("{name} uygulamasını kaldır"),
+                    args: vec!["apps".into(), "remove-installed".into(), id, "--yes".into()],
+                    preview: None,
+                };
+                if let Some(args) = preview(&req.args) {
+                    self.after = Some(req);
+                    self.start(ui.ctx(), i, args, false);
+                }
+            }
+            self.links(ui, i);
+            return;
+        }
+        if i == 21 {
+            if self.security.refresh && self.task.is_none() && self.pending.is_none() {
+                self.security.start();
+                self.start(ui.ctx(), i, vec!["security".into(), "--json".into()], false);
+            }
+            self.security.draw(ui, p, self.task.is_some());
+            self.links(ui, i);
+            return;
+        }
+        if i == 20 {
+            if self.power.refresh && self.task.is_none() && self.pending.is_none() {
+                let args = self.power.request();
+                self.start(ui.ctx(), i, args, false);
+            }
+            if self.power.draw(ui, p, self.task.is_some()) {
+                self.open(5);
+            }
+            if self.power.refresh && self.task.is_none() {
+                ui.ctx().request_repaint();
+            }
+            self.links(ui, i);
+            return;
+        }
+        if matches!(i, 29 | 30) {
+            use crate::maintenance_view::Action;
+            if i == 30 && self.tools.refresh && self.task.is_none() && self.pending.is_none() {
+                self.tools.refresh = false;
+                let previous = self.states[i].result.take();
+                self.start(
+                    ui.ctx(),
+                    i,
+                    vec!["recovery".into(), "points".into(), "--json".into()],
+                    false,
+                );
+                self.states[i].result = previous;
+            }
+            let action = if i == 29 {
+                let active = self
+                    .task
+                    .as_ref()
+                    .filter(|(page, _)| *page == 29)
+                    .map(|(_, job)| job);
+                self.tools
+                    .repair(ui, p, self.admin, self.task.is_some(), active)
+            } else {
+                self.tools.recovery(ui, p, self.admin, self.task.is_some())
+            };
+            match action {
+                Some(Action::Confirm(label, args, details)) => {
+                    self.pending = Some(Request {
+                        page: i,
+                        label,
+                        args,
+                        preview: Some(details),
+                    })
+                }
+                Some(Action::Refresh) => {
+                    self.tools.refresh = true;
+                    ui.ctx().request_repaint();
+                }
+                Some(Action::Open(dest)) => self.open(dest),
+                None => {}
+            }
+            self.states[i].output(ui, p, i);
+            return;
+        }
+        if i == 23 {
+            use crate::backup_view::Action;
+            if self.backups.refresh && self.task.is_none() && self.pending.is_none() {
+                let args = self.backups.request();
+                self.start(ui.ctx(), i, args, false);
+            }
+            match self.backups.draw(ui, p, self.task.is_some()) {
+                Some(Action::Run(args, write)) => self.start(ui.ctx(), i, args, write),
+                Some(Action::Review(args, preview)) => {
+                    self.pending = Some(Request {
+                        page: i,
+                        label: "Geri yükle".into(),
+                        args,
+                        preview: Some(preview),
+                    })
+                }
+                Some(Action::Open(page)) => self.open(page),
+                None => {}
+            }
+            if self.backups.refresh && self.task.is_none() {
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        if i == 24 {
+            if self.journals.refresh && self.task.is_none() && self.pending.is_none() {
+                let args = self.journals.request();
+                self.start(ui.ctx(), i, args, false);
+            }
+            if let Some(review) = self.journals.draw(ui, p, self.admin, self.task.is_some()) {
+                self.pending = Some(Request {
+                    page: i,
+                    label: "Kaydı incele".into(),
+                    args: review.args,
+                    preview: Some(review.preview),
+                });
+            }
+            if self.journals.refresh && self.task.is_none() {
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        if i == 19 {
+            use crate::driver_view::Action;
+            let before = self.settings.auto_drivers;
+            let action = self.drivers.draw(
+                ui,
+                p,
+                self.admin,
+                self.task.is_some(),
+                &mut self.settings.auto_drivers,
+            );
+            if before != self.settings.auto_drivers {
+                self.save_ui(ui.ctx());
+                if before {
+                    self.driver_scan = false;
+                }
+            }
+            match action {
+                Some(Action::Read(flag)) => {
+                    let args = self.drivers.read(flag);
+                    self.start(ui.ctx(), i, args, false);
+                }
+                Some(Action::Confirm {
+                    label,
+                    args,
+                    details,
+                }) => {
+                    self.pending = Some(Request {
+                        page: i,
+                        label,
+                        args,
+                        preview: Some(details),
+                    })
+                }
+                None => {}
+            }
+            if self.task.as_ref().is_some_and(|(page, _)| *page == 19) {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("İşlem sürüyor…");
+                });
+            }
+            if self.task.is_none() && (self.driver_scan || self.drivers.refresh) {
+                ui.ctx().request_repaint()
+            }
+            self.links(ui, i);
+            return;
+        }
+        if i == 28 {
+            if self.health.refresh && self.task.is_none() && self.pending.is_none() {
+                let args = self.health.request();
+                self.start(ui.ctx(), i, args, false);
+            }
+            if let Some(dest) = self.health.draw(
+                ui,
+                p,
+                self.task.is_some(),
+                self.task.as_ref().is_some_and(|(page, _)| *page == 28),
+            ) {
+                self.open(dest);
+            }
+            if self.health.refresh && self.task.is_none() {
+                ui.ctx().request_repaint()
+            }
+            return;
+        }
+        if i == 0 {
+            self.dashboard(ui, p);
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label(bold(page.name, 28.));
+            if matches!(i, 1 | 9) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if p.button(ui, if self.paused { "Devam et" } else { "Duraklat" }, false)
+                        .clicked()
+                    {
+                        self.paused = !self.paused;
+                        self.monitor_error.clear();
+                        self.net.suspend();
+                        self.sensor = None;
+                        self.fallback = [None; 3];
+                        self.fallback_due = Instant::now();
+                    }
+                });
+            }
+        });
+        ui.colored_label(p.muted, page.hint);
+        ui.add_space(5.);
+        if i == 1 {
+            self.metrics.draw(ui, p);
+            ui.label("En yüksek sensör sıcaklığı");
+            ui.horizontal(|ui| {
+                for (label, t) in ["CPU", "GPU"].iter().zip(self.metrics.temp) {
+                    ui.label(
+                        bold(
+                            format!(
+                                "{label}   {}",
+                                t.map_or("Veri yok".into(), |x| format!("{x:.1} °C"))
+                            ),
+                            17.,
+                        )
+                        .color(p.accent),
+                    );
+                }
+            });
+            if self.metrics.temp[0].is_none() {
+                ui.colored_label(p.muted,"CPU için desteklenen bir WMI sensörü veya uyumlu Intel işlemcide PawnIO ve yönetici erişimi gerekebilir.");
+            }
+            ui.colored_label(p.muted,"Grafikler son 60 örneği gösterir. GPU daha seyrek ölçülür. Kesintiler sıfır olarak kaydedilmez.");
+        }
+        if i == 9 {
+            self.net.controls(ui, p, &mut self.states[i].input);
+            let scale = self
+                .metrics
+                .traffic
+                .iter()
+                .map(crate::chart::Series::highest)
+                .fold(1., f64::max)
+                * 1.12;
+            let unit = format!("0 – {scale:.2} Mbit/sn").replace('.', ",");
+            ui.columns(2, |cols| {
+                for (k, (label, c)) in [("İndirme", p.accent), ("Yükleme", p.green)]
+                    .iter()
+                    .enumerate()
+                {
+                    self.metrics.traffic[k].tile(&mut cols[k], p, label, &unit, *c, Some(scale))
+                }
+            });
+        }
+        if i == 9 {
+            self.net.summary(ui, p);
+        }
+        if !self.monitor_error.is_empty() {
+            ui.colored_label(p.warn, &self.monitor_error);
+        }
+        if i == 25 {
+            p.card().show(ui, |ui| {
+                ui.label(bold(
+                    concat!("WinOpt Rust    /    ", env!("CARGO_PKG_VERSION")),
+                    17.,
+                ));
+                let a = ui.checkbox(&mut self.settings.light, "Açık tema").changed();
+                let b = ui
+                    .checkbox(
+                        &mut self.settings.slow,
+                        "Düşük güç modu · ölçüm sıklığını azalt",
+                    )
+                    .changed();
+                let c = ui
+                    .checkbox(
+                        &mut self.settings.auto_update,
+                        "Açılışta yeni Rust sürümünü denetle ve ayrı klasöre indir",
+                    )
+                    .changed();
+                let d = ui
+                    .checkbox(
+                        &mut self.settings.auto_drivers,
+                        "Sürücüler ekranını açınca Windows Update tekliflerini ara",
+                    )
+                    .changed();
+                let e = ui.button("Son kullanılanları temizle").clicked();
+                if e {
+                    self.settings.recent.clear()
+                }
+                if a || b || c || d || e {
+                    self.save_ui(ui.ctx())
+                }
+            });
+        }
+        let cat = self.cats[i].is_some();
+        if (2..=7).contains(&i) {
+            ui.horizontal_wrapped(|ui| {
+                let mut point = !self.states[i].skip_point;
+                if ui
+                    .checkbox(&mut point, "Geri yükleme noktası oluştur")
+                    .changed()
+                {
+                    self.states[i].skip_point = !point;
+                }
+                ui.checkbox(
+                    &mut self.states[i].restart,
+                    "Gerekirse Gezgin’i yeniden başlat",
+                );
+            });
+        }
+        if matches!(i, 11..=14) && !self.states[i].selected.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(
+                    bold(
+                        format!("{} öğe seçildi", self.states[i].selected.len()),
+                        14.,
+                    )
+                    .color(p.accent),
+                );
+                if ui.button("Seçimi temizle").clicked() {
+                    self.states[i].selected.clear();
+                }
+            });
+        }
+        if i == 22 {
+            let ids = self.states[2..=7]
+                .iter()
+                .flat_map(|s| s.selected.iter().cloned())
+                .collect();
+            self.states[i].profile_toolbar(ui, &ids);
+        }
+        if i == 8
+            && let Some(Ok(report)) = &self.states[8].result
+            && let Some(network) = &self.cats[7]
+            && let Some(id) = dns_suggestion(report, network)
+            && p.button(ui, "Önerilen DNS’i ağ ayarlarında seç", true)
+                .clicked()
+        {
+            let page = &mut self.states[7];
+            if let Some(items) = network["tweaks"].as_array() {
+                for row in items.iter().filter(|v| v["exclusiveGroup"] == "dns") {
+                    if let Some(name) = row["id"].as_str() {
+                        page.selected.remove(name);
+                    }
+                }
+            }
+            page.selected.insert(id.to_owned());
+            page.query = id.to_owned();
+            page.result = None;
+            self.open(7);
+            return;
+        }
+        if !cat && i != 9 {
+            self.states[i].options(ui, i, p);
+        }
+        if matches!(i, 2..=7) {
+            let busy = self.task.is_some();
+            if self.states[i].readings.show(ui, p, busy) {
+                self.start(ui.ctx(), i, vec!["measure".into(), "--json".into()], false);
+            }
+        }
+        if matches!(i, 4 | 17 | 18 | 7..=9) {
+            let mut target = None;
+            ui.horizontal_wrapped(|ui| {
+                for idx in if matches!(i, 7..=9) {
+                    [7, 8, 9]
+                } else {
+                    [4, 17, 18]
+                } {
+                    if idx != i && ui.link(PAGES[idx].name).clicked() {
+                        target = Some(idx);
+                    }
+                }
+            });
+            if let Some(idx) = target {
+                self.change(idx);
                 return;
             }
         }
-        WRITING.store(write, Ordering::Relaxed);
-        unsafe {
-            EnableWindow(self.nav, (!write) as i32);
+        let mut action = None;
+        ui.add_enabled_ui(self.task.is_none(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for &(label, t) in page.actions {
+                    if cat && (t.starts_with("list ") || t == "apps presets") {
+                        continue;
+                    }
+                    let primary = if cat {
+                        label == "Önizle" || label == "Yükle"
+                    } else {
+                        t == page.actions[0].1
+                    };
+                    if p.button(ui, label, primary)
+                        .on_hover_text(format!("winopt {t}"))
+                        .clicked()
+                    {
+                        action = Some((label, t));
+                    }
+                }
+            });
+        });
+        if let Some((label, t)) = action {
+            self.action(ui.ctx(), label, t)
         }
-        self.live = cmd == "monitor";
-        set(
-            self.status,
-            if self.live {
-                "Canlı ölçüm sürüyor…"
-            } else {
-                "İşlem sürüyor…"
-            },
-        );
-        let (tx, rx) = mpsc::channel();
-        self.job = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(execute(&args));
+        self.links(ui, i);
+        if i == 18
+            && let Some((path, body)) = self.frames.draw(ui, p, self.task.is_none())
+        {
+            self.task = Some((i, Job::save_text(ui.ctx(), path, body)));
+        }
+        ui.add_space(4.);
+        if self.states[i].result.is_some() {
+            if ui.small_button("Sonucu kapat").clicked() {
+                self.states[i].result = None
+            }
+            self.states[i].output(ui, p, i);
+            if let Some(path) = self.states[i].drill.take()
+                && self.task.is_none()
+            {
+                self.states[i].input = path;
+                self.states[i].only.clear();
+                self.action(ui.ctx(), "Alan haritası", "storage --map @ --json");
+            }
+        }
+        if let Some(cat) = &self.cats[i] {
+            self.states[i].catalog(ui, p, cat, i);
+        }
+    }
+    fn links(&mut self, ui: &mut Ui, i: usize) {
+        let links: &[(&str, &str)] = match i {
+            4 | 17 | 18 => &[
+                ("Grafik tercihleri", "ms-settings:display-advancedgraphics"),
+                ("Game Bar", "ms-settings:gaming-gamebar"),
+                ("Yakalamalar", "ms-settings:gaming-gamedvr"),
+            ],
+            7 | 9 => &[("Windows ağ ayarları", "ms-settings:network")],
+            11 | 19 => &[
+                ("Windows Update", "ms-settings:windowsupdate"),
+                (
+                    "İsteğe bağlı güncellemeler",
+                    "ms-settings:windowsupdate-optionalupdates",
+                ),
+            ],
+            13 => &[("Windows başlangıç ayarları", "ms-settings:startupapps")],
+            15 | 16 => &[("Windows depolama ayarları", "ms-settings:storagesense")],
+            20 => &[("Pil ve güç ayarları", "ms-settings:powersleep")],
+            21 => &[("Windows Güvenliği", "windowsdefender:")],
+            25 => &[(
+                "GitHub sürümleri",
+                "https://github.com/Shidori5417/WinOpt/releases",
+            )],
+            31 => &[("Windows yüklü uygulamalar", "ms-settings:appsfeatures")],
+            _ => &[],
+        };
+        if links.is_empty() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (label, url) in links {
+                if ui.link(*label).clicked() {
+                    let url = url.encode_utf16().chain([0]).collect::<Vec<_>>();
+                    if unsafe {
+                        ShellExecuteW(
+                            std::ptr::null_mut(),
+                            windows_sys::w!("open"),
+                            url.as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            1,
+                        ) as usize
+                    } <= 32
+                    {
+                        self.notice = "Windows bu bağlantıyı açamadı.".into();
+                    }
+                }
+            }
+            if i == 15
+                && ui.link("Üst klasör").clicked()
+                && let Some(parent) = PathBuf::from(&self.states[15].input).parent()
+            {
+                self.states[15].input = parent.display().to_string();
+            }
         });
     }
-    fn poll(&mut self) {
-        let Some(job) = &self.job else { return };
-        let result = match job.try_recv() {
-            Ok(r) => r,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err("İşlem tamamlanamadı.".into()),
-        };
-        self.job = None;
-        WRITING.store(false, Ordering::Relaxed);
-        unsafe {
-            EnableWindow(self.nav, 1);
-        }
-        let text = match result {
-            Ok(t) => {
-                set(
-                    self.status,
-                    if self.page == 1 && !self.live {
-                        "Duraklatıldı"
-                    } else {
-                        "Tamamlandı"
-                    },
-                );
-                t
-            }
-            Err(e) => {
-                self.live = false;
-                set(self.status, "İşlem başarısız");
-                e
-            }
-        };
-        if self.page == 1 {
-            self.chart.append(&text);
-            unsafe {
-                InvalidateRect(self.hwnd, &self.chart.area, 0);
-            }
-        }
-        if unsafe { SendMessageW(self.edit, CB_GETCOUNT, 0, 0) } == 0 {
-            for line in text.lines() {
-                let value = match PAGES[self.page].actions[0].1 {
-                    cmd if cmd.starts_with("list --catalog") => line
-                        .split_whitespace()
-                        .skip_while(|s| !matches!(*s, "[G]" | "[O]" | "[D]"))
-                        .nth(1),
-                    "journals" | "profiles backups" => line
-                        .rsplit_once(" • ")
-                        .map(|(_, v)| v)
-                        .filter(|p| p.ends_with(".json")),
-                    "apps list --no-status" if line.starts_with("  ") => {
-                        line.split_whitespace().next()
-                    }
-                    "profiles list" | "debloat --profiles" | "services" => {
-                        line.split_once(" • ").map(|(v, _)| v.trim())
-                    }
-                    "startup --details" if line.starts_with("Name ") => {
-                        line.split_once(':').map(|(_, v)| v.trim())
-                    }
-                    "games" => line.split_once(" • GPU:").map(|(v, _)| v.trim()),
-                    _ => None,
-                };
-                if let Some(v) = value {
-                    unsafe {
-                        SendMessageW(self.edit, CB_ADDSTRING, 0, wide(v).as_ptr() as isize);
-                    }
-                }
-            }
-        }
-        set(
-            self.output,
-            &text.replace("\r\n", "\n").replace('\n', "\r\n"),
-        );
-        if self.live {
-            self.start(0)
+    fn confirm(&mut self, ctx: &Context, p: Palette) {
+        let Some(r) = &self.pending else { return };
+        let mut approve = false;
+        let mut cancel = false;
+        let modal=Modal::new(Id::new("review")).show(ctx,|ui|{
+        ui.set_width(510.);ui.label(bold(format!("{}  /  {}",PAGES[r.page].name,r.label),21.));
+        ui.colored_label(p.warn,match r.page{
+            12|16|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
+            17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
+            18=>"İlk kayıtta doğrulanmış PresentMon indirilir.",
+            19 if r.args[1]=="--install"=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
+            29 if r.args.iter().any(|v|v=="--yes")=>"Windows dosyaları değişebilir. İnternet bağlantısı ve yeniden başlatma gerekebilir.",
+            25 if r.args[1]=="update-install"=>"Yeni Rust sürümü ayrı bir klasöre indirilecek.",
+            _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
+        });
+        ScrollArea::vertical().max_height(290.).show(ui,|ui|{
+            let shown=r.args.iter().take_while(|v|!matches!(v.as_str(),"--expected"|"--snapshot")).map(|v|if v.contains(' '){format!("\"{v}\"")}else{v.clone()}).collect::<Vec<_>>().join(" ");
+            ui.label(format!("winopt {shown}"));
+            if let Some(s)=&r.preview{ui.separator();ui.label(s);}
+        });
+        ui.separator();
+        ui.horizontal(|ui|{
+            cancel=p.button(ui,"Vazgeç",false).clicked();
+            approve=p.button(ui,"Onayla ve devam et",true).clicked();
+        });
+    });
+        if approve && let Some(r) = self.pending.take() {
+            self.start(ctx, r.page, r.args, true)
+        } else if cancel || modal.should_close() {
+            self.pending = None;
         }
     }
 }
-
-pub fn run() {
-    // All handles stay on the creating thread. Fonts outlive the controls using them.
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-        let scale = GetDpiForSystem() as i32;
-        let class = wide("WinOptRust");
-        let instance = GetModuleHandleW(null());
-        let icon = std::env::current_exe()
-            .ok()
-            .map(|exe| {
-                let path = exe.with_file_name("WinOpt.ico");
-                LoadImageW(
-                    null_mut(),
-                    wide(&path.to_string_lossy()).as_ptr(),
-                    IMAGE_ICON,
-                    0,
-                    0,
-                    LR_LOADFROMFILE | LR_DEFAULTSIZE,
-                )
-            })
-            .unwrap_or(null_mut());
-        let wc = WNDCLASSW {
-            hIcon: icon,
-            lpfnWndProc: Some(window),
-            hInstance: instance,
-            lpszClassName: class.as_ptr(),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: (COLOR_WINDOW + 1) as _,
-            ..Default::default()
-        };
-        if RegisterClassW(&wc) == 0 {
-            return;
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.task.as_ref().is_some_and(|(_, j)| j.write)
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.notice = "İşlem sürüyor. Tamamlandıktan sonra kapatabilirsiniz.".into();
         }
-        let hwnd = CreateWindowExW(
-            0,
-            class.as_ptr(),
-            wide("WinOpt  •  Windows araçları").as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            (1120 * scale / 96).min(GetSystemMetrics(SM_CXSCREEN)),
-            (780 * scale / 96).min(GetSystemMetrics(SM_CYSCREEN) - 60),
-            null_mut(),
-            null_mut(),
-            instance,
-            null(),
-        );
-        if hwnd.is_null() {
-            return;
-        }
-        let font = |size: i32, weight, family: &str| {
-            CreateFontW(
-                -size * scale / 96,
-                0,
-                0,
-                0,
-                weight,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                5,
-                0,
-                wide(family).as_ptr(),
-            )
-        };
-        let regular = font(16, 400, "Segoe UI");
-        let heading = font(26, 650, "Segoe UI");
-        let mono = font(15, 400, "Consolas");
-        let child = |class: &str, id: usize, style: u32, f: HFONT| {
-            let h = CreateWindowExW(
-                0,
-                wide(class).as_ptr(),
-                null(),
-                WS_CHILD | WS_VISIBLE | style,
-                0,
-                0,
-                0,
-                0,
-                hwnd,
-                id as _,
-                instance,
-                null(),
-            );
-            SendMessageW(h, WM_SETFONT, f as usize, 1);
-            h
-        };
-        let nav = child(
-            "LISTBOX",
-            NAV,
-            LBS_NOTIFY as u32 | WS_VSCROLL | WS_TABSTOP | LBS_NOINTEGRALHEIGHT as u32,
-            regular,
-        );
-        for p in PAGES {
-            SendMessageW(nav, LB_ADDSTRING, 0, wide(p.name).as_ptr() as isize);
-        }
-        SendMessageW(nav, LB_SETCURSEL, 0, 0);
-        let mut ui = Ui {
-            hwnd,
-            nav,
-            title: child("STATIC", 1, 0, heading),
-            brand: child("STATIC", 2, 0, heading),
-            hint: child("STATIC", 3, 0, regular),
-            status: child("STATIC", 4, 0, regular),
-            edit: child(
-                "COMBOBOX",
-                5,
-                WS_TABSTOP | (CBS_DROPDOWN | CBS_AUTOHSCROLL) as u32 | WS_VSCROLL,
-                regular,
-            ),
-            output: child(
-                "EDIT",
-                6,
-                WS_BORDER
-                    | WS_TABSTOP
-                    | WS_VSCROLL
-                    | WS_HSCROLL
-                    | (ES_MULTILINE | ES_READONLY | ES_AUTOHSCROLL | ES_AUTOVSCROLL) as u32,
-                mono,
-            ),
-            actions: std::array::from_fn(|i| child("BUTTON", ACTION + i, WS_TABSTOP, regular)),
-            job: None,
-            page: 0,
-            live: false,
-            chart: Default::default(),
-            scale,
-        };
-        set(ui.brand, "WinOpt");
-        ui.select(0);
-        ShowWindow(hwnd, SW_SHOW);
-        SetTimer(hwnd, 1, 120, None);
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            match msg.message {
-                WM_PAINT if msg.hwnd == hwnd && ui.page == 1 => ui.chart.paint(hwnd, regular),
-                DISPATCH if msg.lParam == WM_SIZE as isize => ui.layout(),
-                DISPATCH => {
-                    let id = msg.wParam & 0xffff;
-                    if id == NAV && msg.wParam >> 16 == LBN_SELCHANGE as usize {
-                        let i = SendMessageW(nav, LB_GETCURSEL, 0, 0) as usize;
-                        if i < PAGES.len() {
-                            ui.select(i)
-                        }
-                    } else if (ACTION..ACTION + 4).contains(&id) && msg.wParam >> 16 == 0 {
-                        ui.start(id - ACTION)
-                    }
+        #[cfg(feature = "image")]
+        if let Some((page, light)) = crate::visual_test::step(ctx) {
+            if self.page != page {
+                self.change(page);
+                if page == 22 {
+                    self.states[22].load_preset("oyun");
                 }
-                WM_TIMER if msg.hwnd == hwnd => ui.poll(),
-                _ => {
-                    if IsDialogMessageW(hwnd, &msg) == 0 {
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
+                if page == 18 {
+                    let _ = self.frames.load(&crate::visual_test::frame_data());
+                }
+            }
+            if light != self.settings.light {
+                self.settings.light = light;
+                Palette::get(light).apply(ctx, light);
+            }
+        }
+        self.poll(ctx);
+        let p = Palette::get(self.settings.light);
+        self.sidebar(ctx, p);
+        if self.pending.is_none()
+            && let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        {
+            self.states[self.page].input = path.to_string_lossy().into_owned();
+        }
+        CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(p.bg)
+                    .inner_margin(Margin::symmetric(26, 18)),
+            )
+            .show(ctx, |ui| {
+                self.header(ui, p);
+                ScrollArea::vertical()
+                    .id_salt(("screen", self.page))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.page(ui, p)
+                    });
+            });
+        self.confirm(ctx, p);
+    }
+}
+pub fn run() {
+    let mut viewport = ViewportBuilder::default()
+        .with_inner_size([1180., 800.])
+        .with_min_inner_size([960., 610.])
+        .with_app_id("WinOpt.Rust");
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../src/WinOpt.App/Assets/WinOpt.png"))
+    {
+        viewport = viewport.with_icon(icon)
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        centered: true,
+        ..Default::default()
+    };
+    if let Err(e) = eframe::run_native(
+        "WinOpt",
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
+    ) {
+        let msg=format!("Arayüz başlatılamadı. Grafik sürücüsünü kontrol edin. Komut satırı için winopt-cli.exe kullanılabilir.\n{e}\0").encode_utf16().collect::<Vec<_>>();
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                std::ptr::null_mut(),
+                msg.as_ptr(),
+                windows_sys::w!("WinOpt"),
+                16,
+            );
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routes() {
+        let mut all = GROUPS
+            .iter()
+            .flat_map(|g| g.1.iter().copied())
+            .collect::<Vec<_>>();
+        all.sort();
+        assert_eq!(all, (0..PAGES.len()).collect::<Vec<_>>());
+        assert_eq!(ICONS.len(), PAGES.len());
+    }
+    #[test]
+    fn dns_selection_is_scoped_to_network_providers() {
+        let network =
+            serde_json::json!({"tweaks":[{"id":"dns.x","exclusiveGroup":"dns"},{"id":"other"}]});
+        assert_eq!(
+            dns_suggestion("Öneri: Sağlayıcı (12 ms), ayar kimliği dns.x", &network),
+            Some("dns.x")
+        );
+        assert_eq!(
+            dns_suggestion("Öneri: Sağlayıcı (12 ms), ayar kimliği other", &network),
+            None
+        );
+        assert_eq!(
+            dns_suggestion("VPN bağlı. Öneri sunulmadı.", &network),
+            None
+        );
+    }
+    #[test]
+    fn custom_profile_roundtrip_uses_selected_ids() {
+        let cats = catalogs();
+        let items = cats[22].as_ref().unwrap()["tweaks"].as_array().unwrap();
+        assert_eq!(items.len(), 106);
+        for preset in crate::presets::PRESETS {
+            let mut s = State::new(22);
+            s.load_preset(preset.key);
+            assert!(
+                s.selected
+                    .iter()
+                    .all(|id| items.iter().any(|t| t["id"] == *id))
+            );
+            s.input = "custom.json".into();
+            let args = s.command(22, "profiles export @").unwrap();
+            assert_eq!(args[3], "--only");
+            let a = s.command(22, "profiles apply --only @ --yes").unwrap();
+            assert_eq!(
+                preview(&a).unwrap(),
+                [
+                    "profiles",
+                    "preview",
+                    "--only",
+                    &args[4],
+                    "--snapshot",
+                    "new"
+                ]
+            );
+        }
+        assert!(
+            State::new(22)
+                .command(22, "profiles preview --only @")
+                .is_err()
+        );
+    }
+    #[test]
+    fn exact_preview() {
+        let a = crate::pages::arguments("apply --catalog gaming --only @ --yes", "a,b").unwrap();
+        assert_eq!(
+            preview(&a).unwrap(),
+            [
+                "apply",
+                "--catalog",
+                "gaming",
+                "--only",
+                "a,b",
+                "--dry-run",
+                "--snapshot",
+                "new"
+            ]
+        );
+    }
+    #[test]
+    fn catalogs_load() {
+        for i in [2, 3, 4, 5, 6, 7, 10] {
+            assert!(catalog(i).is_some());
+        }
+    }
+    #[test]
+    fn preview_never_confirms_a_write() {
+        for (i, page) in PAGES.iter().enumerate() {
+            for (_, t) in page.actions {
+                if !t.contains("--yes") {
+                    continue;
+                }
+                let args = crate::pages::arguments(t, "sample").unwrap();
+                if let Some(dry) = preview(&args) {
+                    assert!(!dry.iter().any(|v| v == "--yes"));
+                    if i == 16 {
+                        assert!(dry.ends_with(&["--snapshot".into(), "new".into()]));
                     }
                 }
             }
-        }
-        for f in [regular, heading, mono] {
-            DeleteObject(f);
-        }
-        if !icon.is_null() {
-            DestroyIcon(icon);
         }
     }
 }

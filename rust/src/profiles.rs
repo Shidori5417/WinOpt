@@ -21,106 +21,9 @@ use windows_sys::Win32::{
 
 type Result<T> = std::result::Result<T, String>;
 
-struct Profile {
-    key: &'static str,
-    title: &'static str,
-    description: &'static str,
-    ids: &'static [&'static str],
-}
-
-const PRESETS: &[Profile] = &[
-    Profile {
-        key: "dengeli",
-        title: "Dengeli",
-        description: "Dengeli güç planı ve daha az öneri.",
-        ids: &[
-            "power.plan.balanced",
-            "tips.off",
-            "suggestions.settings.off",
-        ],
-    },
-    Profile {
-        key: "oyun",
-        title: "Oyun",
-        description: "Oyun Modu ve arka plan kaydı tercihleri.",
-        ids: &[
-            "gaming.mode.on",
-            "gaming.backgroundrecording.off",
-            "gaming.gamedvr.off",
-        ],
-    },
-    Profile {
-        key: "rekabetci",
-        title: "Rekabetçi oyun",
-        description: "Arka plan kaydını ve fare ivmesini kapatır. FPS artışı garanti edilmez.",
-        ids: &[
-            "gaming.mode.on",
-            "gaming.backgroundrecording.off",
-            "gaming.gamedvr.off",
-            "mouse.acceleration.off",
-            "perf.minimize.off",
-        ],
-    },
-    Profile {
-        key: "dusuk",
-        title: "Düşük donanım",
-        description: "Animasyonları ve şeffaflığı azaltır.",
-        ids: &[
-            "perf.minimize.off",
-            "perf.taskbar.off",
-            "perf.drag.outline",
-            "appearance.transparency.off",
-            "widgets.off",
-        ],
-    },
-    Profile {
-        key: "dizustu",
-        title: "Dizüstü",
-        description: "Etkin güç planında pilde ekran ve uyku sürelerini kısaltır.",
-        ids: &[
-            "power.display.dc.5",
-            "power.sleep.dc.10",
-            "appearance.transparency.off",
-        ],
-    },
-    Profile {
-        key: "gizlilik",
-        title: "Gizlilik",
-        description: "Çevrimiçi konuşma, yazma verileri ve kişiselleştirilmiş önerileri sınırlar.",
-        ids: &[
-            "speech.online.off",
-            "typing.data.off",
-            "tailored.off",
-            "feedback.never",
-            "recall.user.off",
-        ],
-    },
-    Profile {
-        key: "gelistirici",
-        title: "Geliştirici",
-        description: "Dosya uzantılarını, gizli öğeleri ve uzun yolları etkinleştirir.",
-        ids: &[
-            "explorer.extensions.show",
-            "explorer.hidden.show",
-            "system.longpaths",
-            "taskbar.endtask",
-        ],
-    },
-    Profile {
-        key: "minimal",
-        title: "Minimal Windows",
-        description: "Araç takımları, ipuçları ve tanıtımları gizler. Uygulama kaldırmaz.",
-        ids: &[
-            "widgets.off",
-            "tips.off",
-            "welcome.off",
-            "start.promos.off",
-            "explorer.syncads.off",
-            "suggestions.settings.off",
-        ],
-    },
-];
-
+#[path = "presets.rs"]
+mod presets;
+use presets::{PRESETS, Profile};
 fn profile(name: &str) -> Result<&'static Profile> {
     let key = name.trim().replace('İ', "i").to_lowercase();
     PRESETS
@@ -197,7 +100,7 @@ fn validate_selection(selected: &[Value], ids: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn preset_ids(name: &str) -> Result<Vec<String>> {
+pub(crate) fn preset_ids(name: &str) -> Result<Vec<String>> {
     Ok(profile(name)?.ids.iter().map(|id| id.to_string()).collect())
 }
 
@@ -323,31 +226,52 @@ fn capture(entries: &BTreeMap<String, Value>) -> Result<Image> {
     })
 }
 
-fn list_backups() -> Result<()> {
+fn list_backups(json: bool) -> Result<()> {
+    use crate::backup_report::{Backup, List};
     let dir = folder()?;
-    if !dir.try_exists().map_err(|e| e.to_string())? {
-        println!("Henüz yedek yok.");
-        return Ok(());
-    }
-    let mut items = Vec::new();
-    for item in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let path = item.map_err(|e| e.to_string())?.path();
-        if path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-            && let Ok(image) = read_json::<Image>(&path)
-            && !image.values.is_empty()
-            && let Ok(time) = DateTime::parse_from_rfc3339(&image.time)
-        {
-            items.push((time, image.values.len(), path));
+    let mut list = List::default();
+    if dir.try_exists().map_err(|e| e.to_string())? {
+        for item in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let path = item.map_err(|e| e.to_string())?.path();
+            if !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+            {
+                continue;
+            }
+            if let Ok(image) = read_json::<Image>(&path)
+                && !image.values.is_empty()
+                && let Ok(time) = DateTime::parse_from_rfc3339(&image.time)
+            {
+                list.items.push(Backup {
+                    time: time
+                        .with_timezone(&Utc)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+                    count: image.values.len(),
+                    path: path.display().to_string(),
+                });
+            } else {
+                list.skipped += 1
+            }
         }
     }
-    items.sort_by_key(|item| std::cmp::Reverse(item.0));
-    if items.is_empty() {
+    list.items
+        .sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.path.cmp(&b.path)));
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&list).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    if list.items.is_empty() {
         println!("Henüz yedek yok.");
     }
-    for (time, count, path) in items {
-        println!("{time} • {count} kullanıcı ayarı • {}", path.display());
+    for item in list.items {
+        println!(
+            "{} • {} kullanıcı ayarı • {}",
+            item.time, item.count, item.path
+        );
     }
     Ok(())
 }
@@ -397,25 +321,78 @@ fn validated_targets(
     Ok(targets)
 }
 
-fn restore(path: &Path, preview: bool, yes: bool) -> Result<()> {
-    let entries = entries(&catalog::load(&[])?);
-    let targets = validated_targets(&entries, read_json(path)?)?;
-    let before = capture(&entries)?;
+fn state(v: &Value) -> String {
+    if v["exists"] == false {
+        return "Değer yok".into();
+    }
+    format!("{}  {}", v["kind"].as_str().unwrap_or("?"), v["value"])
+}
+fn fingerprint(image: &Image, before: &Image) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(&(image, &before.values)).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+enum Restore<'a> {
+    Preview,
+    Compare,
+    Unconfirmed,
+    Commit(Option<&'a str>),
+}
+fn restore(path: &Path, mode: Restore<'_>) -> Result<()> {
+    restore_values(path, mode, &entries(&catalog::load(&[])?), backup_path)
+}
+fn restore_values(
+    path: &Path,
+    mode: Restore<'_>,
+    entries: &BTreeMap<String, Value>,
+    backup_path: impl FnOnce() -> Result<PathBuf>,
+) -> Result<()> {
+    let image: Image = read_json(path)?;
+    let before = capture(entries)?;
+    let digest = fingerprint(&image, &before)?;
+    if let Restore::Commit(Some(expected)) = mode
+        && expected != digest
+    {
+        return Err("Yedek veya kullanıcı ayarları değişti. Yeniden karşılaştırın.".into());
+    }
+    let time = image.time.clone();
+    let targets = validated_targets(entries, image)?;
     let changes: Vec<_> = targets
         .iter()
         .filter(|(key, target)| !same(&before.values[*key], target))
         .collect();
+    if matches!(mode, Restore::Compare) {
+        use crate::backup_report::{Change, Comparison};
+        let report = Comparison {
+            time,
+            total: targets.len(),
+            digest,
+            changes: changes
+                .iter()
+                .map(|(key, target)| Change {
+                    key: (*key).clone(),
+                    current: state(&before.values[*key]),
+                    target: state(target),
+                })
+                .collect(),
+        };
+        println!(
+            "{}",
+            serde_json::to_string(&report).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     for (key, target) in &changes {
         println!("{key} • {} → {target}", before.values[*key]);
     }
     println!("{} kullanıcı ayarı değişecek.", changes.len());
-    if preview || changes.is_empty() {
+    if matches!(mode, Restore::Preview) || changes.is_empty() {
         return Ok(());
     }
-    if !yes {
+    if matches!(mode, Restore::Unconfirmed) {
         return Err("Önizlemeyi inceleyin, geri yüklemek için --yes kullanın.".into());
     }
-    if capture(&entries)?.values != before.values {
+    if capture(entries)?.values != before.values {
         return Err("Ayarlar değişti. Yeniden inceleyin.".into());
     }
     let backup = backup_path()?;
@@ -448,6 +425,20 @@ pub fn run(args: &[String]) -> Result<()> {
             show(recommend(battery,memory.ullTotalPhys));
             Ok(())
         }
+        ["inspect",path]=>{
+            let ids:Vec<String>=read_json(Path::new(path))?;
+            args_for(&ids)?;
+            println!("{}",serde_json::to_string(&ids).map_err(|e|e.to_string())?);
+            Ok(())
+        }
+        ["preview","--only",ids,"--snapshot","new"]|["apply","--only",ids,"--yes","--snapshot",_]=>{
+            let mut args=args_for(&ids.split(',').map(String::from).collect::<Vec<_>>())?;
+            let flag=if argv[0]=="preview"{"--dry-run"}else{"--yes"};
+            args.extend(["--details".into(),flag.into(),"--snapshot".into(),argv.last().unwrap().to_string()]);
+            engine::run("apply",&args)
+        }
+        ["preview","--only",ids]=>execute(ids.split(',').map(String::from).collect(),true,false),
+        ["apply","--only",ids,"--yes"]=>execute(ids.split(',').map(String::from).collect(),false,true),
         ["preview",name]=>execute(preset_ids(name)?,true,false),
         ["apply",name]|["apply",name,"--yes"]=>execute(preset_ids(name)?,false,argv.len()==3),
         ["export",path]|["export",path,_]|["export",path,"--only",_]=>{
@@ -466,9 +457,12 @@ pub fn run(args: &[String]) -> Result<()> {
             let path=match argv.get(1){Some(path)=>PathBuf::from(path),None=>backup_path()?};
             save(&path,&image)
         }
-        ["backups"]=>list_backups(),
-        ["diff",path]=>restore(Path::new(path),true,false),
-        ["restore",path]|["restore",path,"--yes"]=>restore(Path::new(path),false,argv.len()==3),
+        ["backups"]|["backups","--json"]=>list_backups(argv.len()==2),
+        ["diff",path]=>restore(Path::new(path),Restore::Preview),
+        ["diff",path,"--json"]=>restore(Path::new(path),Restore::Compare),
+        ["restore",path]=>restore(Path::new(path),Restore::Unconfirmed),
+        ["restore",path,"--yes"]=>restore(Path::new(path),Restore::Commit(None)),
+        ["restore",path,"--expected",key,"--yes"]=>restore(Path::new(path),Restore::Commit(Some(key))),
         _=>Err("profiles list | recommend | preview AD | apply AD --yes | export DOSYA [AD veya --only id1,id2] | preview-import DOSYA | import DOSYA --yes | backup [DOSYA] | backups | diff DOSYA | restore DOSYA --yes".into()),
     }
 }
@@ -477,6 +471,76 @@ pub fn run(args: &[String]) -> Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    #[ignore = "Uses a private volatile test key and two temporary files"]
+    fn restore_preserves_previous_values_and_rejects_stale_comparisons() -> Result<()> {
+        use winreg::{RegKey, enums::*};
+        struct Fixture {
+            key: String,
+            dir: PathBuf,
+        }
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey(&self.key);
+                for file in ["original.json", "before.json"] {
+                    let _ = fs::remove_file(self.dir.join(file));
+                }
+                let _ = fs::remove_dir(&self.dir);
+            }
+        }
+        let id = format!("WinOpt-Backup-Test-{}", unique());
+        let dir = env::temp_dir().join(&id);
+        fs::create_dir(&dir).unwrap();
+        let key = format!(r"Software\{id}");
+        let (reg, disposition) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey_with_options_flags(
+                &key,
+                REG_OPTION_VOLATILE,
+                KEY_ALL_ACCESS | KEY_WOW64_64KEY,
+            )
+            .unwrap();
+        assert!(matches!(disposition, REG_CREATED_NEW_KEY));
+        let fixture = Fixture { key, dir };
+        let path = fixture.dir.join("original.json");
+        let backup = fixture.dir.join("before.json");
+        let action = |name: &str| json!({"type":"registry","path":format!(r"HKCU\{}",fixture.key),"name":name,"kind":"DWord","value":1});
+        let entries = entries(&[json!({"actions":[action("existing"),action("new")]})]);
+        reg.set_value("existing", &4u32).unwrap();
+        let original = capture(&entries)?;
+        save(&path, &original)?;
+        reg.set_value("new", &11u32).unwrap();
+        let stale = fingerprint(&original, &capture(&entries)?)?;
+        reg.set_value("existing", &77u32).unwrap();
+        let before = capture(&entries)?;
+        let run = |key: &str| {
+            restore_values(&path, Restore::Commit(Some(key)), &entries, || {
+                Ok(backup.clone())
+            })
+        };
+        assert!(run(&stale).unwrap_err().contains("değişti"));
+        assert_eq!(capture(&entries)?.values, before.values);
+        assert!(!backup.exists());
+        let key = fingerprint(&original, &before)?;
+        let mut changed: Image = read_json(&path)?;
+        changed.time = "2001-01-01T00:00:00Z".into();
+        assert_ne!(fingerprint(&changed, &before)?, key);
+        run(&key)?;
+        assert_eq!(read_json::<Image>(&backup)?.values, before.values);
+        assert_eq!(capture(&entries)?.values, original.values);
+        drop(reg);
+        let dir = fixture.dir.clone();
+        let key = fixture.key.clone();
+        drop(fixture);
+        assert!(!dir.exists());
+        assert_eq!(
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(key)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+        Ok(())
+    }
     #[test]
     fn profiles_resolve_against_bundled_catalogs() {
         for p in PRESETS {

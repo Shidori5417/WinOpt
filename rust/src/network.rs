@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    net::{Ipv4Addr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket},
     path::PathBuf,
     ptr,
     time::{Duration, Instant},
@@ -10,7 +10,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_BUFFER_OVERFLOW, INVALID_HANDLE_VALUE},
     NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
-    Networking::WinSock::{AF_INET, SOCKADDR_IN, SOCKET_ADDRESS},
+    Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6, SOCKET_ADDRESS},
     Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom},
 };
 
@@ -350,6 +350,44 @@ fn recommend(sorted: &[Server], intercepted: bool, vpn: bool) -> String {
 
 struct Echo(windows_sys::Win32::Foundation::HANDLE);
 impl Echo {
+    fn send6(&self, ip: Ipv6Addr, timeout: Duration) -> Option<u64> {
+        let source = SOCKADDR_IN6 {
+            sin6_family: AF_INET6,
+            ..Default::default()
+        };
+        let mut dest = source;
+        dest.sin6_addr.u.Byte = ip.octets();
+        let data = [0u8; 32];
+        let mut reply = [0u64; 32];
+        // SAFETY: no event or callback, so all input and aligned reply storage
+        // remain alive until the synchronous operation completes.
+        unsafe {
+            let n = Icmp6SendEcho2(
+                self.0,
+                ptr::null_mut(),
+                None,
+                ptr::null(),
+                &source,
+                &dest,
+                data.as_ptr().cast(),
+                data.len() as u16,
+                ptr::null(),
+                reply.as_mut_ptr().cast(),
+                size_of_val(&reply) as u32,
+                timeout.as_millis() as u32,
+            );
+            if n == 0 {
+                return None;
+            }
+            let result = reply
+                .as_ptr()
+                .cast::<ICMPV6_ECHO_REPLY_LH>()
+                .read_unaligned();
+            let words = result.Address.sin6_addr;
+            (result.Status == 0 && Ipv6Addr::from(words.map(u16::from_be)) == ip)
+                .then_some(result.RoundTripTime as u64)
+        }
+    }
     fn open() -> Result<Self, String> {
         let handle = unsafe { IcmpCreateFile() };
         if handle == INVALID_HANDLE_VALUE {
@@ -390,6 +428,47 @@ impl Drop for Echo {
     }
 }
 
+pub(crate) fn latency(ip: IpAddr, count: usize) -> Result<Vec<u64>, String> {
+    let handle = match ip {
+        IpAddr::V4(_) => Echo::open()?,
+        IpAddr::V6(_) => {
+            // SAFETY: a successful create returns an owned handle closed by Echo.
+            let h = unsafe { Icmp6CreateFile() };
+            if h == INVALID_HANDLE_VALUE {
+                return Err("IPv6 ICMP açılamadı.".into());
+            }
+            Echo(h)
+        }
+    };
+    let mut samples = Vec::with_capacity(count);
+    let timeout = Duration::from_millis(800);
+    for i in 0..count {
+        let start = Instant::now();
+        let value = match ip {
+            IpAddr::V4(ip) => handle.send(ip, timeout).map(|ms| ms as u64),
+            IpAddr::V6(ip) => handle.send6(ip, timeout),
+        };
+        if let Some(ms) = value {
+            samples.push(ms)
+        }
+        if i + 1 < count {
+            std::thread::sleep(Duration::from_millis(400).saturating_sub(start.elapsed()));
+        }
+    }
+    Ok(samples)
+}
+
+#[test]
+#[ignore = "Windows loopback ICMP"]
+fn native_loopback() {
+    for address in ["127.0.0.1", "::1"] {
+        assert_eq!(
+            latency(address.parse().unwrap(), 1).unwrap().len(),
+            1,
+            "{address}"
+        );
+    }
+}
 fn ping(ip: Ipv4Addr) -> Result<Samples, String> {
     let mut stats = Samples::default();
     let handle = Echo::open()?;
@@ -635,11 +714,15 @@ impl DnsRun {
 
 const MAX_HISTORY: usize = 512 * 1024;
 fn history_path() -> Result<PathBuf, String> {
-    Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA eksik")?)
-            .join("WinOpt")
-            .join("dns-history.json"),
-    )
+    let dir = crate::storage::local_data()?.join("WinOpt");
+    if dir.try_exists().map_err(|e| e.to_string())? && !crate::storage::safe_dir(&dir) {
+        return Err("DNS geçmiş klasörü güvenli değil.".into());
+    }
+    let path = dir.join("dns-history.json");
+    if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+        return Err("DNS geçmişi normal bir dosya değil.".into());
+    }
+    Ok(path)
 }
 
 fn history() -> Result<Vec<DnsRun>, String> {
@@ -661,11 +744,16 @@ fn history() -> Result<Vec<DnsRun>, String> {
     Ok(rows.into_iter().filter(DnsRun::valid).take(20).collect())
 }
 
-fn save(run: DnsRun) -> Result<(), String> {
+fn save(run: Option<DnsRun>) -> Result<(), String> {
     use std::io::Write;
     let path = history_path()?;
     let dir = path.parent().ok_or("Geçmiş klasörü yok")?;
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if !dir.exists() {
+        fs::create_dir(dir).map_err(|e| e.to_string())?;
+    }
+    if !crate::storage::safe_dir(dir) {
+        return Err("DNS geçmiş klasörü güvenli değil.".into());
+    }
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -674,9 +762,12 @@ fn save(run: DnsRun) -> Result<(), String> {
         .open(dir.join(".dns-history.lock"))
         .map_err(|e| e.to_string())?;
     lock.try_lock().map_err(|e| e.to_string())?;
-    let mut rows = history()?;
-    rows.insert(0, run);
-    rows.truncate(20);
+    let mut rows = Vec::new();
+    if let Some(run) = run {
+        rows = history()?;
+        rows.insert(0, run);
+        rows.truncate(20);
+    }
     let data = serde_json::to_vec(&rows).map_err(|e| e.to_string())?;
     if data.len() > MAX_HISTORY {
         return Err("DNS geçmişi çok büyük.".into());
@@ -696,6 +787,21 @@ fn save(run: DnsRun) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    if let [cmd, path] = args {
+        if cmd == "--clear-history" && path == "--yes" {
+            save(None)?;
+            println!("DNS ölçüm geçmişi temizlendi.");
+            return Ok(());
+        }
+        if cmd == "--export" && !path.starts_with("--") {
+            let rows = history()?;
+            let out = fs::File::create_new(path).map_err(|e| e.to_string())?;
+            serde_json::to_writer_pretty(&out, &rows).map_err(|e| e.to_string())?;
+            out.sync_all().map_err(|e| e.to_string())?;
+            println!("{} DNS ölçümü kaydedildi • {path}", rows.len());
+            return Ok(());
+        }
+    }
     if args.len() == 1 && args[0] == "--history" {
         let rows = history()?;
         if rows.is_empty() {
@@ -821,13 +927,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     if save_history {
-        save(DnsRun::from_servers(
+        save(Some(DnsRun::from_servers(
             &servers,
             rounds,
             !adapters.vpn.is_empty(),
             intercepted,
             started,
-        ))?;
+        )))?;
         println!("DNS ölçümü geçmişe kaydedildi.");
     }
     Ok(())

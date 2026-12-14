@@ -1,6 +1,7 @@
 //! Windows actions which are not plain registry values. Journal keys match the
 //! C# engine so a saved setting can be restored across the migration.
-use crate::engine::powershell;
+#[path = "adapter_actions.rs"]
+pub(crate) mod adapter;
 use serde_json::{Value, json};
 use std::ptr::{null, null_mut};
 use windows_sys::{
@@ -52,7 +53,7 @@ fn check(rc: u32) -> Result<(), String> {
     }
 }
 
-fn active() -> Result<String, String> {
+pub(crate) fn active() -> Result<String, String> {
     let mut p = null_mut();
     // The API allocates the GUID with LocalAlloc on success.
     unsafe {
@@ -63,6 +64,83 @@ fn active() -> Result<String, String> {
     }
 }
 
+pub(crate) fn active_name(id: &str) -> Result<String, String> {
+    let plan = guid(id)?;
+    let mut buf = [0u16; 512];
+    let mut bytes = size_of_val(&buf) as u32;
+    // SAFETY: the supplied buffer length is in bytes. A missing name still
+    // leaves a usable scheme identifier.
+    let status = unsafe {
+        PowerReadFriendlyName(
+            null_mut(),
+            &plan,
+            null_mut(),
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != 0 {
+        return Ok(id.into());
+    }
+    let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    Ok(format!("{} ({id})", String::from_utf16_lossy(&buf[..len])))
+}
+
+fn display_setting(kind: &str, n: u32) -> String {
+    match (kind, n) {
+        ("display" | "sleep", 0) => "Hiçbir zaman".into(),
+        ("display" | "sleep", v) if v % 60 == 0 => format!("{} dk", v / 60),
+        ("display" | "sleep", v) => format!("{v} sn"),
+        ("cpu", v) => format!("%{v}"),
+        ("aspm" | "usb" | "boost", 0) => "Kapalı".into(),
+        ("usb" | "boost", 1) => "Etkin".into(),
+        ("boost", 2) => "Agresif".into(),
+        ("boost", 3) => "Verimli etkin".into(),
+        ("boost", 4) => "Verimli ısrarlı".into(),
+        ("aspm", 1) => "Orta".into(),
+        ("aspm", 2) => "En yüksek".into(),
+        _ => format!("Mod {n}"),
+    }
+}
+pub(crate) fn power_settings(scheme: &str) -> Result<Vec<crate::power_report::Setting>, String> {
+    let tweaks = crate::catalog::load(&["--catalog".into(), "guc".into()])?;
+    let mut rows = Vec::new();
+    for (kind, title) in [
+        ("display", "Ekranı kapat"),
+        ("sleep", "Uykuya geç"),
+        ("cpu", "En yüksek işlemci durumu"),
+        ("boost", "İşlemci Boost"),
+        ("aspm", "PCI Express tasarrufu"),
+        ("usb", "USB seçmeli askıya alma"),
+    ] {
+        let prefix = format!("power.{kind}.");
+        let a = tweaks
+            .iter()
+            .find(|v| v["id"].as_str().is_some_and(|id| id.starts_with(&prefix)))
+            .ok_or_else(|| format!("Eksik güç ayarı • {title}"))?;
+        let a = &a["actions"][0];
+        let read = |source| {
+            let s = Setting {
+                plan: guid(scheme)?,
+                group: guid(field(a, "subgroup")?)?,
+                id: guid(field(a, "setting")?)?,
+                source,
+                target: 0,
+            };
+            s.read(&s.id).map(|v| display_setting(kind, v))
+        };
+        rows.push(crate::power_report::Setting {
+            title: title.into(),
+            ac: read("ac"),
+            dc: read("dc"),
+        });
+    }
+    if active()? != scheme {
+        return Err("Güç planı değişti. Yenileyin.".into());
+    }
+    Ok(rows)
+}
 fn activate(plan: &GUID) -> Result<(), String> {
     check(unsafe { PowerSetActiveScheme(null_mut(), plan) })
 }
@@ -157,40 +235,6 @@ fn substitute(v: &mut Value, guid: &str, name: &str) {
 }
 
 // Use the physical adapter's instance GUID, not an editable display name.
-const ADAPTERS: &str = r#"
-$base='SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
-$root=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($base)
-$cards=[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
-foreach($sub in $root.GetSubKeyNames()){
-    if($sub -notmatch '^\d{4}$'){continue}
-    $key=$root.OpenSubKey($sub)
-    if(!$key -or !($key.GetValue('Characteristics') -band 4)){continue}
-    $id=$key.GetValue('NetCfgInstanceId')
-    $card=$cards | Where-Object Id -eq $id | Select-Object -First 1
-    if(!$card){continue}
-    if(($a.type -eq 'dnsServers' -or $a.forEach -eq 'physicalAdapterUp') -and $card.OperationalStatus -ne 'Up'){continue}
-    $row=@{adapterGuid=$id.ToUpperInvariant();adapterName=$card.Name}
-    if($a.type -eq 'netAdapterProperty'){
-        $p=$key.OpenSubKey('Ndi\Params\'+$a.keyword)
-        if(!$p -or !$p.GetValue('ParamDesc')){continue}
-        $enum=$p.OpenSubKey('enum')
-        if($enum -and $enum.GetValueNames() -notcontains $a.value){continue}
-        $row.classKey=$base+'\'+$sub
-        $row.displayName=$p.GetValue('ParamDesc')
-    }
-    $row
-}
-"#;
-
-const TASKS: &str = r#"
-$svc=New-Object -ComObject Schedule.Service
-$svc.Connect()
-function Walk-Folder($folder){
-    foreach($task in $folder.GetTasks(1)){@{name=$task.Name;path=$folder.Path.TrimEnd('\')+'\'}}
-    foreach($sub in $folder.GetFolders(0)){Walk-Folder $sub}
-}
-Walk-Folder ($svc.GetFolder($a.path.TrimEnd('\')))
-"#;
 
 pub fn expand(a: &Value) -> Result<Vec<Value>, String> {
     let kind = field(a, "type")?;
@@ -200,18 +244,14 @@ pub fn expand(a: &Value) -> Result<Vec<Value>, String> {
     }
     let adapters =
         matches!(kind, "netAdapterProperty" | "dnsServers") || a.get("forEach").is_some();
-    let script = if adapters {
-        ADAPTERS
+    let rows = if adapters {
+        adapter::expand(a)?
     } else if kind == "scheduledTask" && field(a, "name").is_err() {
-        TASKS
+        crate::scheduled::expand(field(a, "path")?)?
     } else {
         return Ok(vec![resolved]);
     };
-    let rows = match powershell(script, a)? {
-        Value::Null => vec![],
-        Value::Array(rows) => rows,
-        row => vec![row],
-    };
+
     rows.into_iter()
         .map(|row| {
             let mut item = resolved.clone();
@@ -229,55 +269,6 @@ pub fn expand(a: &Value) -> Result<Vec<Value>, String> {
         })
         .collect()
 }
-
-const SERVICE: &str = r#"
-$k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\'+$a.name)
-if(!$k){throw 'Servis yok'}
-$mode=switch($k.GetValue('Start')){
-    2 {if($k.GetValue('DelayedAutostart') -eq 1){'automaticDelayed'}else{'automatic'}}
-    3 {'manual'}
-    4 {'disabled'}
-    default {throw 'Desteklenmeyen servis'}
-}
-$sc=Get-Service -Name $a.name
-@{startup=$mode;running=($sc.Status -eq 'Running')}
-"#;
-const TASK: &str = r#"
-$svc=New-Object -ComObject Schedule.Service
-$svc.Connect()
-$task=$svc.GetFolder($a.path.TrimEnd('\')).GetTask($a.name)
-"#;
-const TCP: &str = r#"
-if($a.setting -eq 'rss'){
-    $v=(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetOffloadGlobalSetting).ReceiveSideScaling
-    if($null -eq $v){throw 'RSS yok'}
-    if($v -eq 1){@{value='enabled'}}else{@{value='disabled'}}
-}else{
-    $v=(Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPSetting -Filter "SettingName='Internet'").AutoTuningLevelLocal
-    if($null -eq $v -or $v -gt 4){throw 'TCP okunamadi'}
-    @{value=@('disabled','highlyrestricted','restricted','normal','experimental')[$v]}
-}
-"#;
-const PROPERTY: &str = r#"
-$key=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($a.classKey,$write)
-if(!$key -or $key.GetValue('NetCfgInstanceId') -ne $a.adapterGuid){throw 'Kart degisti'}
-$p=$key.OpenSubKey('Ndi\Params\'+$a.keyword)
-if(!$p -or !$p.GetValue('ParamDesc')){throw 'Ozellik yok'}
-"#;
-const DNS: &str = r#"
-function Read-Servers($family){
-    $k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SYSTEM\CurrentControlSet\Services\$family\Parameters\Interfaces\"+$a.adapterGuid)
-    if(!$k){throw 'DNS anahtari yok'}
-    ([string]$k.GetValue('NameServer')).Trim()
-}
-@{staticV4=(Read-Servers 'Tcpip');staticV6=(Read-Servers 'Tcpip6')}
-"#;
-const DOH: &str = r#"
-$entry=Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_DnsClientDohServerAddress |
-    Where-Object { [ipaddress]$_.ServerAddress -eq [ipaddress]$a.server } | Select-Object -First 1
-if(!$entry){@{exists=$false}}
-else{@{exists=$true;template=$entry.DohTemplate;autoUpgrade=[bool]$entry.AutoUpgrade;fallback=[bool]$entry.AllowFallbackToUdp}}
-"#;
 
 fn servers(v: &Value, v6: bool) -> Result<Vec<String>, String> {
     let values: Vec<&str> = match v {
@@ -355,33 +346,23 @@ pub fn detect(a: &Value) -> Result<(bool, Value), String> {
             )
         }
         "service" => {
-            let v = powershell(SERVICE, a)?;
+            let v = crate::system::services::snapshot(field(a, "name")?)?;
             let applied = field(&v, "startup")? == a["startup"];
             (v, applied)
         }
         "scheduledTask" => {
-            let v = powershell(&format!("{TASK}\n@{{enabled=[bool]$task.Enabled}}"), a)?;
+            let v =
+                json!({"enabled":crate::scheduled::state(field(a,"path")?,field(a,"name")?,None)?});
             let applied = !v["enabled"].as_bool().ok_or("Görev yok")?;
             (v, applied)
         }
         "tcpGlobal" => {
-            let v = powershell(TCP, a)?;
+            let v = adapter::tcp(a)?;
             let applied = field(&v, "value")? == a["value"];
             (v, applied)
         }
         "netAdapterProperty" => {
-            let mut v = powershell(
-                &[
-                    "$write=$false\n",
-                    PROPERTY,
-                    r#"
-$raw=$key.GetValue($a.keyword)
-@{existed=($null -ne $raw);value=$raw;default=$p.GetValue('default')}
-"#,
-                ]
-                .concat(),
-                a,
-            )?;
+            let mut v = adapter::property(a)?;
             let fallback = v
                 .as_object_mut()
                 .and_then(|v| v.remove("default"))
@@ -394,7 +375,7 @@ $raw=$key.GetValue($a.keyword)
             (v, applied)
         }
         "dnsServers" => {
-            let v = powershell(DNS, a)?;
+            let v = adapter::dns(a)?;
             let mut same = true;
             for (key, old, is_v6) in [("ipv4", "staticV4", false), ("ipv6", "staticV6", true)] {
                 let mut current = servers(&v[old], is_v6)?;
@@ -409,7 +390,7 @@ $raw=$key.GetValue($a.keyword)
             (v, same)
         }
         "dohServer" => {
-            let v = powershell(DOH, a)?;
+            let v = adapter::doh(a)?;
             let same = v["exists"].as_bool().ok_or("DoH okunamadı")?
                 && field(&v, "template")?.eq_ignore_ascii_case(field(a, "template")?)
                 && v["autoUpgrade"] == a["autoUpgrade"].as_bool().unwrap_or(true)
@@ -486,19 +467,8 @@ fn set_servers(index: u32, family: &str, list: &[String]) -> Result<(), String> 
 }
 
 fn write_dns(a: &Value, before: Option<&Value>) -> Result<(), String> {
-    let index = powershell(
-        r#"
-$card=Get-NetAdapter -Physical | Where-Object { [guid]$_.InterfaceGuid -eq [guid]$a.adapterGuid }
-if(!$card){throw 'Kart yok'}
-[int]$card.ifIndex
-"#,
-        a,
-    )?
-    .as_u64()
-    .and_then(|i| u32::try_from(i).ok())
-    .filter(|i| *i > 0)
-    .ok_or("Kart kimliği okunamadı")?;
-    let old = powershell(DNS, a)?;
+    let index = adapter::index(a)?;
+    let old = adapter::dns(a)?;
     let mut changes = Vec::new();
     for (key, snapshot, v6) in [("ipv4", "staticV4", false), ("ipv6", "staticV6", true)] {
         if v6 && a[key].as_array().is_none_or(Vec::is_empty) {
@@ -527,7 +497,7 @@ if(!$card){throw 'Kart yok'}
 
 fn write_doh(a: &Value, before: Option<&Value>) -> Result<(), String> {
     let server = format!("server={}", field(a, "server")?);
-    let exists = powershell(DOH, a)?["exists"]
+    let exists = adapter::doh(a)?["exists"]
         .as_bool()
         .ok_or("DoH okunamadı")?;
     let (template, upgrade, fallback) = if let Some(old) = before {
@@ -586,9 +556,11 @@ pub fn write(a: &Value, before: Option<&Value>) -> Result<(), String> {
                 Some(v) => v["enabled"].as_bool().ok_or("Görev durumu eksik")?,
                 None => false,
             };
-            let mut data = a.clone();
-            data["enabled"] = json!(enabled);
-            powershell(&format!("{TASK}\n$task.Enabled=$a.enabled\n$true"), &data)?;
+            if crate::scheduled::state(field(a, "path")?, field(a, "name")?, Some(enabled))?
+                != enabled
+            {
+                return Err("Görev durumu doğrulanamadı.".into());
+            }
             Ok(())
         }
         "service" => {
@@ -620,24 +592,7 @@ pub fn write(a: &Value, before: Option<&Value>) -> Result<(), String> {
                     data["remove"] = json!(true);
                 }
             }
-            powershell(
-                &[
-                    "$write=$true\n",
-                    PROPERTY,
-                    r#"
-if($a.remove){$key.DeleteValue($a.keyword,$false)}
-else{
-    $enum=$p.OpenSubKey('enum')
-    if($enum -and $enum.GetValueNames() -notcontains $a.value){throw 'Deger desteklenmiyor'}
-    $key.SetValue($a.keyword,$a.value,[Microsoft.Win32.RegistryValueKind]::String)
-}
-$true
-"#,
-                ]
-                .concat(),
-                &data,
-            )?;
-            Ok(())
+            adapter::set_property(&data)
         }
         "tcpGlobal" => {
             let mut check = a.clone();

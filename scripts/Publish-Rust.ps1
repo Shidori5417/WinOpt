@@ -17,17 +17,38 @@ try {
 $out = Join-Path $root ('artifacts\' + [guid]::NewGuid())
 $folder = Join-Path $out 'WinOpt'
 New-Item -ItemType Directory $folder | Out-Null
+$version = (Select-String -Path $manifest -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+[IO.File]::WriteAllText("$folder\rust-version",$version)
 Copy-Item "$target\release\winopt.exe","$target\release\winopt-cli.exe" -Destination $folder
 Copy-Item "$root\catalogs" -Destination $folder -Recurse
-Copy-Item "$root\winopt.cmd" -Destination $folder
+Copy-Item "$root\rust\winopt.cmd" -Destination $folder
 Copy-Item "$root\src\WinOpt.App\Assets\WinOpt.ico" -Destination $folder
 if (Test-Path "$root\rust\licenses") { Copy-Item "$root\rust\licenses" -Destination $folder -Recurse }
 foreach ($exe in Get-ChildItem "$folder\*.exe") {
     $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+    # Check PE32+ x64 and the CLR data directory (entry 14) before packaging.
+    $pe = [BitConverter]::ToInt32($bytes, 60)
+    if ($pe -lt 64 -or $pe -gt $bytes.Length - 256 -or
+        [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664 -or
+        [BitConverter]::ToUInt16($bytes,$pe+24) -ne 0x20b -or
+        [BitConverter]::ToUInt32($bytes,$pe+132) -lt 15 -or
+        [BitConverter]::ToUInt64($bytes,$pe+248) -ne 0) {
+        throw "Expected a native x64 executable: $exe"
+    }
     foreach ($enc in [Text.Encoding]::UTF8,[Text.Encoding]::Unicode) {
         if ($enc.GetString($bytes).Contains($env:USERPROFILE)) {throw "Local profile path found in $exe"}
     }
 }
+# Keep the explicit winopt.cmd compatibility launcher. Neither binary calls it.
+$launcher = Join-Path $folder 'winopt.cmd'
+if ((Get-FileHash -LiteralPath $launcher).Hash -ne (Get-FileHash -LiteralPath "$root\rust\winopt.cmd").Hash) {
+    throw 'Unexpected compatibility launcher'
+}
+if (Get-ChildItem -LiteralPath $folder -File -Recurse | Where-Object {
+    ($_.FullName -ne $launcher -and $_.Extension -in '.ps1','.psm1','.cs','.csproj','.cmd','.bat') -or
+    $_.Name -match '\.(deps|runtimeconfig)\.json$'
+}) { throw 'Runtime scripts or managed project files found in Rust package' }
 foreach ($cmd in 'validate','apps validate','debloat --profiles','list --catalog gaming') {
     $arguments = $cmd.Split(' ')
     & "$folder\winopt-cli.exe" @arguments | Out-Null

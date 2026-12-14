@@ -1,41 +1,20 @@
-//! PresentMon CSV analysis and read-only access to existing WinOpt frame reports.
-use chrono::{DateTime, Local};
-use serde::Deserialize;
-use std::{collections::HashMap, env, fs::File, io::Read, path::PathBuf};
-
-const BUCKETS: usize = 60;
-const MAX_HISTORY: u64 = 512 * 1024;
-const UNNAMED: &str = "Kayıt";
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "PascalCase")]
-struct Metrics {
-    source: String,
-    count: usize,
-    fps: f64,
-    low: f64,
-    mean: f64,
-    p99: f64,
-    peaks: Vec<f64>,
-    spikes: usize,
-    threshold: f64,
-}
-
-fn basename(s: &str) -> &str {
-    let name = s.trim().rsplit(['/', '\\']).next().unwrap_or_default();
-    if name.trim().is_empty()
-        || name.encode_utf16().count() > 255
-        || name.chars().any(char::is_control)
-    {
-        UNNAMED
-    } else {
-        name
-    }
-}
-
-fn valid_interval(ms: f64) -> bool {
-    ms > 0. && ms <= 86_400_000. && (1000. / ms).is_finite()
-}
+//! PresentMon capture, CSV analysis and C#-compatible frame history.
+use crate::games::play;
+#[path = "reports.rs"]
+mod reports;
+use reports::*;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    env,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
 
 fn parse(input: impl Read) -> Result<Metrics, String> {
     let mut reader = csv::ReaderBuilder::new()
@@ -119,84 +98,8 @@ fn parse(input: impl Read) -> Result<Metrics, String> {
     })
 }
 
-impl Metrics {
-    fn valid(&self) -> bool {
-        self.count >= 100
-            && self.spikes <= self.count
-            && self.threshold >= 50.
-            && self.peaks.len() == BUCKETS
-            && self.peaks.iter().all(|&x| valid_interval(x))
-            && self.fps > 0.
-            && self.low > 0.
-            && valid_interval(self.mean)
-            && valid_interval(self.p99)
-            && basename(&self.source) == self.source
-    }
-    fn matches(&self, reference: &Self) -> bool {
-        self.source != UNNAMED && self.source.to_lowercase() == reference.source.to_lowercase()
-    }
-    fn show(&self, reference: Option<&Self>) {
-        let peak = self.peaks.iter().copied().fold(0.0_f64, f64::max);
-        println!(
-            "{} • {} kare aralığı\nOrtalama {:.1} FPS • %1 düşük {:.1} FPS\nKare süresi {:.2} ms • P99 {:.2} ms",
-            self.source, self.count, self.fps, self.low, self.mean, self.p99
-        );
-        println!(
-            "Olası takılma • {:.2} ms eşiğini aşan {} kare aralığı • En uzun {peak:.2} ms",
-            self.threshold, self.spikes
-        );
-        if let Some(first) = reference.filter(|first| self.matches(first)) {
-            println!(
-                "Önceki ölçüme göre fark • Ortalama {:+.1} FPS • %1 düşük {:+.1} FPS • P99 {:+.2} ms",
-                self.fps - first.fps,
-                self.low - first.low,
-                self.p99 - first.p99
-            );
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Report {
-    time: String,
-    imported: bool,
-    metrics: Metrics,
-}
-
-fn read_reports(input: impl Read) -> Result<Vec<Report>, String> {
-    let mut data = String::new();
-    input
-        .take(MAX_HISTORY + 1)
-        .read_to_string(&mut data)
-        .map_err(|e| e.to_string())?;
-    if data.len() as u64 > MAX_HISTORY {
-        return Err("Ölçüm geçmişi çok büyük.".into());
-    }
-    let reports: Option<Vec<serde_json::Value>> =
-        serde_json::from_str(data.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
-    Ok(reports
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| {
-            let mut report: Report = serde_json::from_value(row).ok()?;
-            if !report.metrics.valid() {
-                return None;
-            }
-            report.time = DateTime::parse_from_rfc3339(&report.time)
-                .ok()?
-                .with_timezone(&Local)
-                .format("%d.%m.%Y %H:%M:%S")
-                .to_string();
-            Some(report)
-        })
-        .take(30)
-        .collect())
-}
-
 fn history() -> Result<Vec<Report>, String> {
-    let path = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("Kullanıcı klasörü bulunamadı.")?)
-        .join(r"WinOpt\frame-reports.json");
+    let path = play::root()?.join("frame-reports.json");
     match File::open(path) {
         Ok(file) => read_reports(file),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -205,18 +108,37 @@ fn history() -> Result<Vec<Report>, String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    let structured = args.first().is_some_and(|s| s == "--json");
+    let args = if structured { &args[1..] } else { args };
     match args {
+        [f] if f=="--processes"=>{
+            let mut rows=play::processes()?;
+            rows.sort_by_key(|(_,name)|name.to_lowercase());
+            for (pid,name) in rows{
+                if pid!=std::process::id()&&play::Target::get(pid).is_ok(){println!("{pid} • {name}")}
+            }
+        },
+        [f,pid,yes] if f=="--capture"&&yes=="--yes"=>save(capture(pid.parse().map_err(|_|"Geçerli bir PID girin.")?)?,false,structured)?,
+        [f,path] if f=="--import"=>save(parse(File::open(path).map_err(err)?)?,true,structured)?,
+        [f,pair] if f=="--compare"=>println!("{}",comparison(&history()?,Some(pair))?),
+        [f,path,..] if f=="--export"&&args.len()<=3=>{
+            let text=comparison(&history()?,args.get(2).map(String::as_str))?;
+            if !Path::new(path).extension().is_some_and(|s|s.eq_ignore_ascii_case("txt")){return Err("Yeni bir .txt dosyası seçin.".into())}
+            File::create_new(path).and_then(|mut file|file.write_all(text.as_bytes()).and_then(|_|file.sync_all())).map_err(err)?;
+            println!("Rapor kaydedildi • {path}");
+        },
         [arg] if arg == "--history" => {
             let reports = history()?;
+            if structured {return emit(&reports)}
             if reports.is_empty() {
                 println!("Henüz kaydedilmiş ölçüm yok.");
             }
             for (i, r) in reports.iter().enumerate() {
-                println!("{} • {}", r.time, if r.imported { "CSV" } else { "Canlı" });
+                println!("#{} • {}",i+1,r.label());
                 let previous = reports[i + 1..]
                     .iter()
                     .find(|p| r.metrics.matches(&p.metrics));
-                r.metrics.show(previous.map(|p| &p.metrics));
+                println!("{}",r.metrics.summary(previous.map(|p| &p.metrics)));
             }
         }
         [path] if !path.starts_with('-') => {
@@ -225,10 +147,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 eprintln!("Geçmiş okunamadı. {e}");
                 Vec::new()
             });
+            if structured{
+                let mut all=reports;
+                all.insert(0,Report{time:chrono::Utc::now().to_rfc3339(),imported:true,metrics});
+                all.truncate(30);
+                return emit(&all)
+            }
             let previous = reports.iter().find(|p| metrics.matches(&p.metrics));
-            metrics.show(previous.map(|p| &p.metrics));
+            println!("{}",metrics.summary(previous.map(|p| &p.metrics)));
             if let Some(r) = previous {
-                println!("Referans • {}", r.time);
+                println!("Referans • {}", r.label());
             }
             println!("Eşik, 50 ms ile medyan kare süresinin iki katından büyük olanıdır.");
             println!("Kare sırasına göre {BUCKETS} bölümün tepe süreleri (ms)");
@@ -243,11 +171,176 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 );
             }
         }
-        _ => return Err("frames DOSYA.csv | --history".into()),
+        _ => return Err("frames DOSYA.csv | --history | --import DOSYA.csv | --processes | --capture PID --yes | --compare 1,2 | --export RAPOR.txt [1,2]".into()),
     }
     Ok(())
 }
 
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+fn emit(reports: &[Report]) -> Result<(), String> {
+    println!("{}", serde_json::to_string(reports).map_err(err)?);
+    Ok(())
+}
+fn save(metrics: Metrics, imported: bool, structured: bool) -> Result<(), String> {
+    if !metrics.valid() {
+        return Err("Geçersiz ölçüm.".into());
+    }
+    let _guard = play::lock("frame-reports.lock")?;
+    let mut reports = history()?;
+    let previous = reports.iter().find(|r| metrics.matches(&r.metrics));
+    if !structured {
+        println!("{}", metrics.summary(previous.map(|r| &r.metrics)));
+    }
+    reports.insert(
+        0,
+        Report {
+            time: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            imported,
+            metrics,
+        },
+    );
+    reports.truncate(30);
+    let bytes = serde_json::to_vec(&reports).map_err(err)?;
+    if bytes.len() as u64 > MAX_HISTORY {
+        return Err("Ölçüm geçmişi çok büyük.".into());
+    }
+    play::replace(&play::root()?.join("frame-reports.json"), &bytes)?;
+    if structured {
+        return emit(&reports);
+    }
+    println!("Ölçüm geçmişine kaydedildi.");
+    Ok(())
+}
+const NAME: &str = "PresentMon-2.6.1-x64.exe";
+const SHA: &str = "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A";
+const MAX_EXE: u64 = 32 * 1024 * 1024;
+fn verify(data: &[u8]) -> Result<(), String> {
+    if format!("{:X}", Sha256::digest(data)) != SHA {
+        return Err("PresentMon SHA-256 doğrulaması başarısız.".into());
+    }
+    Ok(())
+}
+fn presentmon(system: &Path) -> Result<(PathBuf, File), String> {
+    let dir = play::root()?.join("PresentMon");
+    fs::create_dir_all(&dir).map_err(err)?;
+    let dir = crate::games::directory(&dir).ok_or("Geçersiz PresentMon klasörü.")?;
+    let path = dir.join(NAME);
+    if !path.try_exists().map_err(err)? {
+        let output = Command::new(system.join("curl.exe"))
+            .creation_flags(0x08000000)
+            .args([
+                "--disable",
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                "45",
+                "--max-filesize",
+                &MAX_EXE.to_string(),
+                &format!(
+                    "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/{NAME}"
+                ),
+            ])
+            .current_dir(system)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(err)?;
+        if !output.status.success() {
+            return Err(format!(
+                "PresentMon indirilemedi. {}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        verify(&output.stdout)?;
+        File::create_new(&path)
+            .and_then(|mut f| f.write_all(&output.stdout).and_then(|_| f.sync_all()))
+            .map_err(err)?;
+    }
+    // Keep a read-only lock on this exact image across process creation.
+    let mut image = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&path)
+        .map_err(err)?;
+    let meta = image.metadata().map_err(err)?;
+    if !meta.is_file() || meta.len() > MAX_EXE || meta.file_type().is_symlink() {
+        return Err("Geçersiz PresentMon dosyası.".into());
+    }
+    let mut bytes = Vec::new();
+    image.read_to_end(&mut bytes).map_err(err)?;
+    verify(&bytes)?;
+    Ok((path, image))
+}
+fn capture(pid: u32) -> Result<Metrics, String> {
+    let target = play::Target::get(pid)?;
+    let system =
+        PathBuf::from(env::var_os("SystemRoot").ok_or("Windows dizini yok.")?).join("System32");
+    let (path, _image) = presentmon(&system)?;
+    if !target.running() {
+        return Err("İşlem kapandı. Listeyi yenileyin.".into());
+    }
+    let mut child = Command::new(path)
+        .creation_flags(0x08000000)
+        .current_dir(system)
+        .args([
+            "--process_id",
+            &pid.to_string(),
+            "--timed",
+            "30",
+            "--terminate_after_timed",
+            "--session_name",
+            &format!(
+                "WinOpt-{}-{}",
+                std::process::id(),
+                chrono::Utc::now().timestamp_micros()
+            ),
+            "--output_stdout",
+            "--no_console_stats",
+            "--v1_metrics",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(err)?;
+    let stdout = child.stdout.take().ok_or("Ölçüm kanalı açılamadı.")?;
+    let stderr = child.stderr.take().ok_or("Hata kanalı açılamadı.")?;
+    let reader = thread::spawn(move || parse(stdout));
+    let errors = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.take(65536).read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+    let start = Instant::now();
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < Duration::from_secs(55) => {
+                thread::sleep(Duration::from_millis(100))
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(result
+                    .err()
+                    .map(err)
+                    .unwrap_or("Ölçüm zaman aşımına uğradı.".into()));
+            }
+        }
+    };
+    let detail = errors.join().unwrap_or_default();
+    if !code.success() {
+        return Err(format!(
+            "Yakalama başarısız. Yönetici veya performans günlüğü izni gerekebilir.\n{detail}"
+        ));
+    }
+    reader.join().map_err(|_| "Ölçüm okunamadı.")?
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,6 +372,31 @@ mod tests {
             csv.push_str(&format!("{name},{value}\n"));
         }
         parse(csv.as_bytes()).unwrap()
+    }
+    #[test]
+    fn comparison_round_trip_preserves_csharp_time_and_requires_matching_sources() {
+        let reports = ["Demo.exe", "other.exe", "demo.exe"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| Report {
+                time: "2026-12-12T18:00:00+03:00".into(),
+                imported: i == 0,
+                metrics: fixture(name, 10 + i as i32),
+            })
+            .collect::<Vec<_>>();
+        let bytes = serde_json::to_vec(&reports).unwrap();
+        let rows = read_reports(bytes.as_slice()).unwrap();
+        assert_eq!(rows[0].time, reports[0].time);
+        assert!(
+            comparison(&rows, None)
+                .unwrap()
+                .contains("Referansa göre fark")
+        );
+        assert!(comparison(&rows, Some("1,3")).unwrap().contains("Canlı"));
+        for pair in ["1,1", "1,2", "0,3", "4,1", "0", "1,a"] {
+            assert!(comparison(&rows, Some(pair)).is_err());
+        }
+        assert!(verify(b"not PresentMon").is_err());
     }
     #[test]
     fn envelope_preserves_slow_frames_and_threshold_is_strict() {

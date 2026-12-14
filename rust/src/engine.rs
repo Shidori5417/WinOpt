@@ -7,9 +7,7 @@ use std::{
     collections::HashSet,
     env, fs,
     io::{self, ErrorKind, IsTerminal, Write},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 use winreg::{RegKey, RegValue, enums::*};
 
@@ -17,38 +15,6 @@ type Result<T> = std::result::Result<T, String>;
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-
-/// Only static script fragments go into -Command. Values (including paths, names
-/// and old settings) travel separately as JSON and are never parsed as code.
-pub(crate) fn powershell(script: &str, input: &Value) -> Result<Value> {
-    let cmd = format!(
-        r#"
-        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-        $ErrorActionPreference='Stop'
-        $WarningPreference='SilentlyContinue'
-        $ProgressPreference='SilentlyContinue'
-        try {{
-            $a = ConvertFrom-Json -InputObject $env:WINOPT_ACTION
-            Remove-Item Env:\WINOPT_ACTION
-            $result = & {{ {script}
-            }}
-            ConvertTo-Json -InputObject $result -Depth 16 -Compress
-        }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}
-    "#
-    );
-    let exe = PathBuf::from(env::var_os("SystemRoot").ok_or("SystemRoot eksik")?)
-        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let out = Command::new(exe)
-        .creation_flags(0x08000000)
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &cmd])
-        .env("WINOPT_ACTION", input.to_string())
-        .output()
-        .map_err(err)?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("PowerShell JSON: {e}"))
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -411,15 +377,8 @@ fn eligible(t: &Value, build: u32) -> Result<bool> {
                 // SAFETY: status is a writable SYSTEM_POWER_STATUS for the duration of the call.
                 unsafe { GetSystemPowerStatus(&mut status) != 0 && status.BatteryFlag & 128 == 0 }
             }
-            Some("hasPhysicalAdapter") => {
-                powershell("[bool](Get-NetAdapter -Physical)", &json!({}))? == true
-            }
-            Some("hasWirelessAdapter") => {
-                powershell(
-                    "[bool](Get-NetAdapter -Physical | Where-Object { $_.InterfaceType -eq 71 })",
-                    &json!({}),
-                )? == true
-            }
+            Some("hasPhysicalAdapter") => crate::actions::adapter::physical(false)?,
+            Some("hasWirelessAdapter") => crate::actions::adapter::physical(true)?,
             _ => return Err("Bilinmeyen koşul".into()),
         };
         if !ok {
@@ -446,9 +405,9 @@ fn needs_admin(a: &Value) -> bool {
     }
 }
 
-fn elevated() -> Result<bool> {
-    powershell("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",&json!({}))?
-        .as_bool().ok_or_else(||"Yönetici yetkisi belirlenemedi".into())
+fn elevated() -> bool {
+    // SAFETY: evaluates the effective access token of this calling thread.
+    unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
 
 fn confirm(yes: bool) -> Result<()> {
@@ -681,19 +640,11 @@ fn undo(e: &Entry) -> Result<()> {
 }
 
 fn refresh(kinds: &HashSet<String>, restart: bool) {
-    if kinds.contains("explorer") && restart {
-        let result = powershell(
-            r#"
-            $session = (Get-Process -Id $PID).SessionId
-            Get-Process -Name explorer | Where-Object { $_.SessionId -eq $session } | Stop-Process
-            Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -WindowStyle Hidden
-            $true
-        "#,
-            &json!({}),
-        );
-        if let Err(e) = result {
-            eprintln!("Gezgin yeniden başlatılamadı: {e}");
-        }
+    if kinds.contains("explorer")
+        && restart
+        && let Err(e) = crate::explorer::restart()
+    {
+        eprintln!("Gezgin yeniden başlatılamadı: {e}");
     }
     if kinds.contains("reboot") || kinds.contains("adapter") {
         println!("Bazı değişikliklerin etkinleşmesi için bilgisayarı yeniden başlatın.");
@@ -704,8 +655,70 @@ fn refresh(kinds: &HashSet<String>, restart: bool) {
     }
 }
 
-fn revert(path: &Path, yes: bool, dry: bool, restart: bool) -> Result<()> {
+fn digest(j: &Journal) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(j).map_err(err)?)
+    ))
+}
+
+fn report(dir: &Path, files: Vec<PathBuf>) -> Result<()> {
+    use crate::journal_report::{Group, Item, Report};
+    use std::collections::HashMap;
+    let mut report = Report {
+        directory: dir.display().to_string(),
+        ..Default::default()
+    };
+    let titles: HashMap<_, _> = catalog::load(&[])
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| (field(&v, "id").to_owned(), field(&v, "title").to_owned()))
+        .collect();
+    for path in files {
+        let j = match read(&path) {
+            Ok(j) => j,
+            Err(e) => {
+                report.errors.push(format!("{} • {e}", path.display()));
+                continue;
+            }
+        };
+        let mut groups = Vec::<Group>::new();
+        let mut indices = HashMap::new();
+        for e in &j.entries {
+            let idx = *indices.entry(&e.tweak_id).or_insert_with(|| {
+                groups.push(Group {
+                    id: e.tweak_id.clone(),
+                    title: titles.get(&e.tweak_id).unwrap_or(&e.label).clone(),
+                    count: 0,
+                });
+                groups.len() - 1
+            });
+            groups[idx].count += 1;
+        }
+        report.items.push(Item {
+            path: path.display().to_string(),
+            digest: digest(&j)?,
+            created: j.created_at,
+            label: j.label,
+            build: j.windows_build,
+            count: j.entries.len(),
+            completed: j.reverted_entries.len(),
+            admin: j.entries.iter().any(|e| needs_admin(&e.action)),
+            groups,
+        });
+    }
+    println!("{}", serde_json::to_string(&report).map_err(err)?);
+    Ok(())
+}
+
+fn revert(path: &Path, yes: bool, dry: bool, restart: bool, expected: Option<&str>) -> Result<()> {
     let mut j = read(path)?;
+    if let Some(key) = expected
+        && digest(&j)? != key
+    {
+        return Err("Kayıt önizlemeden sonra değişti. Listeyi yenileyin.".into());
+    }
     println!(
         "{} • {} • {} değişiklik",
         path.display(),
@@ -762,18 +775,15 @@ fn apply(
     restore: bool,
     restart: bool,
 ) -> Result<()> {
-    let admin = elevated()?;
+    let admin = elevated();
     if !admin && changes.iter().any(|e| needs_admin(&e.action)) {
         return Err("Yönetici yetkisi gerekiyor".into());
     }
     confirm(yes)?;
     let _guard = lock(dir)?;
     if admin && restore {
-        powershell(
-            "Checkpoint-Computer -Description 'WinOpt' -RestorePointType MODIFY_SETTINGS; $true",
-            &json!({}),
-        )
-        .map_err(|e| format!("Geri yükleme noktası oluşturulamadı: {e}"))?;
+        crate::recovery::create()
+            .map_err(|e| format!("Geri yükleme noktası oluşturulamadı: {e}"))?;
     }
     let path = dir.join(format!("{}-{}.json", j.label, unique()));
     let mut kinds = HashSet::new();
@@ -807,7 +817,7 @@ fn apply(
 }
 
 pub(crate) fn startup_change(
-    tweak: Value,
+    tweaks: Vec<Value>,
     yes: bool,
     dry: bool,
     dir: Option<PathBuf>,
@@ -817,7 +827,18 @@ pub(crate) fn startup_change(
         None => PathBuf::from(env::var_os("ProgramData").ok_or("ProgramData eksik")?)
             .join(r"WinOpt\journals"),
     };
-    plan(&[], Some(vec![tweak]), true, &dir, yes, dry, false)
+    plan(&[], Some(tweaks), true, &dir, yes, dry, false)
+}
+
+// Capture the resolved targets and their values, excluding volatile timestamps.
+fn plan_digest(tweaks: &[Value], changes: &[Entry], plan: Option<&str>) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let states: Vec<_> = changes
+        .iter()
+        .map(|e| (&e.tweak_id, &e.key, &e.action, &e.before))
+        .collect();
+    let bytes = serde_json::to_vec(&(tweaks, states, plan)).map_err(err)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 fn plan(
@@ -844,6 +865,11 @@ fn plan(
     if applying && has("powerPlan") && has("powerSetting") {
         return Err("Güç planı ve ayarları ayrı uygulanmalı".into());
     }
+    let scheme = if applying && (has("powerPlan") || has("powerSetting")) {
+        Some(actions::active()?)
+    } else {
+        None
+    };
     let (os, windows_build) = build()?;
     println!("Windows {windows_build} • {} ayar", tweaks.len());
     let mut changes = Vec::new();
@@ -871,6 +897,25 @@ fn plan(
     println!("{} değişiklik • {issues} hata", changes.len());
     if issues > 0 && applying {
         return Err("Eksik önizleme, işlem yapılmadı".into());
+    }
+    if let Some(id) = &scheme
+        && (actions::active()? != *id
+            || changes.iter().any(|e| {
+                e.action["type"] == "powerSetting"
+                    && e.action["resolvedPlan"].as_str() != Some(id.as_str())
+            }))
+    {
+        return Err("Etkin güç planı değişti. Yeniden denetleyin.".into());
+    }
+    if let Some(pair) = args.windows(2).find(|a| a[0] == "--snapshot") {
+        let hash = plan_digest(&tweaks, &changes, scheme.as_deref())?;
+        if pair[1] == "new" && dry {
+            println!("Önizleme özeti • {hash}");
+        } else if pair[1] != hash {
+            return Err(
+                "Önizlemeden sonra hedefler veya ayarlar değişti. Yeniden inceleyin.".into(),
+            );
+        }
     }
     if !applying || dry || changes.is_empty() {
         return Ok(());
@@ -909,10 +954,30 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
     let mut dir = PathBuf::from(env::var_os("ProgramData").ok_or("ProgramData eksik")?)
         .join(r"WinOpt\journals");
     let mut journal = None;
+    let mut json = false;
+    let mut expected = None;
+    let mut snapshot = false;
     let (mut yes, mut dry, mut restart) = (false, false, false);
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         match flag.as_str() {
+            "--json" if command == "journals" && !json => json = true,
+            "--snapshot" if command == "apply" && !snapshot => {
+                iter.next()
+                    .filter(|s| {
+                        *s == "new" || (s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                    })
+                    .ok_or("Geçersiz önizleme özeti")?;
+                snapshot = true;
+            }
+            "--expected" if command == "revert" && expected.is_none() => {
+                expected = Some(
+                    iter.next()
+                        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .ok_or("Geçersiz kayıt özeti")?
+                        .to_ascii_lowercase(),
+                );
+            }
             "--yes" | "-y" => yes = true,
             "--dry-run" => dry = true,
             "--restart-explorer" => restart = true,
@@ -924,7 +989,9 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
                     .ok_or_else(|| format!("{flag} bir değer bekliyor"))?;
                 match flag.as_str() {
                     "--journal-dir" => dir = PathBuf::from(s),
-                    "--journal" if command == "revert" && journal.is_none() => {
+                    "--journal"
+                        if matches!(command, "revert" | "journals") && journal.is_none() =>
+                    {
                         journal = Some(PathBuf::from(s))
                     }
                     "--only" | "--catalog" | "--catalog-dir"
@@ -937,7 +1004,16 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
     }
     match command {
         "journals" => {
+            if let Some(file) = journal {
+                if !json {
+                    return Err("Tek kayıt için --json kullanın.".into());
+                }
+                return report(file.parent().ok_or("Dosya yolu eksik")?, vec![file.clone()]);
+            }
             let files = active(&dir)?;
+            if json {
+                return report(&dir, files);
+            }
             if files.is_empty() {
                 println!("Aktif kayıt yok ({})", dir.display());
             }
@@ -962,7 +1038,7 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
                     .next()
                     .ok_or("Geri alınacak kayıt yok")?,
             };
-            revert(&path, yes, dry, restart)
+            revert(&path, yes, dry, restart, expected.as_deref())
         }
         "apply" | "audit" => plan(args, None, command == "apply", &dir, yes, dry, restart),
         _ => Err(format!("Bilinmeyen komut: {command}")),
@@ -972,6 +1048,121 @@ pub fn run(command: &str, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn approval_is_bound_to_plan_target_and_original_state() {
+        let mut entries = vec![Entry {
+            tweak_id: "power".into(),
+            key: "k".into(),
+            label: "title".into(),
+            refresh: "none".into(),
+            action: json!({"ac":300}),
+            before: json!({"ac":600}),
+            verified: false,
+            applied_at: "first".into(),
+        }];
+        let digest = |rows: &[Entry], plan: &str| plan_digest(&[], rows, Some(plan)).unwrap();
+        let first = digest(&entries, "a");
+        entries[0].applied_at = "second".into();
+        assert_eq!(first, digest(&entries, "a"));
+        assert_ne!(first, digest(&entries, "b"));
+        entries[0].before["ac"] = json!(900);
+        assert_ne!(first, digest(&entries, "a"));
+        entries[0].before["ac"] = json!(600);
+        entries[0].action["ac"] = json!(0);
+        assert_ne!(first, digest(&entries, "a"));
+        assert_ne!(digest(&[], "a"), digest(&[], "b"));
+    }
+
+    #[test]
+    #[ignore = "Creates a private volatile test key and temporary journal"]
+    fn isolated_apply_partial_undo_and_retry() -> Result<()> {
+        struct Fixture {
+            key: String,
+            dir: PathBuf,
+        }
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey(&self.key);
+                if let Ok(files) = fs::read_dir(&self.dir) {
+                    for f in files.flatten() {
+                        let _ = fs::remove_file(f.path());
+                    }
+                    let _ = fs::remove_dir(&self.dir);
+                }
+            }
+        }
+        let id = format!("WinOpt-Test-{}", unique());
+        let dir = env::temp_dir().join(&id);
+        fs::create_dir(&dir).map_err(err)?;
+        let key = format!(r"Software\{id}");
+        let (reg, disposition) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey_with_options_flags(
+                &key,
+                REG_OPTION_VOLATILE,
+                KEY_ALL_ACCESS | KEY_WOW64_64KEY,
+            )
+            .map_err(err)?;
+        assert!(matches!(disposition, REG_CREATED_NEW_KEY));
+        let fixture = Fixture { key, dir };
+        let path = format!(r"HKCU\{}", fixture.key);
+        reg.set_value("existing", &42u32).map_err(err)?;
+        let act = |name: &str| json!({"type":"registry","path":path,"name":name,"kind":"DWord","value":1});
+        let changes = plan_tweak(
+            &json!({"id":"test","title":"Sınama","actions":[act("existing"),act("new")]}),
+            false,
+        )?;
+        assert_eq!(changes.len(), 2);
+        let j = Journal {
+            format: 1,
+            created_at: now(),
+            label: "test".into(),
+            windows_build: "1".into(),
+            user: env::var("USERNAME").map_err(err)?,
+            entries: vec![],
+            reverted_entries: vec![],
+        };
+        apply(j, changes, &fixture.dir, true, false, false)?;
+        let file = active(&fixture.dir)?.pop().unwrap();
+        let first = digest(&read(&file)?)?;
+        let get = |name: &str| reg.get_value::<u32, _>(name).unwrap();
+        assert_eq!((get("existing"), get("new")), (1, 1));
+        reg.set_value("existing", &88u32).map_err(err)?;
+        assert!(revert(&file, true, false, false, Some(&first)).is_err());
+        assert_eq!(get("existing"), 88);
+        assert_eq!(
+            reg.get_raw_value("new").unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        let partial = read(&file)?;
+        assert_eq!(
+            (partial.entries.len(), partial.reverted_entries.len()),
+            (1, 1)
+        );
+        reg.set_value("existing", &1u32).map_err(err)?;
+        assert!(
+            revert(&file, true, false, false, Some(&first))
+                .unwrap_err()
+                .contains("önizlemeden")
+        );
+        assert_eq!(get("existing"), 1);
+        revert(&file, true, false, false, Some(&digest(&partial)?))?;
+        assert_eq!(get("existing"), 42);
+        assert!(active(&fixture.dir)?.is_empty());
+        assert!(file.with_extension("json.reverted").is_file());
+        drop(reg);
+        let key = fixture.key.clone();
+        let dir = fixture.dir.clone();
+        drop(fixture);
+        assert!(!dir.exists());
+        assert_eq!(
+            RegKey::predef(HKEY_CURRENT_USER)
+                .open_subkey(key)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
+        Ok(())
+    }
 
     #[test]
     fn registry_round_trips_without_expanding_paths() {

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Seek},
     os::windows::{
@@ -22,7 +22,7 @@ const EXCLUDED: u32 = FILE_ATTRIBUTE_REPARSE_POINT
     | FILE_ATTRIBUTE_OFFLINE
     | FILE_ATTRIBUTE_ENCRYPTED;
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
     }
@@ -139,7 +139,7 @@ fn history(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn safe_dir(path: &Path) -> bool {
+pub(crate) fn safe_dir(path: &Path) -> bool {
     path.ancestors().all(|p| {
         fs::symlink_metadata(p).is_ok_and(|m| {
             m.is_dir()
@@ -332,14 +332,55 @@ impl Scan {
     }
 }
 
-fn cleanup(local: &Path, browsers: bool, details: bool, apply: bool) -> Result<(), String> {
-    let cutoff = SystemTime::now() - Duration::from_secs(14 * 86400);
-    let mut groups = Vec::new();
-    for (dir, name, mode) in [
-        ("Temp", "Geçici dosyalar", Mode::Temp),
-        ("CrashDumps", "Çökme dökümleri", Mode::Dump),
-        ("D3DSCache", "DirectX önbelleği", Mode::Temp),
+fn cleanup_id(f: &Item) -> String {
+    let mut sha = Sha256::new();
+    if let Some(Identity(volume, hi, lo)) = f.identity {
+        for n in [volume, hi, lo] {
+            sha.update(n.to_le_bytes())
+        }
+    }
+    for n in [
+        f.meta.creation_time(),
+        f.meta.last_write_time(),
+        f.meta.len(),
     ] {
+        sha.update(n.to_le_bytes())
+    }
+    sha.update(f.path.as_os_str().as_encoded_bytes());
+    format!("{:x}", sha.finalize())[..24].to_owned()
+}
+#[derive(Default)]
+struct CleanupSelection<'a> {
+    only: Option<BTreeSet<&'a str>>,
+    snapshot: Option<&'a str>,
+}
+fn cleanup_digest(mut ids: Vec<String>) -> String {
+    ids.sort_unstable();
+    let mut digest = Sha256::new();
+    for id in ids {
+        digest.update(id.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+fn cleanup(
+    local: &Path,
+    browsers: bool,
+    details: bool,
+    apply: bool,
+    days: u32,
+    selected: &[&str],
+    selection: CleanupSelection<'_>,
+) -> Result<(), String> {
+    let cutoff = SystemTime::now() - Duration::from_secs(u64::from(days) * 86400);
+    let mut groups = Vec::new();
+    for (id, dir, name, mode) in [
+        ("temp", "Temp", "Geçici dosyalar", Mode::Temp),
+        ("dumps", "CrashDumps", "Çökme dökümleri", Mode::Dump),
+        ("directx", "D3DSCache", "DirectX önbelleği", Mode::Temp),
+    ] {
+        if !selected.contains(&id) {
+            continue;
+        }
         let mut scan = Scan::default();
         scan.walk(local.join(dir), mode, cutoff);
         groups.push((name.to_owned(), scan));
@@ -375,6 +416,33 @@ fn cleanup(local: &Path, browsers: bool, details: bool, apply: bool) -> Result<(
             groups.push((format!("{name} önbelleği"), scan));
         }
     }
+    if let Some(mut wanted) = selection.only {
+        for (_, scan) in &mut groups {
+            scan.files.retain(|f| wanted.remove(cleanup_id(f).as_str()));
+        }
+        if !wanted.is_empty() {
+            return Err(
+                "Seçili dosyalardan biri değişti veya artık uygun değil. Yeniden tarayın.".into(),
+            );
+        }
+    }
+    if selection.snapshot.is_some() {
+        let digest = cleanup_digest(
+            groups
+                .iter()
+                .flat_map(|(_, s)| s.files.iter().map(cleanup_id))
+                .collect(),
+        );
+        if apply && selection.snapshot != Some(digest.as_str()) {
+            return Err(
+                "Dosya listesi önizlemeden sonra değişti. Hiçbir dosya silinmedi. Yeniden tarayın."
+                    .into(),
+            );
+        }
+        if !apply {
+            println!("Önizleme özeti • {digest}");
+        }
+    }
     let (mut count, mut total, mut skipped) = (0, 0u64, 0);
     for (name, scan) in &groups {
         skipped += scan.skipped;
@@ -387,12 +455,25 @@ fn cleanup(local: &Path, browsers: bool, details: bool, apply: bool) -> Result<(
         println!("{name} • {} dosya • {}", scan.files.len(), size(bytes));
         if details {
             for f in &scan.files {
-                println!("  {} • {}", f.path.display(), size(f.meta.len()));
+                if allowed_target(local, &f.path) {
+                    println!(
+                        "  {} • {} • {}",
+                        cleanup_id(f),
+                        f.path.display(),
+                        size(f.meta.len())
+                    );
+                } else {
+                    println!(
+                        "  Salt okunur • {} • {}",
+                        f.path.display(),
+                        size(f.meta.len())
+                    );
+                }
             }
         }
     }
     println!(
-        "14 günden eski {count} dosya • {} • {skipped} öğe atlandı",
+        "{days} günden eski {count} dosya • {} • {skipped} öğe atlandı",
         size(total)
     );
     if !apply {
@@ -405,7 +486,7 @@ fn cleanup(local: &Path, browsers: bool, details: bool, apply: bool) -> Result<(
     let (mut log, _) = new_log("CleanupHistory")?;
     let mut result = History {
         time: Local::now().to_rfc3339(),
-        days: 14,
+        days: days as i32,
         groups: Vec::new(),
         deleted: 0,
         bytes: 0,
@@ -637,37 +718,192 @@ fn delete_candidate(local: &Path, item: &Item, cutoff: SystemTime) -> Option<()>
     (ok != 0).then_some(())
 }
 
-fn analyze(dir: &str, duplicates: bool) -> Result<(), String> {
-    if dir.is_empty() {
+fn category(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" | "mpeg" => "video",
+        "flac" | "mp3" | "wav" | "aac" | "ogg" | "m4a" | "opus" => "audio",
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "bmp" | "tiff" | "raw" => "image",
+        "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "iso" | "cab" => "archive",
+        "pdf" | "txt" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" => "document",
+        _ => "other",
+    }
+}
+#[derive(Serialize)]
+struct Usage {
+    directory: bool,
+    name: String,
+    path: String,
+    bytes: u64,
+}
+fn summarize(root: &Path, items: &[Item]) -> Vec<Usage> {
+    let mut dirs = BTreeMap::new();
+    for f in items {
+        if let Ok(rel) = f.path.strip_prefix(root)
+            && let Some(first) = rel.iter().next()
+        {
+            let entry = dirs
+                .entry(first)
+                .or_insert((0u64, rel.components().count() > 1));
+            entry.0 = entry.0.saturating_add(f.meta.len());
+        }
+    }
+    let mut result: Vec<_> = dirs
+        .into_iter()
+        .map(|(name, (bytes, directory))| Usage {
+            directory,
+            name: name.to_string_lossy().into_owned(),
+            path: root.join(name).display().to_string(),
+            bytes,
+        })
+        .collect();
+    result.sort_by_key(|x| Reverse(x.bytes));
+    result
+}
+fn export_row(csv: &mut Option<csv::Writer<File>>, group: usize, f: &Item) -> Result<(), String> {
+    if let Some(w) = csv {
+        // Paths always start with a verified local drive letter; no filename-only
+        // cells that could become formulas when opened in a spreadsheet.
+        w.serialize((
+            group,
+            f.path.display().to_string(),
+            f.meta.len(),
+            category(&f.path),
+            f.meta.last_write_time(),
+        ))
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+fn analyze(cmd: &str, dir: &str, args: &[String]) -> Result<(), String> {
+    if dir.is_empty() || dir.starts_with("--") {
         return Err("Klasör yolu gerekli.".into());
     }
+    let (mut search, mut kind, mut order, mut output, mut json) =
+        (String::new(), "all", "largest", None, false);
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if flag == "--json" && cmd == "--map" {
+            json = true;
+            continue;
+        }
+        let value = it
+            .next()
+            .filter(|v| !v.is_empty() && !v.starts_with("--"))
+            .ok_or("Seçenek değeri gerekli.")?
+            .as_str();
+        match flag.as_str() {
+            "--search" => search = value.to_lowercase(),
+            "--category"
+                if matches!(
+                    value,
+                    "all" | "video" | "audio" | "image" | "archive" | "document" | "other"
+                ) =>
+            {
+                kind = value
+            }
+            "--sort"
+                if cmd == "--large"
+                    && matches!(
+                        value,
+                        "largest" | "smallest" | "newest" | "oldest" | "extension"
+                    ) =>
+            {
+                order = value
+            }
+            "--export" if cmd != "--map" && output.is_none() => output = Some(value),
+            _ => return Err(format!("Geçersiz seçenek: {flag} {value}")),
+        }
+    }
+    let root = local_path(Path::new(dir))?;
     let mut scan = Scan::default();
-    scan.walk(
-        local_path(Path::new(dir))?,
-        Mode::Analysis,
-        SystemTime::now(),
-    );
-    if duplicates {
-        let (groups, skipped) = duplicate_groups(&scan.files);
-        for g in &groups {
-            println!(
-                "{} kopya • Her biri {} • Fazladan {}",
-                g.len(),
-                size(g[0].meta.len()),
-                size(extra(g))
-            );
-            for f in g {
-                println!("  {}", f.path.display());
+    scan.walk(root.clone(), Mode::Analysis, SystemTime::now());
+    scan.files.retain(|f| {
+        (kind == "all" || category(&f.path) == kind)
+            && (search.is_empty()
+                || f.path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&search))
+    });
+    match order {
+        "smallest" => scan.files.sort_by_key(|f| f.meta.len()),
+        "newest" => scan
+            .files
+            .sort_by_key(|f| Reverse(f.meta.last_write_time())),
+        "oldest" => scan.files.sort_by_key(|f| f.meta.last_write_time()),
+        "extension" => scan.files.sort_by_cached_key(|f| {
+            f.path
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+        }),
+        _ => {}
+    }
+    let mut csv = if let Some(path) = output {
+        let mut w = csv::Writer::from_writer(File::create_new(path).map_err(|e| e.to_string())?);
+        w.write_record([
+            "Group",
+            "Path",
+            "Bytes",
+            "Category",
+            "ModifiedWindowsFileTime",
+        ])
+        .map_err(|e| e.to_string())?;
+        Some(w)
+    } else {
+        None
+    };
+    match cmd {
+        "--map" => {
+            let rows = summarize(&root, &scan.files);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&rows).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            for row in rows {
+                println!("{} • {}", size(row.bytes), row.path)
             }
         }
-        println!(
-            "{} grup • {skipped} dosya karşılaştırılamadı.",
-            groups.len()
-        );
-    } else {
-        for f in &scan.files {
-            println!("{} • {}", size(f.meta.len()), f.path.display());
+        "--duplicates" => {
+            let (groups, skipped) = duplicate_groups(&scan.files);
+            for (idx, g) in groups.iter().enumerate() {
+                println!(
+                    "{} kopya • Her biri {} • Fazladan {}",
+                    g.len(),
+                    size(g[0].meta.len()),
+                    size(extra(g))
+                );
+                for f in g {
+                    println!("  {}", f.path.display());
+                    export_row(&mut csv, idx + 1, f)?;
+                }
+            }
+            println!(
+                "{} grup • {skipped} dosya karşılaştırılamadı.",
+                groups.len()
+            );
         }
+        _ => {
+            for f in &scan.files {
+                println!("{} • {}", size(f.meta.len()), f.path.display());
+                export_row(&mut csv, 0, f)?;
+            }
+        }
+    }
+    if let Some(mut writer) = csv {
+        writer.flush().map_err(|e| e.to_string())?
     }
     println!(
         "{} dosya • {} öğe atlandı • Salt okunur tarama",
@@ -678,38 +914,108 @@ fn analyze(dir: &str, duplicates: bool) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    if let [cmd, dir] = args
-        && matches!(cmd.as_str(), "--large" | "--duplicates")
+    if let [cmd, dir, opts @ ..] = args
+        && matches!(cmd.as_str(), "--large" | "--duplicates" | "--map")
     {
-        return analyze(dir, cmd == "--duplicates");
+        return analyze(cmd, dir, opts);
     }
-    let show_history = matches!(args,[arg] if arg=="--history");
-    let clean =
-        matches!(args,[cmd,mode] if cmd=="--clean" && matches!(mode.as_str(),"--yes"|"--dry-run"));
-    if !show_history
-        && !clean
-        && args
-            .iter()
-            .any(|s| !matches!(s.as_str(), "--browsers" | "--details"))
+    if matches!(args,[s]if s=="--history") {
+        return history(&local_data()?);
+    }
+    let (mut clean, mut yes, mut preview, mut details, mut browsers) =
+        (false, false, false, false, false);
+    let (mut days, mut selected) = (None, None);
+    let mut only = None;
+    let mut snapshot = None;
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--clean" if !clean => clean = true,
+            "--snapshot" if snapshot.is_none() => {
+                snapshot = Some(it.next().ok_or("Önizleme özeti gerekli.")?.as_str())
+            }
+            "--yes" if !yes => yes = true,
+            "--dry-run" if !preview => preview = true,
+            "--details" if !details => details = true,
+            "--browsers" if !browsers => browsers = true,
+            "--days" if days.is_none() => {
+                days = Some(match it.next().map(String::as_str) {
+                    Some("7") => 7,
+                    Some("14") => 14,
+                    Some("30") => 30,
+                    _ => return Err("7, 14 veya 30 gün seçin.".into()),
+                })
+            }
+            "--only" if only.is_none() => {
+                let ids: BTreeSet<_> = it
+                    .next()
+                    .ok_or("Dosya kimliği gerekli.")?
+                    .split(',')
+                    .collect();
+                if ids
+                    .iter()
+                    .any(|s| s.len() != 24 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    return Err("Dosyaları --details listesinden seçin.".into());
+                }
+                only = Some(ids)
+            }
+            "--groups" if selected.is_none() => {
+                let parts: Vec<_> = it.next().ok_or("Grup seçin.")?.split(',').collect();
+                if parts
+                    .iter()
+                    .any(|v| !matches!(*v, "temp" | "dumps" | "directx"))
+                {
+                    return Err("Geçerli gruplar: temp,dumps,directx".into());
+                }
+                selected = Some(parts)
+            }
+            _ => return Err(format!("Geçersiz seçenek: {flag}")),
+        }
+    }
+    if let Some(value) = snapshot
+        && !(clean
+            && (preview && value == "new"
+                || yes && value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())))
     {
-        return Err("storage [--details] [--browsers] | --history | --large KLASÖR | --duplicates KLASÖR | --clean (--dry-run | --yes)".into());
+        return Err("Önizleme özeti geçersiz.".into());
     }
-    let local = local_data()?;
-    if show_history {
-        return history(&local);
+    if clean != (yes || preview) || (yes && preview) || (clean && browsers) {
+        return Err("Temizlik için --clean ile --dry-run veya --yes gerekli. Tarayıcılar yalnızca taranabilir.".into());
     }
+    let root = local_data()?;
     volumes();
     cleanup(
-        &local,
-        args.iter().any(|s| s == "--browsers"),
-        args.iter().any(|s| s == "--details"),
-        clean && args[1] == "--yes",
+        &root,
+        browsers,
+        details,
+        yes,
+        days.unwrap_or(14),
+        selected.as_deref().unwrap_or(&["temp", "dumps", "directx"]),
+        CleanupSelection { only, snapshot },
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshots_cover_candidates_independent_of_enumeration_order() {
+        let a = "a".repeat(24);
+        let b = "b".repeat(24);
+        let digest = cleanup_digest(vec![a.clone(), b.clone()]);
+        assert_eq!(digest, cleanup_digest(vec![b, a.clone()]));
+        assert_ne!(digest, cleanup_digest(vec![a]));
+        assert!(
+            run(&[
+                "--clean".into(),
+                "--yes".into(),
+                "--snapshot".into(),
+                "new".into()
+            ])
+            .is_err()
+        );
+    }
 
     #[test]
     fn cleanup_targets_and_confirmation_are_restricted() {
@@ -732,9 +1038,25 @@ mod tests {
             vec!["--yes"],
             vec!["--clean", "--yes", "--dry-run"],
             vec!["--browsers", "--clean", "--yes"],
+            vec!["--clean", "--yes", "--groups", "temp,"],
+            vec!["--clean", "--yes", "--groups", "downloads"],
+            vec!["--clean", "--yes", "--days", "0"],
+            vec!["--clean", "--yes", "--yes"],
+            vec!["--clean", "--days", "14"],
+            vec!["--clean", "--yes", "--only", ""],
+            vec!["--clean", "--yes", "--only", "../test"],
         ] {
             assert!(run(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
         }
+    }
+
+    #[test]
+    fn filters_and_export_options() {
+        assert_eq!(category(Path::new("örnek.MP4")), "video");
+        assert_eq!(category(Path::new("a.txt.exe")), "other");
+        assert_eq!(category(Path::new("a.zip")), "archive");
+        assert!(analyze("--duplicates", ".", &["--sort".into(), "newest".into()]).is_err());
+        assert!(analyze("--large", ".", &["--export".into(), "--yes".into()]).is_err());
     }
 
     #[test]
@@ -786,6 +1108,10 @@ mod tests {
         fs::hard_link(path.join("d"), path.join("link")).unwrap();
         let mut scan = Scan::default();
         scan.walk(path.clone(), Mode::Analysis, SystemTime::now());
+        let map = summarize(&path, &scan.files);
+        assert!(map.iter().any(|row| row.name == "a"
+            && row.bytes == 3
+            && Path::new(&row.path) == path.join("a")));
         let (groups, skipped) = duplicate_groups(&scan.files);
         assert_eq!(skipped, 2);
         assert_eq!(groups.len(), 1);
