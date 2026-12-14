@@ -10,6 +10,8 @@ ZIP dosyasını bir klasöre çıkarın ve **winopt.exe** dosyasını açın. Ya
 
 ## Windows x64 üzerinde derleme
 
+İsteğe bağlı karşılaştırma için derlenmiş C# sürümü varsa depo kökünden `./rust/tests/Verify-Catalogs.ps1 -Cli ./rust/target/release/winopt-cli.exe -LegacyDll ./src/WinOpt.Cli/bin/Release/net10.0-windows10.0.19041.0/winopt.dll` çalıştırın. Bu test iki motorun ayar listelerini, kaldırma profillerini ve uygulama kimliklerini kategori ve hazır paket bazında karşılaştırır. Sistem ayarlarını değiştirmez.
+
 Kaynak koddan derlemek için `rust/` ve `catalogs/` klasörleri yeterlidir. Paketleme için `scripts/Publish-Rust.ps1` dosyasını da alın. C# kaynakları, çözüm dosyası ve .NET SDK gerekmez.
 
 Kararlı Rust ve Windows derleme araçlarını kullanın. MSVC hedefi için Visual Studio C++ araçları ve Windows SDK, GNU hedefi için MinGW-w64 binutils (`as.exe`, `dlltool.exe` ve `windres.exe`) PATH üzerinde bulunmalıdır. Depo kökünde çalıştırın.
