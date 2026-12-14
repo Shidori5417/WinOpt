@@ -1,26 +1,31 @@
 mod actions;
+mod advice;
 mod app_report;
 mod apps;
 mod backup_report;
+mod baseline;
 mod catalog;
 mod cleanup_report;
 mod console;
 mod debloat;
 mod debloat_report;
+mod dns_report;
 mod driver_model;
 mod engine;
 mod events;
 mod explorer;
-mod frames;
 mod file_report;
+mod frames;
 mod games;
 mod health_report;
 mod installed_report;
 mod interfaces;
 mod inventory;
 mod journal_report;
+mod library;
 mod maintenance;
 mod network;
+mod overview;
 mod path;
 mod power_report;
 mod profiles;
@@ -35,17 +40,19 @@ mod storage;
 mod system;
 mod thermals;
 mod upgrade_report;
+mod version;
 mod wmi;
 
 const HELP: &str = r#"WinOpt • Windows x64
 
+  winopt overview [--apps] --json
   winopt list | validate | audit [--catalog ad,...] [--only id,...] [--details]
   winopt apply [--catalog ad,...] [--only id,...] [--dry-run] [--yes]
                [--no-restore-point] [--restart-explorer]
   winopt journals [--json] [--journal dosya]
   winopt revert [--journal dosya] [--dry-run] [--expected SHA256] [--yes] [--restart-explorer]
-  winopt hardware | measure | monitor | health | drivers | traffic | battery [--json] | security [--json]
-  winopt lab power [--json]
+  winopt hardware [--json] | measure | monitor | health | drivers | traffic | battery [--json] | security [--json]
+  winopt lab baseline|history|power [--json]
   winopt startup | services [--only ad,...] [--details] | --editable | --json
   winopt startup --enable AD | --disable AD [--dry-run] [--yes]
   winopt services --manual AD | --auto AD | --disable AD [--dry-run] [--yes]
@@ -53,24 +60,25 @@ const HELP: &str = r#"WinOpt • Windows x64
   winopt debloat [--only ad,...] | --profiles | --profile ad | --history
   winopt debloat --profile ad --remove --dry-run | --yes
   winopt storage --clean --dry-run | --yes
-  winopt bench [--rounds 1-10] [--no-ping] [--save] | --history | --quality
+  winopt bench [--rounds 1-10] [--no-ping] [--save] [--json] | --history [--json] | --quality
   winopt apps help
-  winopt analysis [auto|oyun|gelistirici|gizlilik]
+  winopt analysis [auto|oyun|gelistirici|gizlilik] [--json]
   winopt health --json [--days 1|7|30]
   winopt health [--days 1|7|30] [--filter critical|system|crash|hang] [--search metin]
-  winopt lab baseline|history|game-load|game-check|cpu30|cpu60|boot|disk|power|thermal|ipv4|ipv6|idle|download|upload
+  winopt lab baseline|history|game-load|game-check|cpu30|cpu60|boot|disk|power|thermal|quality|ipv4|ipv6|idle|download|upload
   winopt maintenance check|scan|verify | repair-image --yes | repair-files --yes
   winopt recovery points [--json] | enable --yes | point --yes | wizard --yes
   winopt drivers [--json] | --scan [--json] | --cached [--json]
   winopt drivers --export INF [KLASÖR] --yes | --install GUID:REV --yes
   winopt traffic --watch|--sample|--save [bağdaştırıcı]
+  winopt storage --large DİZİN | --duplicates DİZİN [--min-mib N] [--json | --export DOSYA.csv]
   winopt storage --map DİZİN --json | --clean --days 7|14|30 [--only ID,...] --dry-run|--yes
   winopt bench --export DOSYA.json | --clear-history --yes
   winopt frames dosya.csv | --history | --processes | --capture PID --yes
   winopt frames --import dosya.csv | --compare 1,2 | --export dosya.txt
   winopt games --profiles | --save EXE gaming|competitive --yes | --forget EXE --yes
   winopt games --watch EXE --yes | --status | --stop --yes | --recover --yes | --check | --load
-  winopt games [--gpu DOSYA 0|1|2 --dry-run | --yes]
+  winopt games [--json | --gpu DOSYA 0|1|2 --dry-run | --yes]
   winopt profiles list | recommend | preview AD | apply AD --yes
   winopt profiles export DOSYA [AD] | preview-import DOSYA | import DOSYA --yes
   winopt profiles backup [DOSYA] | backups [--json] | diff DOSYA [--json]
@@ -87,6 +95,8 @@ fn dispatch(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         "list" | "validate" => catalog::run(cmd, args),
         "audit" | "apply" | "journals" | "revert" => engine::run(cmd, args),
+        "overview" if args == ["--json"] => engine::overview(),
+        "overview" if args == ["--apps", "--json"] => apps::overview(),
         "apps" => apps::run(args),
         "debloat" => debloat::run(args),
         "storage" => storage::run(args),

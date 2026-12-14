@@ -53,6 +53,9 @@ fn show(p: &Profile) {
 }
 
 fn args_for(ids: &[String]) -> Result<Vec<String>> {
+    resolve_selection(ids).map(|(args, _)| args)
+}
+fn resolve_selection(ids: &[String]) -> Result<(Vec<String>, Vec<Value>)> {
     if ids.is_empty()
         || ids
             .iter()
@@ -74,7 +77,7 @@ fn args_for(ids: &[String]) -> Result<Vec<String>> {
     #[cfg(not(test))]
     let selected = catalog::load_for_apply(&args)?;
     validate_selection(&selected, ids)?;
-    Ok(args)
+    Ok((args, selected))
 }
 
 fn validate_selection(selected: &[Value], ids: &[String]) -> Result<()> {
@@ -104,6 +107,14 @@ pub(crate) fn preset_ids(name: &str) -> Result<Vec<String>> {
     Ok(profile(name)?.ids.iter().map(|id| id.to_string()).collect())
 }
 
+pub(crate) fn suggestions(name: &str, report: &mut crate::advice::Advice) -> Result<()> {
+    let p = profile(name)?;
+    report.key = p.key.into();
+    report.title = p.title.into();
+    report.description = p.description.into();
+    let (_, selected) = resolve_selection(&preset_ids(name)?)?;
+    engine::suggestions(&selected, report)
+}
 fn execute(ids: Vec<String>, preview: bool, yes: bool) -> Result<()> {
     let mut args = args_for(&ids)?;
     args.push("--details".into());
@@ -430,6 +441,10 @@ pub fn run(args: &[String]) -> Result<()> {
             args_for(&ids)?;
             println!("{}",serde_json::to_string(&ids).map_err(|e|e.to_string())?);
             Ok(())
+        }
+        ["review","--only",ids,"--snapshot","new"]=>{
+            let (_,selected)=resolve_selection(&ids.split(',').map(String::from).collect::<Vec<_>>())?;
+            engine::review_profile(selected)
         }
         ["preview","--only",ids,"--snapshot","new"]|["apply","--only",ids,"--yes","--snapshot",_]=>{
             let mut args=args_for(&ids.split(',').map(String::from).collect::<Vec<_>>())?;

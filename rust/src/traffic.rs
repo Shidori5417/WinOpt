@@ -91,16 +91,52 @@ struct Idle {
     p95: f64,
     down: f64,
     up: f64,
+    #[serde(default)]
+    replies: Vec<u64>,
 }
-fn stats(values: &mut [u64]) -> Option<(f64, f64)> {
-    values.sort_unstable();
-    let len = values.len();
-    if len == 0 {
-        return None;
+fn route_to(target: std::net::IpAddr) -> Result<(u64, std::net::IpAddr, String)> {
+    use std::net::UdpSocket;
+    let s = UdpSocket::bind(if target.is_ipv6() {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
+    })
+    .map_err(|e| e.to_string())?;
+    s.connect((target, 53))
+        .map_err(|e| format!("Çıkış yolu bulunamadı • {e}"))?;
+    let local = s.local_addr().map_err(|e| e.to_string())?.ip();
+    let configs = addresses::adapters()?;
+    let mut candidates = configs.iter().filter(|(_, c)| {
+        c.addresses
+            .iter()
+            .any(|a| a.split(['%', '/']).next().and_then(|ip| ip.parse().ok()) == Some(local))
+    });
+    let Some((&id, _)) = candidates.next() else {
+        return Err("Çıkış bağdaştırıcısı bulunamadı.".into());
+    };
+    if candidates.next().is_some() {
+        return Err("Çıkış bağdaştırıcısı belirsiz.".into());
     }
-    Some((
-        (values[(len - 1) / 2] as f64 + values[len / 2] as f64) / 2.,
-        values[(len * 95).div_ceil(100) - 1] as f64,
+    // SAFETY: Value covers the entire initialized NET_LUID union.
+    let row = interfaces()?
+        .into_iter()
+        .find(|r| r.OperStatus == 1 && unsafe { r.InterfaceLuid.Value == id })
+        .ok_or("Bağlantı değişti.")?;
+    let data = ip_config::snapshot(&row, &configs).ok_or("Bağdaştırıcı değişti.")?;
+    Ok((id, local, format!("UDP çıkışı • MTU {}\n{data}", row.Mtu)))
+}
+fn summary(replies: &[u64], count: usize) -> Result<(f64, f64, String)> {
+    let (median, p95, jitter) = crate::network::link_metrics(replies)
+        .ok_or("ICMP yanıtı yok. Hedef veya ağ ping isteklerini filtreliyor olabilir.")?;
+    let jitter = jitter.map_or_else(|| "—".into(), |v| format!("{v:.1} ms"));
+    Ok((
+        median,
+        p95,
+        format!(
+            "{}/{count} yanıt • Kayıp %{:.1} • Jitter {jitter}\nMedyan {median:.1} ms • P95 {p95:.1} ms",
+            replies.len(),
+            100. * (count - replies.len()) as f64 / count as f64
+        ),
     ))
 }
 pub(super) fn latency(mode: &str) -> Result {
@@ -117,16 +153,26 @@ pub(super) fn latency(mode: &str) -> Result {
         fs::remove_file(&path).map_err(|e| e.to_string())?
     }
     let before = compare.then(|| adapter(None, true)).transpose()?;
+    let target = host.parse().map_err(|_| "Geçersiz hedef.")?;
+    let route = (!compare).then(|| route_to(target)).transpose()?;
     let start = Instant::now();
-    let mut replies = crate::network::latency(host.parse().map_err(|_| "Geçersiz hedef.")?, count)?;
-    let Some((median, p95)) = stats(&mut replies) else {
-        return Err(format!("{host} yanıt vermedi. ICMP kısıtlanmış olabilir."));
-    };
-    println!(
-        "{host}  •  {}/{count} yanıt  •  Kayıp %{:.1}  •  Medyan {median:.1} ms  •  P95 {p95:.1} ms",
-        replies.len(),
-        100. * (count - replies.len()) as f64 / count as f64
-    );
+    let replies = crate::network::latency(target, count)?;
+    if let Some((id, local, report)) = route {
+        let (end, ip, _) = route_to(target)?;
+        if (id, local) != (end, ip) {
+            return Err("Ölçüm sırasında ağ değişti. Yeniden ölçün.".into());
+        }
+        println!(
+            "{report}\nYanıtlar (ms)   {}",
+            replies
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join("   ")
+        );
+    }
+    let (median, p95, details) = summary(&replies, count)?;
+    println!("{host} • {details}");
     if let Some(initial) = before {
         if replies.len() < 12 {
             return Err("Karşılaştırma için en az 12 yanıt gerekiyor.".into());
@@ -149,6 +195,9 @@ pub(super) fn latency(mode: &str) -> Result {
             if base.id != id || !(0..=600).contains(&time.saturating_sub(base.time)) {
                 return Err("Aynı bağlantıda son 10 dakika içinde boşta ölçüm gerekiyor.".into());
             }
+            if !(12..=count).contains(&base.replies.len()) {
+                return Err("Karşılaştırma için boşta testi yenileyin.".into());
+            }
             let (now, prior) = if mode == "download" {
                 (down, base.down)
             } else {
@@ -159,10 +208,12 @@ pub(super) fn latency(mode: &str) -> Result {
                     "Yeterli trafik yok. Büyük bir aktarım sürerken tekrar deneyin.".into(),
                 );
             }
+            let (m, p, prior_details) = summary(&base.replies, count)?;
+            let loss = (base.replies.len() as f64 - replies.len() as f64) * 100. / count as f64;
             println!(
-                "Boşta ölçüme göre medyan {:+.1} ms • P95 {:+.1} ms",
-                median - base.median,
-                p95 - base.p95
+                "Boşta {prior:.2} Mbit/sn • {prior_details}\nYükte {now:.2} Mbit/sn • Medyan {:+.1} ms • P95 {:+.1} ms • Kayıp {loss:+.1} yüzde puan\nYük altında tekrarlanan gecikme artışı kuyruklanmaya işaret edebilir. VPN ve Wi-Fi da sonucu etkileyebilir.",
+                median - m,
+                p95 - p
             );
         } else {
             super::write_json(
@@ -174,8 +225,10 @@ pub(super) fn latency(mode: &str) -> Result {
                     p95,
                     down,
                     up,
+                    replies,
                 },
             )?;
+            println!("Aynı bağlantıda 10 dakika içinde indirme veya yükleme testini tamamlayın.");
         }
     }
     Ok(())
@@ -202,7 +255,10 @@ mod tests {
     }
     #[test]
     fn percentiles() {
-        assert_eq!(stats(&mut []), None);
-        assert_eq!(stats(&mut [15, 1, 3, 5]), Some((4., 15.)));
+        assert!(summary(&[], 12).is_err());
+        let (median, p95, text) = summary(&[15, 1, 3, 5], 12).unwrap();
+        assert_eq!(median, 4.);
+        assert!((p95 - 13.5).abs() < 1e-6);
+        assert!(text.contains("Jitter 6.0 ms"));
     }
 }

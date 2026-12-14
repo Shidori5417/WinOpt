@@ -10,6 +10,88 @@ fn cli(args: &[&str]) -> Output {
         .unwrap()
 }
 #[test]
+fn profile_review_uses_the_apply_snapshot_without_writing() {
+    let mut ready = 0;
+    for id in ["theme.dark", "theme.light"] {
+        let output = cli(&["profiles", "review", "--only", id, "--snapshot", "new"]);
+        let text = String::from_utf8(output.stdout).unwrap();
+        if !output.status.success() {
+            assert!(!text.contains("Önizleme özeti"));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("Uygulanacak değişiklik yok"));
+            continue;
+        }
+        ready += 1;
+        let hash = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Önizleme özeti • "))
+            .unwrap();
+        assert_eq!(hash.len(), 64);
+        assert!(text.contains("risk"));
+        assert!(
+            cli(&["apply", "--only", id, "--dry-run", "--snapshot", hash])
+                .status
+                .success()
+        );
+    }
+    assert!(ready > 0);
+    assert!(
+        !cli(&[
+            "profiles",
+            "review",
+            "--only",
+            "theme.dark,theme.light",
+            "--snapshot",
+            "new"
+        ])
+        .status
+        .success()
+    );
+}
+#[test]
+fn overview_counts_the_bundled_catalogs_without_applying() {
+    let out = cli(&["overview", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let counts: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut total = 0;
+    for key in [
+        "gaming",
+        "performans",
+        "kisisellestirme",
+        "ag",
+        "gizlilik",
+        "guc",
+    ] {
+        let read = |field: &str| counts[key][field].as_u64().unwrap();
+        assert!(read("matched") <= read("applicable") && read("applicable") <= read("tweaks"));
+        assert!(read("errors") + read("recommended") <= read("tweaks"));
+        total += read("tweaks");
+    }
+    assert_eq!(total, 106);
+    assert!(!cli(&["overview", "--json", "--yes"]).status.success());
+}
+#[test]
+fn smart_scan_accounts_for_the_entire_game_preset() {
+    let out = cli(&["analysis", "oyun", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["key"], "oyun");
+    let count = ["active", "unsupported", "failed", "skipped"]
+        .iter()
+        .map(|k| data[*k].as_u64().unwrap())
+        .sum::<u64>();
+    let pending = data["pending"].as_array().unwrap();
+    assert_eq!(count + pending.len() as u64, 3);
+    assert!(!cli(&["analysis", "unknown", "--json"]).status.success());
+}
+#[test]
 fn driver_inventory_keeps_distinct_records_and_rejects_ambiguous_reads() {
     let out = cli(&["drivers", "--json"]);
     assert!(out.status.success());
@@ -123,6 +205,119 @@ fn frame_and_profile_round_trip_in_isolated_user_folder() {
         map.iter()
             .any(|e| e["name"] == "seçim.json" && e["directory"] == false)
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+#[ignore = "15-second sampling and process cancellation in a temporary user folder"]
+fn lab_measurement_and_cancellation_preserve_legacy_history() {
+    let root = std::env::temp_dir().join(format!("winopt-lab-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let dir = root.join("WinOpt");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("measurements.json");
+    let old = serde_json::json!({"Time":"2026-01-02T12:10:20+03:00","Cpu":25.0,"Range":2.0,"Ram":6.0,"Total":16.0,"Free":50.0});
+    let data = format!(
+        "\u{feff}{}",
+        serde_json::to_string(&vec![old.clone(); 20]).unwrap()
+    );
+    fs::write(&path, &data).unwrap();
+    let cmd = |action: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_winopt-cli"));
+        c.env("LOCALAPPDATA", &root).args(["lab", action, "--json"]);
+        c
+    };
+    let mut child = cmd("baseline").spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(850));
+    assert!(child.try_wait().unwrap().is_none());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), data);
+    let run = cmd("baseline").output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(rows.len(), 20);
+    assert_eq!(rows[1], old);
+    assert_ne!(rows[0]["Time"], old["Time"]);
+    assert!(rows[0]["Total"].as_f64().unwrap() > 0.);
+    assert_eq!(run.stdout, cmd("history").output().unwrap().stdout);
+    fs::write(&path, "bad json").unwrap();
+    assert!(!cmd("history").output().unwrap().status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "bad json");
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn storage_json_groups_by_content_without_exporting() {
+    let run = |args: &[&str]| {
+        let result = cli(args);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        result.stdout
+    };
+    let dir = std::env::temp_dir().join(format!("winopt-review-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.to_str().unwrap();
+    for (file, bytes) in [
+        ("belge.txt", "1234"),
+        ("kopya.zip", "1234"),
+        ("üç.txt", "1235"),
+        ("a.png", "abcdef"),
+    ] {
+        fs::write(dir.join(file), bytes).unwrap();
+    }
+    let report = |option: &str| {
+        serde_json::from_slice::<serde_json::Value>(&run(&["storage", option, path, "--json"]))
+            .unwrap()
+    };
+    let list = report("--large");
+    assert_eq!(list["files"][0]["bytes"], 6);
+    assert_eq!(list["files"][0]["category"], "image");
+    let duplicates = report("--duplicates");
+    for mode in ["--large", "--duplicates", "--map"] {
+        let limited: serde_json::Value =
+            serde_json::from_slice(&run(&["storage", mode, path, "--min-mib", "1", "--json"]))
+                .unwrap();
+        assert!(
+            limited
+                .get("files")
+                .unwrap_or(&limited)
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !cli(&["storage", mode, path, "--min-mib", "18446744073709551615"])
+                .status
+                .success()
+        );
+    }
+    let rows = duplicates["files"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| r["group"] == 1 && !r["path"].as_str().unwrap().ends_with("üç.txt"))
+    );
+    assert!(rows[0]["modified"].as_u64() >= rows[1]["modified"].as_u64());
+    let out = dir.join("output.csv");
+    assert!(
+        !cli(&[
+            "storage",
+            "--duplicates",
+            path,
+            "--json",
+            "--export",
+            out.to_str().unwrap()
+        ])
+        .status
+        .success()
+    );
+    assert!(!out.exists());
     fs::remove_dir_all(dir).unwrap();
 }
 #[test]

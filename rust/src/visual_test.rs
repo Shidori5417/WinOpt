@@ -10,10 +10,26 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
-pub fn step(ctx: &Context) -> Option<(usize, bool)> {
+pub fn step(ctx: &Context, files_ready: bool) -> Option<(usize, bool)> {
     static START: OnceLock<Instant> = OnceLock::new();
     let dir = std::env::var_os("WINOPT_VISUAL_TEST").map(std::path::PathBuf::from)?;
     let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+    if std::env::var_os("WINOPT_VISUAL_TRACE").is_some() {
+        let key = Id::new("visual-trace");
+        let second = elapsed as u64;
+        let changed = ctx.data_mut(|d| {
+            if d.get_temp::<u64>(key) == Some(second) {
+                return false;
+            }
+            d.insert_temp(key, second);
+            true
+        });
+        if changed {
+            let (minimized, size) =
+                ctx.input(|i| (i.viewport().minimized, i.viewport().inner_rect));
+            eprintln!("t={elapsed:.2} ready={files_ready} minimized={minimized:?} rect={size:?}");
+        }
+    }
     ctx.input(|input| {
         for event in &input.events {
             if let Event::Screenshot {
@@ -41,13 +57,14 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
         }
     });
     let compact = std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some();
-    if compact {
-        static RESIZE: std::sync::Once = std::sync::Once::new();
-        RESIZE.call_once(|| ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(960., 610.))));
-    }
     let driver = std::env::var_os("WINOPT_TEST_DRIVER").is_some();
     let journals = std::env::var_os("WINOPT_TEST_JOURNALS").is_some();
     let next = [
+        (26, compact),
+        (33, compact),
+        (17, compact),
+        (25, compact),
+        (8, compact),
         (10, compact),
         (12, compact),
         (13, compact),
@@ -63,8 +80,10 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
         (24, compact),
         (19usize, compact),
         (28, compact),
+        (27, compact),
         (0, false),
         (2, false),
+        (15, compact),
         (16, compact),
         (22, false),
         (18, false),
@@ -72,7 +91,23 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     ]
     .into_iter()
     .filter(|(id, _)| {
-        if std::env::var_os("WINOPT_TEST_CLEANUP").is_some() {
+        if std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
+            *id == 0
+        } else if std::env::var_os("WINOPT_TEST_ADVICE").is_some() {
+            *id == 26
+        } else if std::env::var_os("WINOPT_TEST_HARDWARE").is_some() {
+            *id == 33
+        } else if std::env::var_os("WINOPT_TEST_LIBRARY").is_some() {
+            *id == 17
+        } else if std::env::var_os("WINOPT_TEST_VERSION").is_some() {
+            *id == 25
+        } else if std::env::var_os("WINOPT_TEST_DNS").is_some() {
+            *id == 8
+        } else if std::env::var_os("WINOPT_TEST_LAB").is_some() {
+            *id == 27
+        } else if std::env::var_os("WINOPT_TEST_FILES").is_some() {
+            *id == 15
+        } else if std::env::var_os("WINOPT_TEST_CLEANUP").is_some() {
             *id == 16
         } else if std::env::var_os("WINOPT_TEST_APPS").is_some() {
             *id == 10
@@ -109,18 +144,21 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     };
     let last =
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
-    let delay = if matches!(page, 12..=14 | 16) {
+    let delay = if page == 0 && std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
+        12.
+    } else if matches!(page, 12..=16) {
         9.
     } else if matches!(page, 10 | 11) {
         16.
     } else if page == 21 || page == 31 {
         9.
-    } else if matches!(page, 0 | 9 | 28 | 19 | 20 | 23 | 24 | 30) {
+    } else if matches!(page, 0 | 9 | 28 | 19 | 20 | 23 | 24 | 30 | 33 | 26) {
         6.
     } else {
         1.
     };
-    if elapsed - last > delay
+    if (page != 15 || files_ready || std::env::var_os("WINOPT_TEST_FILES").is_none())
+        && elapsed - last > delay
         && ctx.input(|i| {
             i.viewport().minimized != Some(true)
                 && i.viewport().inner_rect.is_some_and(|r| r.is_positive())

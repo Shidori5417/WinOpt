@@ -29,7 +29,8 @@ fn capacity(n: Option<u64>) -> String {
         .map(|n| format!("{:.2} GiB", n as f64 / 1073741824.).replace('.', ","))
         .unwrap_or_else(|| "Bilinmiyor".into())
 }
-pub fn hardware() -> Result<(), String> {
+pub fn hardware(json: bool) -> Result<(), String> {
+    let mut items = Vec::new();
     let session = Session::open(CIMV2)?;
     let specs: [(&str, &str, &[&str], &str); 8] = [
         (
@@ -95,12 +96,12 @@ pub fn hardware() -> Result<(), String> {
     let mut found = false;
     for (label, class, cols, filter) in specs {
         match session.rows(class, cols, filter) {
-            Err(e) => println!("{label} • Okunamadı • {e}"),
-            Ok(rows) if rows.is_empty() => println!("{label} • Algılanmadı"),
+            Err(e) => items.push((label, vec![format!("Okunamadı • {e}")], false)),
+            Ok(rows) if rows.is_empty() => items.push((label, vec!["Algılanmadı".into()], false)),
             Ok(rows) => {
                 for row in rows {
                     found = true;
-                    let mut parts = vec![label.to_owned()];
+                    let mut parts = Vec::new();
                     for key in cols {
                         let text = field(&row, key);
                         parts.push(match *key {
@@ -122,13 +123,20 @@ pub fn hardware() -> Result<(), String> {
                             _ => text,
                         });
                     }
-                    println!("{}", parts.join(" • "));
+                    items.push((label, parts, true));
                 }
             }
         }
     }
     if !found {
         return Err("Donanım bilgileri alınamadı.".into());
+    }
+    if json {
+        serde_json::to_writer(std::io::stdout().lock(), &items).map_err(|e| e.to_string())?;
+    } else {
+        for (label, parts, _) in items {
+            println!("{label} • {}", parts.join(" • "));
+        }
     }
     Ok(())
 }

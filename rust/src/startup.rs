@@ -516,6 +516,28 @@ pub fn report(cmd: &str) -> Result<()> {
     );
     Ok(())
 }
+pub(crate) fn enabled_summary() -> Result<String> {
+    let active = entries(false)?
+        .into_iter()
+        .filter(|r| r.status == "enabled")
+        .collect::<Vec<_>>();
+    let mut summary = format!("Başlangıçta {} etkin kayıt", active.len());
+    if !active.is_empty() {
+        summary.push_str("  ·  ");
+        summary.push_str(
+            &active
+                .iter()
+                .take(3)
+                .map(|r| r.name.replace(['\r', '\n'], " "))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    if active.len() > 3 {
+        summary.push('…');
+    }
+    Ok(summary)
+}
 pub fn applications(only: &[&str], details: bool, editable_only: bool) -> Result<()> {
     for item in entries(editable_only)? {
         if editable_only && !item.editable

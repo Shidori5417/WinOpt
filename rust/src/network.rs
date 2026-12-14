@@ -1,5 +1,5 @@
 //! Read-only DNS and ICMP benchmark. No resolver or adapter settings are changed.
-use serde::{Deserialize, Serialize};
+use crate::dns_report::{Detail, DnsRun, Ping, Report, Timing};
 use std::{
     fs,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket},
@@ -228,6 +228,17 @@ struct Samples {
     times: Vec<f64>,
 }
 
+pub(crate) fn link_metrics(times: &[u64]) -> Option<(f64, f64, Option<f64>)> {
+    let s = Samples {
+        sent: times.len(),
+        times: times.iter().map(|&x| x as f64).collect(),
+    };
+    Some((
+        s.percentile(0.5)?,
+        s.percentile(0.95)?,
+        (times.len() > 1).then(|| s.jitter()),
+    ))
+}
 impl Samples {
     fn add(&mut self, time: Option<f64>) {
         self.sent += 1;
@@ -316,35 +327,47 @@ fn candidates(current: &[Ipv4Addr], catalog: &str) -> Result<Vec<Server>, String
     Ok(servers)
 }
 
-fn recommend(sorted: &[Server], intercepted: bool, vpn: bool) -> String {
+fn recommend(sorted: &[Server], intercepted: bool, vpn: bool) -> (String, Option<String>) {
     if intercepted {
-        return "TEST-NET adresinden yanıt geldi. DNS ölçümleri karşılaştırılamaz.".into();
+        return (
+            "TEST-NET adresinden yanıt geldi. DNS ölçümleri karşılaştırılamaz.".into(),
+            None,
+        );
     }
     if vpn {
-        return "VPN bağlı. Tünel DNS seçimini etkileyebileceği için öneri sunulmadı.".into();
+        return (
+            "VPN bağlı. Tünel DNS seçimini etkileyebileceği için öneri sunulmadı.".into(),
+            None,
+        );
     }
     let good: Vec<_> = sorted.iter().filter(|s| s.samples.reliable()).collect();
     if good.is_empty() {
-        return "Hiçbir DNS sunucusu güvenilir yanıt vermedi.".into();
+        return ("Hiçbir DNS sunucusu güvenilir yanıt vermedi.".into(), None);
     }
     let Some(best) = good.iter().find(|s| s.id.is_some()) else {
-        return "Karşılaştırılacak sağlayıcı ölçülemedi.".into();
+        return ("Karşılaştırılacak sağlayıcı ölçülemedi.".into(), None);
     };
     if good[good.len() - 1].median() - good[0].median() < 5.0 {
-        return "Sunucular arasındaki fark 5 ms altında.".into();
+        return ("Sunucular arasındaki fark 5 ms altında.".into(), None);
     }
     if good
         .iter()
         .find(|s| s.id.is_none())
         .is_some_and(|s| s.median() - best.median() < 5.0)
     {
-        return "Mevcut DNS'i değiştirmek anlamlı hız kazandırmaz.".into();
+        return (
+            "Mevcut DNS'i değiştirmek anlamlı hız kazandırmaz.".into(),
+            None,
+        );
     }
-    format!(
-        "Öneri: {} ({:.1} ms), ayar kimliği {}",
-        best.name,
-        best.median(),
-        best.id.as_deref().unwrap_or_default()
+    (
+        format!(
+            "Öneri: {} ({:.1} ms), ayar kimliği {}",
+            best.name,
+            best.median(),
+            best.id.as_deref().unwrap_or_default()
+        ),
+        best.id.clone(),
     )
 }
 
@@ -547,7 +570,7 @@ fn quality_summary(ip: Ipv4Addr, replies: &[Option<f64>]) {
     );
 }
 
-fn quality() -> Result<(), String> {
+pub(crate) fn quality() -> Result<(), String> {
     let original = route()?;
     let handle = original
         .2
@@ -589,27 +612,6 @@ fn ms(t: Option<f64>) -> String {
     t.map_or_else(|| "-".into(), |v| format!("{v:.1}"))
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "PascalCase")]
-struct Timing {
-    provider: Option<String>,
-    label: String,
-    median: Option<f64>,
-    p90: Option<f64>,
-    failures: usize,
-    attempts: usize,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "PascalCase")]
-struct DnsRun {
-    time: String,
-    rounds: usize,
-    domains: usize,
-    vpn: bool,
-    intercepted: bool,
-    timings: Vec<Timing>,
-}
 impl DnsRun {
     fn from_servers(
         servers: &[Server],
@@ -647,42 +649,6 @@ impl DnsRun {
             intercepted,
             timings,
         }
-    }
-    fn valid(&self) -> bool {
-        chrono::DateTime::parse_from_rfc3339(&self.time).is_ok()
-            && self.rounds > 0
-            && self.domains > 0
-            && !self.timings.is_empty()
-            && self.timings.iter().all(|t| {
-                !t.label.is_empty()
-                    && t.attempts > 0
-                    && t.failures <= t.attempts
-                    && match (t.median, t.p90) {
-                        (None, None) => true,
-                        (Some(m), Some(p)) => m >= 0. && p >= 0.,
-                        _ => false,
-                    }
-            })
-    }
-    fn delta(&self, t: &Timing, old: &Self) -> Option<f64> {
-        if self.vpn
-            || old.vpn
-            || self.intercepted
-            || old.intercepted
-            || self.rounds != old.rounds
-            || self.domains != old.domains
-        {
-            return None;
-        }
-        let id = t.provider.as_ref()?;
-        Some(
-            t.median?
-                - old
-                    .timings
-                    .iter()
-                    .find(|p| p.provider.as_ref() == Some(id))?
-                    .median?,
-        )
     }
     fn show(&self, previous: Option<&Self>) {
         println!(
@@ -726,8 +692,10 @@ fn history_path() -> Result<PathBuf, String> {
 }
 
 fn history() -> Result<Vec<DnsRun>, String> {
+    read_history(&history_path()?)
+}
+fn read_history(path: &std::path::Path) -> Result<Vec<DnsRun>, String> {
     use std::io::Read;
-    let path = history_path()?;
     let f = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
@@ -740,13 +708,23 @@ fn history() -> Result<Vec<DnsRun>, String> {
     if data.len() > MAX_HISTORY {
         return Err("DNS geçmişi çok büyük.".into());
     }
-    let rows: Vec<DnsRun> = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-    Ok(rows.into_iter().filter(DnsRun::valid).take(20).collect())
+    let rows: Option<Vec<Option<DnsRun>>> =
+        serde_json::from_slice(data.strip_prefix(&[239, 187, 191]).unwrap_or(&data))
+            .map_err(|e| e.to_string())?;
+    Ok(rows
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .filter(DnsRun::valid)
+        .take(20)
+        .collect())
 }
 
 fn save(run: Option<DnsRun>) -> Result<(), String> {
+    save_history_at(&history_path()?, run)
+}
+fn save_history_at(path: &std::path::Path, run: Option<DnsRun>) -> Result<(), String> {
     use std::io::Write;
-    let path = history_path()?;
     let dir = path.parent().ok_or("Geçmiş klasörü yok")?;
     if !dir.exists() {
         fs::create_dir(dir).map_err(|e| e.to_string())?;
@@ -764,7 +742,7 @@ fn save(run: Option<DnsRun>) -> Result<(), String> {
     lock.try_lock().map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
     if let Some(run) = run {
-        rows = history()?;
+        rows = read_history(path)?;
         rows.insert(0, run);
         rows.truncate(20);
     }
@@ -778,7 +756,7 @@ fn save(run: Option<DnsRun>) -> Result<(), String> {
         file.write_all(&data)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temp, &path)
+        fs::rename(&temp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
@@ -802,6 +780,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             return Ok(());
         }
     }
+    if matches!(args,[h,j] if h=="--history" && j=="--json") {
+        return serde_json::to_writer(std::io::stdout().lock(), &history()?)
+            .map_err(|e| e.to_string());
+    }
     if args.len() == 1 && args[0] == "--history" {
         let rows = history()?;
         if rows.is_empty() {
@@ -815,6 +797,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.len() == 1 && args[0] == "--quality" {
         return quality();
     }
+    let mut json = false;
     let mut save_history = false;
     let mut args = args.iter();
     let mut rounds = 3;
@@ -831,6 +814,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             "--no-ping" => no_ping = true,
             "--save" => save_history = true,
+            "--json" if !json => json = true,
             "--catalog-dir" => {
                 let dir = args.next().ok_or("Katalog klasörü eksik")?;
                 catalog = Some(
@@ -847,14 +831,30 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if servers.is_empty() {
         return Err("DNS sunucusu bulunamadı.".into());
     }
-    for name in &adapters.vpn {
-        println!("Aktif VPN/tünel: {name}");
+    let steps = rounds * DOMAINS.len()
+        + if no_ping {
+            0
+        } else {
+            2 + usize::from(adapters.gateway.is_some())
+        };
+    let progress = json && std::env::var_os("WINOPT_DNS_PROGRESS").is_some();
+    let mut step = 0;
+    let mut advance = || {
+        if progress {
+            eprintln!("WINOPT_STEP {step} {steps}");
+        }
+        step += 1;
+    };
+    if !json {
+        for name in &adapters.vpn {
+            println!("Aktif VPN/tünel: {name}");
+        }
+        println!(
+            "DNS hız testi: {} sunucu × {} alan adı × {rounds} tur (UDP)",
+            servers.len(),
+            DOMAINS.len()
+        );
     }
-    println!(
-        "DNS hız testi: {} sunucu × {} alan adı × {rounds} tur (UDP)",
-        servers.len(),
-        DOMAINS.len()
-    );
     let intercepted = query(
         Ipv4Addr::new(192, 0, 2, 53),
         "example.com",
@@ -862,8 +862,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     )?
     .is_some();
     for round in 1..=rounds {
-        println!("DNS turu {round}/{rounds}");
+        if !json {
+            println!("DNS turu {round}/{rounds}");
+        }
         for name in DOMAINS {
+            advance();
             for i in (1..servers.len()).rev() {
                 servers.swap(i, random_id()? as usize % (i + 1));
             }
@@ -878,40 +881,57 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     servers.sort_by(|a, b| a.median().total_cmp(&b.median()));
-    println!(
-        "{:<26} {:<16}  Medyan    İlk tur     P90  En kötü   Hata (ms)",
-        "Sunucu", "IP"
-    );
-    for s in &servers {
-        let t = &s.samples;
+    let (message, suggestion) = recommend(&servers, intercepted, !adapters.vpn.is_empty());
+    let mut pings = Vec::new();
+    if !json {
         println!(
-            "{:<26} {:<16} {:>7} {:>10} {:>7} {:>8} {:>3}/{}{}",
-            s.name,
-            s.ip,
-            ms(t.percentile(0.5)),
-            ms(s.cold),
-            ms(t.percentile(0.9)),
-            ms(t.percentile(1.0)),
-            t.sent - t.times.len(),
-            t.sent,
-            if t.dead() { " • Yanıt yok" } else { "" }
+            "{:<26} {:<16}  Medyan    İlk tur     P90  En kötü   Hata (ms)",
+            "Sunucu", "IP"
         );
+        for s in &servers {
+            let t = &s.samples;
+            println!(
+                "{:<26} {:<16} {:>7} {:>10} {:>7} {:>8} {:>3}/{}{}",
+                s.name,
+                s.ip,
+                ms(t.percentile(0.5)),
+                ms(s.cold),
+                ms(t.percentile(0.9)),
+                ms(t.percentile(1.0)),
+                t.sent - t.times.len(),
+                t.sent,
+                if t.dead() { " • Yanıt yok" } else { "" }
+            );
+        }
+        println!("{message}");
     }
-    println!(
-        "{}",
-        recommend(&servers, intercepted, !adapters.vpn.is_empty())
-    );
     if !no_ping {
-        println!(
-            "{:<16} {:>7} {:>7} {:>7} {:>7} {:>7}",
-            "Ping (ms)", "Ort", "Min", "Max", "Jitter", "Kayıp"
-        );
+        if !json {
+            println!(
+                "{:<16} {:>7} {:>7} {:>7} {:>7} {:>7}",
+                "Ping (ms)", "Ort", "Min", "Max", "Jitter", "Kayıp"
+            );
+        }
         for ip in adapters
             .gateway
             .into_iter()
             .chain([Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)])
         {
+            advance();
             let t = ping(ip)?;
+            if json {
+                pings.push(Ping {
+                    target: ip.to_string(),
+                    sent: t.sent,
+                    received: t.times.len(),
+                    mean: (!t.times.is_empty())
+                        .then(|| t.times.iter().sum::<f64>() / t.times.len() as f64),
+                    min: t.percentile(0.),
+                    max: t.percentile(1.),
+                    jitter: (t.times.len() > 1).then(|| t.jitter()),
+                });
+                continue;
+            }
             if t.dead() {
                 println!("{ip:<16} Yanıt yok ({} paket)", t.sent);
                 continue;
@@ -926,14 +946,38 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
         }
     }
-    if save_history {
-        save(Some(DnsRun::from_servers(
-            &servers,
-            rounds,
-            !adapters.vpn.is_empty(),
-            intercepted,
-            started,
-        )))?;
+    let run = DnsRun::from_servers(
+        &servers,
+        rounds,
+        !adapters.vpn.is_empty(),
+        intercepted,
+        started,
+    );
+    if json {
+        let save_error = if save_history {
+            save(Some(run.clone())).err()
+        } else {
+            None
+        };
+        let details = servers
+            .iter()
+            .map(|s| Detail {
+                ip: s.ip.to_string(),
+                cold: s.cold,
+                worst: s.samples.percentile(1.),
+            })
+            .collect();
+        let result = Report {
+            run,
+            details,
+            pings,
+            message,
+            suggestion,
+            save_error,
+        };
+        serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|e| e.to_string())?;
+    } else if save_history {
+        save(Some(run))?;
         println!("DNS ölçümü geçmişe kaydedildi.");
     }
     Ok(())
@@ -970,6 +1014,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn history_round_trip_is_bounded_and_invalid_json_is_preserved() {
+        let dir = std::env::temp_dir().join(format!(
+            "winopt-dns-{}-{}",
+            std::process::id(),
+            random_id().unwrap()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("dns-history.json");
+        let legacy = r#"{"Time":"2026-01-01T12:00:00.1234567+03:00","Rounds":3,"Domains":10,"Vpn":false,"Intercepted":false,"Timings":[{"Provider":"dns.cloudflare","Label":"Cloudflare","Median":12.0,"P90":14.0,"Failures":0,"Attempts":30}]}"#;
+        fs::write(&path, format!("\u{feff}[null,{}]", [legacy; 21].join(","))).unwrap();
+        let mut rows = read_history(&path).unwrap();
+        assert_eq!(rows.len(), 20);
+        let mut item = rows.remove(0);
+        item.timings[0].median = Some(8.);
+        save_history_at(&path, Some(item.clone())).unwrap();
+        let rows = read_history(&path).unwrap();
+        assert_eq!(rows.len(), 20);
+        assert_eq!(rows[0].delta(&rows[0].timings[0], &rows[1]), Some(-4.));
+        fs::write(&path, "bad json").unwrap();
+        assert!(save_history_at(&path, Some(item)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "bad json");
+        save_history_at(&path, None).unwrap();
+        assert!(read_history(&path).unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn history_hides_private_resolvers_and_compares_like_for_like() {
         let mut servers = candidates(&[Ipv4Addr::new(192, 168, 0, 1)], CATALOG).unwrap();
@@ -1059,9 +1129,9 @@ mod tests {
         list[0].samples.add(Some(22.));
         list[1].samples.add(Some(10.));
         list.sort_by(|a, b| a.median().total_cmp(&b.median()));
-        assert!(recommend(&list, false, false).starts_with("Öneri"));
-        assert!(!recommend(&list, true, false).starts_with("Öneri"));
-        assert!(!recommend(&list, false, true).starts_with("Öneri"));
+        assert!(recommend(&list, false, false).1.is_some());
+        assert!(recommend(&list, true, false).1.is_none());
+        assert!(recommend(&list, false, true).1.is_none());
     }
 
     #[test]

@@ -83,8 +83,6 @@ fn preserves_initial_reading_on_failure_and_repeat() {
 pub struct State {
     pub readings: Readings,
     pub title: String,
-    pub map: Option<crate::disk_map::Map>,
-    pub drill: Option<String>,
     pub input: String,
     pub query: String,
     pub result: Option<Report>,
@@ -94,15 +92,11 @@ pub struct State {
     pub days: usize,
     pub groups: [bool; 3],
     pub kind: usize,
-    pub sort: usize,
-    pub export: String,
     pub size: bool,
     pub preset: usize,
     pub restart: bool,
     pub skip_point: bool,
     pub chosen_only: bool,
-    pub rounds: usize,
-    pub no_ping: bool,
 }
 pub fn fold(s: &str) -> String {
     s.replace('İ', "i")
@@ -151,15 +145,10 @@ fn combo(ui: &mut Ui, id: &str, list: &[&str], index: &mut usize) {
         });
 }
 const TYPES: [&str; 4] = ["", "MSI", "Win32", "Store"];
-const CATEGORIES: [&str; 7] = [
-    "", "video", "audio", "image", "archive", "document", "other",
-];
-const SORT: [&str; 5] = ["largest", "smallest", "oldest", "newest", "extension"];
 impl State {
     pub fn new(page: usize) -> Self {
         Self {
             groups: [true; 3],
-            rounds: 3,
             days: if page == 16 { 14 } else { 7 },
             ..Default::default()
         }
@@ -208,12 +197,6 @@ impl State {
                 self.selected.iter().cloned().collect::<Vec<_>>().join(","),
             ]);
         }
-        if matches!(t, "bench" | "bench --save") {
-            args.extend(["--rounds".into(), self.rounds.to_string()]);
-            if self.no_ping {
-                args.push("--no-ping".into());
-            }
-        }
         if t.starts_with("apply ") {
             if self.restart && t.contains("--yes") {
                 args.push("--restart-explorer".into());
@@ -258,40 +241,17 @@ impl State {
                 args.push("--size".into());
             }
         }
-        let files = t.contains("--large") || t.contains("--duplicates");
-        if (files || t == "apps installed" || i == 28) && !self.query.trim().is_empty() {
+        if (t == "apps installed" || i == 28) && !self.query.trim().is_empty() {
             args.extend(arguments("--search @", &self.query)?);
-        }
-        if files && !self.export.is_empty() {
-            args.extend(arguments("--export @", &self.export)?);
-        }
-        if t.contains("--large") {
-            args.extend(["--sort".into(), SORT[self.sort].into()]);
-            if self.kind > 0 {
-                args.extend(["--category".into(), CATEGORIES[self.kind].into()])
-            }
         }
         Ok(args)
     }
     pub fn options(&mut self, ui: &mut Ui, i: usize, p: Palette) {
-        if i == 8 {
-            ui.horizontal(|ui| {
-                ui.label("Ölçüm turu");
-                ui.add(Slider::new(&mut self.rounds, 1..=10));
-                let mut ping = !self.no_ping;
-                if ui.checkbox(&mut ping, "Ping ve jitter ölç").changed() {
-                    self.no_ping = !ping;
-                }
-            });
-            return;
-        }
         if PAGES[i].actions.iter().any(|(_, t)| t.contains('@')) {
             ui.horizontal(|ui| {
                 let hint = match i {
-                    8 => "Yeni JSON dosyasının yolu",
                     9 => "Bağdaştırıcı adı • boşsa etkin bağlantı",
                     12 => "Profil veya paket kimliği",
-                    15 => "Taranacak klasör",
                     17 => "Oyun dosyası (.exe)",
                     18 => "İşlem listesinden bir oyun veya diskten bir CSV seçin",
                     19 => "oemNN.inf veya GUID:revizyon",
@@ -300,7 +260,7 @@ impl State {
                     31 => "Kaldırılacak uygulamanın kimliği",
                     _ => "Listeden seçin veya adını yazın",
                 };
-                let file = matches!(i, 15 | 17 | 18 | 22..=24 | 32);
+                let file = matches!(i, 17 | 18 | 22..=24 | 32);
                 ui.add_sized(
                     [ui.available_width() - if file { 145. } else { 70. }, 34.],
                     TextEdit::singleline(&mut self.input)
@@ -309,7 +269,7 @@ impl State {
                 );
                 if file
                     && p.button(ui, "Seç", false).clicked()
-                    && let Some(path) = pick(i == 15)
+                    && let Some(path) = pick(false)
                 {
                     self.input = path;
                 }
@@ -323,7 +283,7 @@ impl State {
             });
         }
         ui.horizontal_wrapped(|ui| {
-            if matches!(i, 15 | 28 | 31) {
+            if matches!(i, 28 | 31) {
                 ui.add(
                     TextEdit::singleline(&mut self.query)
                         .hint_text("Arama filtresi")
@@ -361,33 +321,6 @@ impl State {
                     TextEdit::singleline(&mut self.title)
                         .hint_text("Profil için oyun adı (isteğe bağlı)")
                         .desired_width(275.),
-                );
-            }
-            if i == 15 {
-                combo(
-                    ui,
-                    "cat",
-                    &[
-                        "Tüm dosyalar",
-                        "Video",
-                        "Ses",
-                        "Görsel",
-                        "Arşiv",
-                        "Belge",
-                        "Diğer",
-                    ],
-                    &mut self.kind,
-                );
-                combo(
-                    ui,
-                    "sort",
-                    &["En büyük", "En küçük", "En eski", "En yeni", "Uzantı"],
-                    &mut self.sort,
-                );
-                ui.add(
-                    TextEdit::singleline(&mut self.export)
-                        .hint_text("CSV çıkış yolu (isteğe bağlı)")
-                        .margin(7),
                 );
             }
         });
@@ -584,10 +517,7 @@ impl State {
                 ui.label("Gösterilecek ek bilgi yok.");
                 return;
             }
-            if let Some(map) = &self.map {
-                self.drill = map.show(ui, p, &self.only);
-                return;
-            }
+
             let q = fold(&self.only);
             let rows = s
                 .lines()
@@ -712,6 +642,12 @@ pub fn save_path(ext: &str) -> Option<String> {
     ))
 }
 pub fn pick(folder: bool) -> Option<String> {
+    pick_filtered(folder, false)
+}
+pub fn pick_exe() -> Option<String> {
+    pick_filtered(false, true)
+}
+fn pick_filtered(folder: bool, exe: bool) -> Option<String> {
     use windows_sys::Win32::{
         System::Com::CoTaskMemFree,
         UI::{Controls::Dialogs::*, Shell::*},
@@ -733,7 +669,14 @@ pub fn pick(folder: bool) -> Option<String> {
                 return None;
             }
         } else {
+            let filter = "Oyun (*.exe)\0*.exe\0\0".encode_utf16().collect::<Vec<_>>();
             let mut f = OPENFILENAMEW {
+                lpstrFilter: if exe {
+                    filter.as_ptr()
+                } else {
+                    std::ptr::null()
+                },
+
                 lStructSize: size_of::<OPENFILENAMEW>() as u32,
                 lpstrFile: path.as_mut_ptr(),
                 nMaxFile: path.len() as u32,

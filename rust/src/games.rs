@@ -452,8 +452,120 @@ fn gpu(input: &str, mode: &str, dry: bool) -> Result<(), String> {
     crate::engine::startup_change(vec![tweak], !dry, dry, None)
 }
 
+use crate::library::{Library, Row};
+impl Library {
+    pub fn merge(&mut self, title: String, exe: String, profile: Option<String>) {
+        let key = exe.to_lowercase();
+        if let Some(found) = self
+            .rows
+            .iter_mut()
+            .find(|r| r.exe.as_ref().is_some_and(|s| s.to_lowercase() == key))
+        {
+            if profile.is_some() {
+                found.profile = profile;
+            }
+            return;
+        }
+        let folder = std::path::Path::new(&exe)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(""))
+            .display()
+            .to_string();
+        if let Some(found) = self.rows.iter_mut().find(|r| {
+            r.exe.is_none()
+                && r.title == title
+                && std::path::Path::new(&key).starts_with(r.folder.to_lowercase())
+        }) {
+            found.exe = Some(exe);
+            found.profile = profile;
+            return;
+        }
+        self.rows.push(Row {
+            title,
+            folder,
+            store: if profile.is_some() {
+                "Kayıtlı"
+            } else {
+                "Elle"
+            }
+            .into(),
+            exe: Some(exe),
+            profile,
+            gpu: None,
+        });
+    }
+}
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    #[test]
+    fn merge_preserves_launcher_and_folder_boundaries() {
+        let mut l = Library::default();
+        l.rows.push(Row {
+            title: "Test".into(),
+            folder: r"C:\Test".into(),
+            store: "Steam".into(),
+            ..Default::default()
+        });
+        l.merge(
+            "Test".into(),
+            r"C:\Test2\x.exe".into(),
+            Some("competitive".into()),
+        );
+        assert!(l.rows[0].exe.is_none());
+        l.merge(
+            "Test".into(),
+            r"C:\Test\bin\x.exe".into(),
+            Some("gaming".into()),
+        );
+        l.merge("X".into(), r"C:\TEST\bin\x.exe".into(), None);
+        assert_eq!(l.rows.len(), 2);
+        assert_eq!(l.rows[0].profile.as_deref(), Some("gaming"));
+        assert_eq!(l.rows[0].store, "Steam");
+    }
+}
+
+fn library(manual: Option<(&str, &str)>) -> Result<(), String> {
+    let mut data = Library {
+        rows: discover()
+            .into_iter()
+            .map(|g| Row {
+                title: g.title,
+                store: g.store.into(),
+                folder: g.folder.display().to_string(),
+                exe: g.exe.map(|p| p.display().to_string()),
+                ..Default::default()
+            })
+            .collect(),
+        warning: None,
+    };
+    match play::entries() {
+        Ok(saved) => {
+            for row in saved {
+                data.merge(row.title, row.executable, Some(row.profile));
+            }
+        }
+        Err(e) => data.warning = Some(format!("Kayıtlı profiller okunamadı • {e}")),
+    }
+    if let Some((path, title)) = manual {
+        data.merge(title.into(), play::checked(path)?, None);
+    }
+    for row in &mut data.rows {
+        row.gpu = row
+            .exe
+            .as_deref()
+            .and_then(|path| current_gpu(path).ok())
+            .and_then(|v| gpu_mode(&v));
+    }
+    data.rows.sort_by_cached_key(|r| r.title.to_lowercase());
+    serde_json::to_writer(std::io::stdout().lock(), &data).map_err(|e| e.to_string())
+}
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [flag] if flag == "--json" => library(None),
+        [flag, add, path, title] if flag == "--json" && add == "--manual" => {
+            library(Some((path, title)))
+        }
         [] => {
             let games = discover();
             println!("{} oyun • Steam, Epic Games ve Xbox", games.len());

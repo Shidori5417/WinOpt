@@ -99,6 +99,32 @@ fn queue_log(stream: impl Read, progress: &AtomicU8) -> String {
     }
     output
 }
+// On cancellation the CLI may not reach its own inventory cleanup.
+// Only touch the exact file belonging to this child. Never follow junctions.
+struct ExportCleanup(std::path::PathBuf);
+impl Drop for ExportCleanup {
+    fn drop(&mut self) {
+        use std::{fs, os::windows::fs::MetadataExt};
+        let dir = &self.0;
+        let path = dir.join("inventory.json");
+        for _ in 0..5 {
+            if !fs::symlink_metadata(dir)
+                .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+            {
+                return;
+            }
+            if fs::symlink_metadata(&path)
+                .is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0)
+            {
+                let _ = fs::remove_file(&path);
+            }
+            if fs::remove_dir(dir).is_ok() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
 fn execute(
     mut args: Vec<String>,
     cancel: &AtomicBool,
@@ -121,8 +147,25 @@ fn execute(
         None
     };
     let mut cmd = Command::new(exe);
+    let dns = args[0] == "bench" && args.iter().any(|s| s == "--json");
+    if dns {
+        cmd.env("WINOPT_DNS_PROGRESS", "1");
+    }
     if queue {
         cmd.env("WINOPT_QUEUE_PIPE", "1");
+    }
+    let token = if args == ["overview", "--apps", "--json"] {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        cmd.env(crate::overview::TOKEN, nonce.to_string());
+        Some(nonce)
+    } else {
+        None
+    };
+    if !write && cancel.load(Ordering::Relaxed) {
+        return Err("Tarama durduruldu.".into());
     }
     let mut child = cmd
         .args(&args)
@@ -136,6 +179,7 @@ fn execute(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("WinOpt motoru açılamadı. {e}"))?;
+    let _export = token.map(|n| ExportCleanup(crate::overview::export_dir(child.id(), n)));
     let group = if write {
         None
     } else {
@@ -157,14 +201,18 @@ fn execute(
         let _ = pipe.write_all(input.as_bytes());
     }
     let err = thread::spawn(move || {
-        if queue {
+        if queue || dns {
             queue_log(stderr, &progress)
         } else {
             drain(stderr)
         }
     });
     let start = Instant::now();
-    let limit = if args[0] == "sensor-data" { 20 } else { 900 };
+    let limit = match args[0].as_str() {
+        "sensor-data" => 20,
+        "overview" => 90,
+        _ => 900,
+    };
     let status = loop {
         if queue
             && cancel.load(Ordering::Relaxed)
@@ -346,6 +394,27 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+    }
+    #[test]
+    fn cancelled_export_cleans_only_its_inventory() {
+        use std::fs;
+        let dir = crate::overview::export_dir(
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        );
+        fs::create_dir(&dir).unwrap();
+        let other = dir.join("unrelated.txt");
+        fs::write(&other, b"keep").unwrap();
+        let inventory = dir.join("inventory.json");
+        fs::write(&inventory, b"{}").unwrap();
+        drop(ExportCleanup(dir.clone()));
+        assert!(!inventory.exists());
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        fs::remove_file(other).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn long_output_does_not_grow_indefinitely() {

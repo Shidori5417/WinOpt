@@ -269,7 +269,7 @@ fn cache_file(name: &str, chromium: bool) -> bool {
 }
 
 enum Mode {
-    Analysis,
+    Analysis(u64),
     Temp,
     Dump,
     Browser(bool),
@@ -317,7 +317,7 @@ impl Scan {
                 }
                 let path = entry.path();
                 if meta.is_dir() {
-                    if matches!(mode, Mode::Temp | Mode::Analysis) {
+                    if matches!(mode, Mode::Temp | Mode::Analysis(_)) {
                         dirs.push(path);
                     }
                     continue;
@@ -326,7 +326,11 @@ impl Scan {
                     continue;
                 }
                 let mut identity = None;
-                if !matches!(mode, Mode::Analysis) {
+                if let Mode::Analysis(minimum) = mode {
+                    if meta.len() < minimum {
+                        continue;
+                    }
+                } else {
                     if !meta.created().is_ok_and(|t| t < cutoff)
                         || !meta.modified().is_ok_and(|t| t < cutoff)
                     {
@@ -877,6 +881,7 @@ fn analyze(cmd: &str, dir: &str, args: &[String]) -> Result<(), String> {
     if dir.is_empty() || dir.starts_with("--") {
         return Err("Klasör yolu gerekli.".into());
     }
+    let mut minimum = None;
     let (mut search, mut kind, mut order, mut output, mut json) =
         (String::new(), "all", "largest", None, false);
     let mut it = args.iter();
@@ -891,6 +896,15 @@ fn analyze(cmd: &str, dir: &str, args: &[String]) -> Result<(), String> {
             .ok_or("Seçenek değeri gerekli.")?
             .as_str();
         match flag.as_str() {
+            "--min-mib" if minimum.is_none() => {
+                minimum = Some(
+                    value
+                        .parse::<u64>()
+                        .ok()
+                        .and_then(|n| n.checked_mul(1024 * 1024))
+                        .ok_or("Geçersiz dosya boyutu.")?,
+                )
+            }
             "--search" => search = value.to_lowercase(),
             "--category"
                 if matches!(
@@ -913,10 +927,16 @@ fn analyze(cmd: &str, dir: &str, args: &[String]) -> Result<(), String> {
             _ => return Err(format!("Geçersiz seçenek: {flag} {value}")),
         }
     }
-    if json && output.is_some(){return Err("JSON raporu ile CSV dışa aktarımı birlikte kullanılamaz.".into());}
+    if json && output.is_some() {
+        return Err("JSON raporu ile CSV dışa aktarımı birlikte kullanılamaz.".into());
+    }
     let root = local_path(Path::new(dir))?;
     let mut scan = Scan::default();
-    scan.walk(root.clone(), Mode::Analysis, SystemTime::now());
+    scan.walk(
+        root.clone(),
+        Mode::Analysis(minimum.unwrap_or(0)),
+        SystemTime::now(),
+    );
     scan.files.retain(|f| {
         (kind == "all" || category(&f.path) == kind)
             && (search.is_empty()
@@ -942,20 +962,32 @@ fn analyze(cmd: &str, dir: &str, args: &[String]) -> Result<(), String> {
         }),
         _ => {}
     }
-    if json && cmd!="--map" {
-        use crate::file_report::{Row,Report};
-        let mut report=Report{skipped:scan.skipped,..Default::default()};
-        let row=|f:&Item,group|Row{path:f.path.to_string_lossy().into_owned(),bytes:f.meta.len(),category:category(&f.path).into(),modified:f.meta.last_write_time(),group};
-        if cmd=="--duplicates"{
-            let (groups,skipped)=duplicate_groups(&scan.files);
-            report.unreadable=skipped;
-            for (i,group) in groups.into_iter().enumerate(){
-                report.files.extend(group.into_iter().map(|f|row(f,i+1)));
+    if json && cmd != "--map" {
+        use crate::file_report::{Report, Row};
+        let mut report = Report {
+            skipped: scan.skipped,
+            ..Default::default()
+        };
+        let row = |f: &Item, group| Row {
+            path: f.path.to_string_lossy().into_owned(),
+            bytes: f.meta.len(),
+            category: category(&f.path).into(),
+            modified: f.meta.last_write_time(),
+            group,
+        };
+        if cmd == "--duplicates" {
+            let (groups, skipped) = duplicate_groups(&scan.files);
+            report.unreadable = skipped;
+            for (i, mut group) in groups.into_iter().enumerate() {
+                group.sort_by_key(|item| Reverse(item.meta.last_write_time()));
+                report
+                    .files
+                    .extend(group.into_iter().map(|f| row(f, i + 1)));
             }
-        }else{
-            report.files=scan.files.iter().map(|f|row(f,0)).collect();
+        } else {
+            report.files = scan.files.iter().map(|f| row(f, 0)).collect();
         }
-        return serde_json::to_writer(std::io::stdout().lock(),&report).map_err(|e|e.to_string());
+        return serde_json::to_writer(std::io::stdout().lock(), &report).map_err(|e| e.to_string());
     }
     let mut csv = if let Some(path) = output {
         let mut w = csv::Writer::from_writer(File::create_new(path).map_err(|e| e.to_string())?);
@@ -1310,7 +1342,7 @@ mod tests {
         }
         fs::hard_link(path.join("d"), path.join("link")).unwrap();
         let mut scan = Scan::default();
-        scan.walk(path.clone(), Mode::Analysis, SystemTime::now());
+        scan.walk(path.clone(), Mode::Analysis(0), SystemTime::now());
         let map = summarize(&path, &scan.files);
         assert!(map.iter().any(|row| row.name == "a"
             && row.bytes == 3

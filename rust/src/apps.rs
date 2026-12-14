@@ -33,7 +33,8 @@ const USAGE: &str = "winopt apps
   import -i DOSYA [--scope user|machine]
   installed [--search METİN] [--kind MSI|Win32|Store] [--size] [--json]
   remove-installed KİMLİK --dry-run|--yes
-  update-check | update-install --yes
+  update-check [--previous] [--json] | update-install [--previous] --yes
+  update-open [--previous] --expected SÜRÜM SHA256 --yes
 İşlem seçenekleri: --dry-run (yalnızca önizleme), --yes (onay), --log-dir KLASÖR
 Katalog dışı kimlikler: winget:Üretici.Uygulama veya msstore:9XXXXXXXXXXX";
 
@@ -434,15 +435,23 @@ fn error(out: &Output) -> String {
     )
 }
 fn inventory() -> Result<Inventory> {
-    let dir = env::temp_dir().join(format!(
-        "winopt-{}-{}",
-        std::process::id(),
-        Local::now().timestamp_nanos_opt().unwrap_or_default()
-    ));
+    inventory_with(winget, None)
+}
+type Runner = fn(&[&str]) -> Result<Output>;
+fn inventory_with(run: Runner, token: Option<u128>) -> Result<Inventory> {
+    let dir = if let Some(token) = token {
+        crate::overview::export_dir(std::process::id(), token)
+    } else {
+        env::temp_dir().join(format!(
+            "winopt-{}-{}",
+            std::process::id(),
+            Local::now().timestamp_nanos_opt().unwrap_or_default()
+        ))
+    };
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
     let path = dir.join("inventory.json");
     let result = (|| {
-        let out = winget(&[
+        let out = run(&[
             "export",
             "-o",
             path.to_str().ok_or("Geçersiz geçici yol")?,
@@ -507,13 +516,16 @@ fn parse_table(table: &str) -> Inventory {
         .collect()
 }
 fn upgrades(unknown: bool) -> Result<String> {
+    upgrades_with(unknown, winget)
+}
+fn upgrades_with(unknown: bool, run: Runner) -> Result<String> {
     let mut args = vec!["list", "--upgrade-available"];
     if unknown {
         args.push("--include-unknown");
     }
-    let mut out = winget(&[args.as_slice(), &["--output-locale", "en-US"]].concat())?;
+    let mut out = run(&[args.as_slice(), &["--output-locale", "en-US"]].concat())?;
     if code(&out) == 0x8A150002 {
-        out = winget(&args)?;
+        out = run(&args)?;
     }
     if code(&out) == 0x8A150014 {
         return Ok(String::new());
@@ -524,6 +536,85 @@ fn upgrades(unknown: bool) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+// Background lookups never accept agreements or resolve an executable via PATH.
+fn passive(args: &[&str]) -> Result<Output> {
+    // Avoid launching a user-controlled app alias automatically from an elevated process.
+    if unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 } {
+        return Err("WinGet özetini görmek için WinOpt’u normal kullanıcı olarak açın.".into());
+    }
+    let exe = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("Kullanıcı klasörü bulunamadı.")?)
+        .join(r"Microsoft\WindowsApps\winget.exe");
+    let mut cmd = Command::new(exe);
+    cmd.args(args);
+    if args != ["--version"] {
+        cmd.arg("--disable-interactivity");
+    }
+    cmd.output()
+        .map_err(|e| format!("WinGet başlatılamadı. {e}"))
+}
+fn upgrade_count(table: &str) -> Result<usize> {
+    if table.is_empty() {
+        return Ok(0);
+    }
+    let rows = upgrade_rows(table);
+    if rows.is_empty() {
+        Err("Güncelleme listesi okunamadı.".into())
+    } else {
+        Ok(rows.len())
+    }
+}
+pub(crate) fn overview() -> Result<()> {
+    let cat = Catalog::load(None)?;
+    let mut summary = crate::overview::Packages {
+        total: cat.apps.len(),
+        presets: cat.presets.len(),
+        ..Default::default()
+    };
+    match passive(&["--version"]) {
+        Ok(out) if out.status.success() => {
+            let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if !version.is_empty() {
+                summary.version = Some(version);
+            }
+            let token = env::var(crate::overview::TOKEN)
+                .ok()
+                .and_then(|s| s.parse().ok());
+            match inventory_with(passive, token) {
+                Ok(installed) => {
+                    summary.installed = Some(
+                        cat.apps
+                            .iter()
+                            .filter(|a| {
+                                a.packages()
+                                    .any(|p| installed.contains_key(&p.id.to_ascii_lowercase()))
+                            })
+                            .count(),
+                    )
+                }
+                Err(e) => summary.problems.push(format!("Kurulu paketler • {e}")),
+            }
+            match upgrades_with(false, passive).and_then(|t| upgrade_count(&t)) {
+                Ok(n) => summary.upgrades = Some(n),
+                Err(e) => summary.problems.push(format!("Güncellemeler • {e}")),
+            }
+        }
+        Ok(out) => summary.problems.push(error(&out)),
+        Err(e) => summary.problems.push(e),
+    }
+    serde_json::to_writer(io::stdout().lock(), &summary).map_err(|e| e.to_string())
+}
+#[test]
+fn overview_distinguishes_missing_and_empty_package_data() {
+    assert_eq!(upgrade_count("").unwrap(), 0);
+    assert!(upgrade_count("unrecognized format").is_err());
+    assert_eq!(
+        upgrade_count(
+            "Name Id Version Available Source\n----------------------\nApp Test.App 1 2 winget"
+        )
+        .unwrap(),
+        1
+    );
+}
 fn list(cat: &Catalog, o: &Options) -> Result<()> {
     let preset = o.preset.as_ref().map(|id| cat.preset(id)).transpose()?;
     let installed = if o.installed || !o.no_status {
@@ -917,7 +1008,7 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
 pub fn run(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("installed" | "remove-installed") => return installed::run(args),
-        Some("update-check" | "update-install") => return portable::run(args),
+        Some("update-check" | "update-install" | "update-open") => return portable::run(args),
         _ => {}
     }
     let mut o = parse(args)?;

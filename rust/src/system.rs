@@ -102,6 +102,9 @@ fn measure(seconds: u32) -> Result<(), String> {
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    if cmd == "hardware" && args == ["--json"] {
+        return crate::inventory::hardware(true);
+    }
     if cmd == "measure" && args == ["--json"] {
         let values = sample(5)?;
         println!(
@@ -146,7 +149,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             crate::sensors::report()
         }
         "hardware" => {
-            crate::inventory::hardware()?;
+            crate::inventory::hardware(false)?;
             if let Some(report) = intel::read(false) {
                 println!("{report}")
             }

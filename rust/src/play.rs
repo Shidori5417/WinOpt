@@ -130,10 +130,10 @@ pub(crate) fn processes() -> Result<Vec<(u32, String)>> {
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "PascalCase")]
-struct Entry {
-    executable: String,
-    title: String,
-    profile: String,
+pub(super) struct Entry {
+    pub(super) executable: String,
+    pub(super) title: String,
+    pub(super) profile: String,
 }
 fn preset(key: &str) -> Result<&'static str> {
     match key {
@@ -157,7 +157,7 @@ fn validate(row: &Entry) -> Result<()> {
     }
     Ok(())
 }
-fn checked(input: &str) -> Result<String> {
+pub(super) fn checked(input: &str) -> Result<String> {
     let path = Path::new(input);
     let p = path
         .parent()
@@ -172,7 +172,7 @@ fn checked(input: &str) -> Result<String> {
     }
     Ok(p.display().to_string())
 }
-fn entries() -> Result<Vec<Entry>> {
+pub(super) fn entries() -> Result<Vec<Entry>> {
     let path = root()?.join("game-profiles.json");
     if !path.try_exists().map_err(err)? {
         return Ok(vec![]);

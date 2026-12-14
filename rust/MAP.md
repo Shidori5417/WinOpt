@@ -17,6 +17,12 @@ cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnin
 
 Paketleme betiği iki programı, katalogları, simgeyi, komut dosyasını ve PawnIO modülünün lisansı ile kaynak kodunu yeni bir klasöre yazar. ZIP ve SHA-256 dosyaları `artifacts` altında oluşturulur. Yerel başlatıcı önce Release, ardından Debug derlemesini seçer.
 
+## Genel bakış
+
+Altı katalog ve WinGet ayrı arka plan işlemlerinde taranır. Her kart eşleşen grup sayısını uygulanabilir grup sayısına göre gösterir. Örneğin açık ve koyu tema tek gruptur. Kartı seçerek ilgili ayarları inceleyebilirsiniz. Kurulu uygulama sayısı yalnızca katalogla eşleşen paketleri, güncelleme sayısı ise WinGet'in bildirdiği desteklenen paketleri kapsar. Okunamayan sayılar çizgiyle gösterilir. Arka plan taraması sözleşme kabul etmez. Yönetici oturumunda WinGet özeti otomatik çalıştırılmaz.
+
+**Durdur** arka plan taramasını keser. **Yenile** iki taramayı yeniden başlatır. Sayfadan ayrılınca devam eden taramalar iptal edilir. Geri dönüldüğünde beş dakikadan eski sonuçlar yenilenir. Değişiklik işlemlerinden sonra önbellek temizlenir. Komut satırındaki karşılıkları `overview --json` ve `overview --apps --json` komutlarıdır.
+
 ## İlk kullanım
 
 Aşağıdaki komutları ZIP’i çıkardığınız klasörde veya kaynak kodunu derlediyseniz `rust` klasöründe çalıştırın. Depo kökündeki `winopt.cmd` C# sürümüne aittir.
@@ -47,6 +53,16 @@ Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerl
 
 ## Rust arayüzünde kullanım
 
+**DNS testi** 1–10 tur çalışır. Ping ölçümünü ve geçmişe kaydetmeyi ayrı ayrı kapatabilirsiniz. Yanıt süreleri milisaniye cinsindendir. **İlk tur** ilk turun medyanını, **P90** yanıtların yüzde 90’ının altında kaldığı süreyi gösterir. Üç denemede hiç yanıt alınmayan sunucu atlanır. **Ağ ayarlarında seç** yalnızca ilgili sağlayıcıyı işaretler. Uygulama için ayrıca onay gerekir.
+
+Geçmişteki son 20 ölçümden birini seçtiğinizde, koşullar uygunsa bir önceki kayda göre medyan farkını görürsünüz. Özel DNS adresleri ve ping hedefleri geçmişe yazılmaz. `bench --history --json` kayıtları okur. `bench --rounds 1 --json` canlı sonucu üretir ve `--save` eklenmedikçe kaydetmez. Canlı çıktı IP adresleri içerir.
+
+**Test merkezi** dört grupta 16 ölçüm sunar. Karşılaştırma bölümünde aynı yükle önce ve sonra birer ölçüm alın. Her ölçüm yaklaşık 15 saniye sürer. Son 20 kayıt aynı hesaptaki `WinOpt/measurements.json` dosyasında tutulur. Son kaydı daha eski bir kayıtla karşılaştırmak için ilgili satırı seçin. Bellek kapasitesi değişirse karşılaştırma yapılmaz. `lab history --json` geçmişi okur, `lab baseline --json` yeni ölçümü ekler.
+
+**Ağ** grubunda `lab quality` yerel ağ geçidini ve interneti birlikte ölçer. IPv4 ve IPv6 raporları yerel IP ve DNS adreslerini içerir. Raporu paylaşırken bu bilgileri kontrol edin. Gecikmeyi yük altında karşılaştırmak için önce **Boşta** ölçümünü tamamlayın. Aynı bağlantıda 10 dakika içinde bir aktarım başlatıp ilgili testi çalıştırın. Önceki Rust deneme sürümlerinde alınan boşta ölçümleri tek tek yanıt sürelerini içermiyorsa yeniden ölçüm gerekir.
+
+**Depolama** ekranında bir klasörü sürükleyip bırakabilirsiniz. Boyut sınırı büyük dosyalar, kopyalar ve alan haritası için geçerlidir. Varsayılan seçim tüm boyutları içerir. Örneğin `storage --duplicates KLASÖR --min-mib 100 --json` 100 MiB altındaki dosyaları içerik karşılaştırmasından önce eler.
+
 **Disk temizliği** açıldığında 14 günden eski dosyaları tarar. Yaş sınırı 7, 14 veya 30 gün olabilir. Kategori ya da arama değiştiğinde seçim sıfırlanır. Öneriler geçici klasöründeki 30 günden eski, en az 1 MiB boyutundaki en büyük 100 `.tmp` dosyasını kapsar. Önizleme seçilen dosyaların sayısını, boyutunu ve ilk 100 yolu gösterir. Kalıcı silme için ayrıca onay gerekir.
 
 Tarayıcı taraması isteğe bağlıdır. Chrome, Edge, Brave, Firefox ve Zen için yalnızca tanımlı önbellek dizinleri ve dosya adları kabul edilir. Çalışan tarayıcıların dosyaları atlanır. `storage --json --browsers` salt okunur rapor üretir. Tarayıcı temizliği için `--only` ve önizleme özeti zorunludur. Tarayıcılar hariç eski komut satırı grup temizliği davranışı korunur.
@@ -67,12 +83,16 @@ Tarayıcı taraması isteğe bağlıdır. Chrome, Edge, Brave, Firefox ve Zen i�
 
 Komut satırında aynı veriyi almak için `winopt-cli.exe health --json --days 7` çalıştırın. Çıktı uygulama adlarını, olay kaynaklarını, tarihleri ve bilgisayar bilgilerini içerebilir.
 
+- **Sistem analizi** ekranında kullanım amacını seçip **Analiz et** düğmesine basın. Otomatik öneri bellek kapasitesini, kullanımını ve pili dikkate alır. Başlangıç kayıtları ve kısa süreç ölçümü bilgi amaçlıdır. Yalnızca düşük veya orta riskli, mevcut yetkiyle uygulanabilen eksik ayarlar önerilir. Başlangıçta hiçbiri seçilmez. Önizlemeden sonra hedef veya değer değişirse işlem durur. `analysis auto --json` aynı taramayı çalıştırır. Diğer seçenekler `oyun`, `gelistirici` ve `gizlilik`.
 - **Profiller** ekranında hazır bir seçimle başlayın veya altı katalogdaki 106 ayardan kendi listenizi oluşturun. JSON açmak ayarları uygulamaz. Kayıt düğmesi ekrandaki seçimi dışa aktarır.
 - **Ayar ekranlarında** ilk ölçümü kaydedin ve benzer iş yükünde tekrar ölçün. CPU farkı yüzde puanı, bellek farkı MiB olarak görünür. Ölçümler yalnızca o ekranın açık uygulama oturumunda saklanır.
 - **Ağ trafiği** Windows bağdaştırıcı sayaçlarını arka planda okur. İndirme ve yükleme grafikleri aynı ölçeği kullanır. Bağdaştırıcı değişirse önceki hızlar ve toplamlar sıfırlanır. Duraklatılan süre toplama dahil edilmez. **Bağdaştırıcı bilgileri** bölümünde IP, ağ geçidi ve DNS adresleri görünür. **Kaydet** bu bilgileri kullanıcı klasörüne JSON olarak yazar. Bu dosya ağınıza özel adresler içerir.
 - **Servisler** ekranındaki **Tümü** seçeneği Windows hizmetlerini, başlangıç türlerini ve bağımlılıklarını listeler. Değişiklikler yalnızca **Düzenlenebilir** listesindeki hizmetlerle sınırlıdır.
+- **Donanım** açıldığında Windows, işlemci, ekran kartı, bellek, anakart, BIOS, disk ve ağ kartı bilgilerini okur. **Özeti kopyala** yalnızca okunabilen satırları panoya gönderir. Yenileme başarısız olduğunda önceki sonuç ve tarama saati korunur. `hardware --json` her satır için kategori, değerler ve okuma durumunu döndürür.
+- **Oyun kitaplığı** Steam, Epic Games ve Xbox oyunlarını kayıtlı profillerle birleştirir. Oyun, mağaza veya dosya arayabilir, `.exe` seçebilir ve GPU tercihini önizleyebilirsiniz. Profil kaydetmek izlemeyi başlatmaz. `games --json` aynı listeyi ve varsa profil okuma hatasını döndürür.
 - **Kare süreleri** ekranında bir CSV açın veya geçmişten bir kayıt seçin. Aynı oyuna ait bir referans seçerek FPS, %1 düşük FPS ve P99 değerlerini karşılaştırın. Grafikte her bölüm en uzun kareyi gösterir.
 - **Depolama** ekranında klasör seçip alan haritasını açın. Klasör kutusuna tıklayarak içeriğine inin. Harita dosya boyutlarını gösterir, dosya silmez.
+- **Büyük dosyalar** ad ve kategori filtrelerini, beş sıralama seçeneğini ve 200 kayıtlık sayfaları destekler. **Kopyalar** aynı boyuttaki dosyaları SHA-256 ile karşılaştırır. Yolda arama bütün grubu getirir. Korunacak kopyayı seçip TXT inceleme listesi hazırlayabilir veya filtrelenmiş grupları CSV olarak kaydedebilirsiniz. Bu işlemler dosya silmez. Komut satırında `storage --large KLASÖR --json` ve `storage --duplicates KLASÖR --json` aynı tarama verilerini döndürür.
 
 ## Bilinen farklar ve açık kontroller
 
@@ -87,7 +107,7 @@ Komut satırında aynı veriyi almak için `winopt-cli.exe health --json --days 
 - Geri yükleme noktası istenirse yeni kaydın sıra numarası ve adı doğrulanır. Windows yeni kayıt oluşturmadığında işlem hata verir. Gezgin yalnızca açıkça istendiğinde ve Windows Restart Manager tek bir yeniden başlatılabilir kabuk işlemi doğruladığında yeniden başlatılır.
 - PowerShell derleme betiklerinde ve karşılaştırma testlerinde kullanılır. Paket içindeki uygulama bu betikleri çalıştırmaz.
 - [Geçiş kararları](DECISIONS.md) uyarınca eski arayüz ve metin biçimi değişebilir. C# kaynakları ve testleri davranış karşılaştırması için depoda duruyor.
-- **Ayarlar ve sürüm** ekranında PATH kaydı ve açılışta güncelleme indirme isteğe bağlıdır. Güncelleyici yalnızca GitHub’daki kararlı sürümün `WinOpt-Rust-win-x64.zip` dosyasını kabul eder. Boyutu ve SHA-256 özeti doğrulanan paket ayrı bir klasöre çıkarılır. Çalışan sürüm değiştirilmez.
+- **Ayarlar ve sürüm** ekranında PATH kaydı ve açılışta güncelleme indirme isteğe bağlıdır. Güncelleyici yalnızca GitHub’daki kararlı sürümün `WinOpt-Rust-win-x64.zip` dosyasını kabul eder. Boyutu ve SHA-256 özeti doğrulanan paket ayrı bir klasöre çıkarılır. Çalışan sürüm değiştirilmez. `apps update-check --json` sürüm ve paket özetini gösterir. `apps update-install --yes` paketi hazırlar. `apps update-open --expected SÜRÜM SHA256 --yes` yeniden doğrulanan paketi açar. Kararlı sürümden daha yenisine geçildiğinde `previous-version` kaydı oluşturulur. Önceki sürüm için bu komutlara `--previous` eklenir. İndirme ve açma yalnızca normal kullanıcıyla x64 üzerinde yapılabilir. Açılışta indirme etkin olsa bile paket kendiliğinden açılmaz.
 - GPU yükü PDH sayacından, GPU sıcaklığı ekran kartı sürücüsünden okunur. CPU ve bellek için Windows sayaçları kullanılır. Grafikler son 60 ölçümü bellekte tutar. Eksik örnekler kesinti olarak gösterilir.
 - Sensörlerde WMI ve GPU sürücüsü kullanılır. Doğrudan CPU paket sıcaklığı yalnızca desteklenen Intel Alder Lake masaüstü işlemcilerde, doğrulanan PawnIO 2.2.0 kitaplığıyla denenir. Sürücü kurulmaz. Yönetici izni gerekebilir. Diğer işlemcilerde LibreHardwareMonitor veya OpenHardwareMonitor WMI verisi gerekir.
 - Tüm eylemlerin Windows üzerindeki gerçek uygulama ve geri alma döngüleri, yönetici izni gerektiren ölçümler ve farklı donanımlar hâlâ sınanmalıdır. Tam eşdeğerlik onayı verilmedi. Eski sürümün yerini kendiliğinden almaz.

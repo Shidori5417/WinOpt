@@ -25,6 +25,28 @@ pub(super) struct Snapshot<'a> {
     dns: &'a [String],
 }
 
+impl std::fmt::Display for Snapshot<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let list = |items: &[String]| {
+            if items.is_empty() {
+                "Yok".into()
+            } else {
+                items.join(", ")
+            }
+        };
+        write!(
+            f,
+            "{} • {}\n{} • {} Mbit/sn\nIP   {}\nAğ geçidi   {}\nDNS   {}",
+            self.name,
+            self.model,
+            self.kind,
+            self.link_mbps,
+            list(self.addresses),
+            list(self.gateways),
+            list(self.dns)
+        )
+    }
+}
 pub(super) fn snapshot<'a>(r: &MIB_IF_ROW2, config: &'a Config) -> Option<Snapshot<'a>> {
     // SAFETY: the full u64 view of NET_LUID is always initialized.
     let c = config.get(&unsafe { r.InterfaceLuid.Value })?;

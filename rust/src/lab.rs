@@ -1,20 +1,10 @@
 use super::{intel, local, sample, traffic, write_json};
+use crate::baseline::Baseline;
 use crate::wmi::{self, CIMV2, Session};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs};
 type Result<T = ()> = std::result::Result<T, String>;
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Baseline {
-    time: String,
-    cpu: f64,
-    range: f64,
-    ram: f64,
-    total: f64,
-    free: f64,
-}
 impl Baseline {
     fn new(samples: [(f64, f64, f64); 3], free: f64) -> Result<Self> {
         let total = samples[0].2;
@@ -32,24 +22,7 @@ impl Baseline {
             free,
         })
     }
-    fn compare(&self, prev: &Self) -> String {
-        if prev.total != self.total {
-            return "Bellek kapasitesi değişti. Yeni referans oluşturun.".into();
-        }
-        let delta = self.cpu - prev.cpu;
-        let note = if delta.abs() <= self.range.max(prev.range).max(1.) {
-            "CPU farkı küçük veya örnekler değişken."
-        } else {
-            "Aynı yükle tekrarlayarak doğrulayın."
-        };
-        format!(
-            "Son iki ölçüm • CPU {delta:+.1} puan • RAM {:+.2} GiB • Boş alan {:+.1} GiB\n{note}",
-            self.ram - prev.ram,
-            self.free - prev.free
-        )
-    }
 }
-
 fn disk_space() -> Result<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -71,7 +44,7 @@ fn disk_space() -> Result<(u64, u64)> {
     }
     Ok((available, capacity))
 }
-fn history(record: bool) -> Result {
+fn history(record: bool, json: bool) -> Result {
     let path = local()?.join("measurements.json");
     let new = if record {
         let samples = [sample(5)?, sample(5)?, sample(5)?];
@@ -90,6 +63,13 @@ fn history(record: bool) -> Result {
         rows.insert(0, item);
         rows.truncate(20);
         write_json(&path, &rows)?
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&rows).map_err(|e| e.to_string())?
+        );
+        return Ok(());
     }
     if rows.len() > 1 {
         println!("{}", rows[0].compare(&rows[1]))
@@ -255,6 +235,9 @@ fn ram() -> Result<(f64, f64)> {
     ))
 }
 fn resources(seconds: u32) -> Result {
+    resource_report(seconds, false).map(|_| ())
+}
+fn resource_report(seconds: u32, quick: bool) -> Result<String> {
     let session = Session::open(CIMV2)?;
     let (memory, total) = ram()?;
     let cores = std::thread::available_parallelism()
@@ -292,6 +275,17 @@ fn resources(seconds: u32) -> Result {
     }
     let mut ranks = groups.into_iter().collect::<Vec<_>>();
     ranks.sort_by(|a, b| b.1.cpu.total_cmp(&a.1.cpu));
+    if quick {
+        let (cpu, load) = ranks.first().ok_or("Süreç bilgileri alınamadı.")?;
+        let (ram, usage) = ranks
+            .iter()
+            .max_by(|a, b| a.1.private.total_cmp(&b.1.private))
+            .unwrap();
+        return Ok(format!(
+            "En yüksek CPU  ·  {cpu} %{:.1}     Özel bellek  ·  {ram} {:.0} MiB",
+            load.cpu, usage.private
+        ));
+    }
     println!(
         "Başlangıç RAM {:.2}/{:.2} GiB • {:.1} saniye • Her iki örnekte görülen süreçler",
         snap.memory, snap.total, snap.elapsed
@@ -335,65 +329,114 @@ fn resources(seconds: u32) -> Result {
             );
         }
     }
-    Ok(())
+    Ok(String::new())
 }
-
-pub(super) fn analysis(args: &[&str]) -> Result {
-    let profile = match args {
-        [] | ["auto"] => None,
-        ["oyun" | "gelistirici" | "gizlilik"] => Some(args[0]),
-        _ => return Err("analysis [auto | oyun | gelistirici | gizlilik]".into()),
-    };
-    let (_, used, total) = sample(1)?;
-    let (avail, capacity) = disk_space()?;
-    let free = avail as f64 * 100. / capacity as f64;
-    let gpu = wmi::query("Win32_VideoController", &["Name"])?
-        .iter()
-        .filter_map(|row| row["Name"].as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let startup = wmi::query("Win32_StartupCommand", &["Name"])?.len();
-    let battery = wmi::query("Win32_Battery", &["Name"]).is_ok_and(|rows| !rows.is_empty());
-    println!(
-        "RAM {used:.1}/{total:.1} GiB • Sistem diski %{free:.1} boş • {gpu}\nBaşlangıç kayıtları • {startup}"
-    );
-    if gpu.contains("Arc") {
-        println!(
-            "{}",
-            intel::read(false).unwrap_or_else(|| "Intel Resizable BAR bilgisi okunamadı.".into())
-        )
-    }
-    if free < 10. {
-        println!("Boş alan düşük. Disk analizinden büyük klasörleri inceleyin.")
-    }
-    if used / total >= 0.85 {
-        println!("Bellek kullanımı yüksek. Süreçleri yük altında tekrar ölçün.")
-    }
-    let name = profile.unwrap_or(if total <= 8. || used / total >= 0.85 {
+fn recommendation(purpose: Option<&str>, used: f64, total: f64, battery: bool) -> &str {
+    purpose.unwrap_or(if total > 0. && (total <= 8. || used / total >= 0.85) {
         "dusuk"
     } else if battery {
         "dizustu"
     } else {
         "dengeli"
+    })
+}
+#[test]
+fn purpose_precedes_memory_pressure_and_battery() {
+    assert_eq!(recommendation(Some("oyun"), 7., 8., true), "oyun");
+    assert_eq!(recommendation(None, 17., 20., true), "dusuk");
+    assert_eq!(recommendation(None, 4., 8., false), "dusuk");
+    assert_eq!(recommendation(None, 5., 16., true), "dizustu");
+    assert_eq!(recommendation(None, 5., 16., false), "dengeli");
+}
+pub(super) fn analysis(args: &[&str]) -> Result {
+    let (args, json) = match args {
+        [rest @ .., "--json"] => (rest, true),
+        _ => (args, false),
+    };
+    let profile = match args {
+        [] | ["auto"] => None,
+        ["oyun" | "gelistirici" | "gizlilik"] => Some(args[0]),
+        _ => return Err("analysis [auto | oyun | gelistirici | gizlilik]".into()),
+    };
+    let (used, total) = ram()?;
+    let mut summary = vec![format!("RAM {used:.1} / {total:.1} GiB")];
+    match disk_space() {
+        Ok((available, capacity)) if capacity > 0 => {
+            let free = available as f64 * 100. / capacity as f64;
+            summary[0].push_str(&format!("  ·  Sistem diski %{free:.1} boş"));
+            if free < 10. {
+                summary.push("Boş alan düşük. Disk analizinden büyük klasörleri inceleyin.".into());
+            }
+        }
+        _ => summary.push("Sistem diski okunamadı.".into()),
+    }
+    if used / total >= 0.85 {
+        summary.push("Bellek kullanımı yüksek. Süreçleri yük altında tekrar ölçün.".into());
+    }
+    let gpu = wmi::query("Win32_VideoController", &["Name"])
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| row["Name"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let arc = gpu.to_ascii_lowercase().contains("arc");
+    summary.push(if gpu.is_empty() {
+        "Ekran kartı bilgisi alınamadı.".into()
+    } else {
+        gpu
     });
+    if arc {
+        summary.push(
+            intel::read(false).unwrap_or_else(|| "Intel Resizable BAR bilgisi okunamadı.".into()),
+        );
+    }
+    let battery = wmi::query("Win32_Battery", &["Name"]).is_ok_and(|rows| !rows.is_empty());
+    let name = recommendation(profile, used, total, battery);
+    summary.push(
+        crate::startup::enabled_summary()
+            .unwrap_or_else(|_| "Başlangıç kayıtları okunamadı.".into()),
+    );
+    if json {
+        summary.push(resource_report(1, true).unwrap_or_else(|_| "Süreç örneği alınamadı.".into()));
+        let mut report = crate::advice::Advice {
+            purpose: profile.unwrap_or("auto").into(),
+            summary,
+            ..Default::default()
+        };
+        crate::profiles::suggestions(name, &mut report)?;
+        return serde_json::to_writer(std::io::stdout().lock(), &report).map_err(|e| e.to_string());
+    }
+    println!("{}", summary.join("\n"));
     resources(1)?;
     println!("Önerilen profil • {name}");
     crate::profiles::run(&["preview".into(), name.into()])
 }
 pub(super) fn run(args: &[&str]) -> Result {
     match args{
- ["baseline"]=>history(true),["history"]=>history(false),
+ ["baseline"|"history"]|["baseline"|"history","--json"]=>history(args[0]=="baseline",args.len()==2),
+ ["quality"]=>crate::network::quality(),
  ["game-check"]=>crate::games::play::check(),["game-load"]=>crate::games::play::load(),
  ["cpu30"]=>resources(30),["cpu60"]=>resources(60),
  ["boot"]=>crate::events::boot(),["disk"]=>crate::inventory::disk(),
  ["power"]|["power","--json"]=>crate::inventory::power(args.len()==2),["thermal"]=>thermal(),
  ["ipv4"|"ipv6"|"idle"|"download"|"upload"]=>traffic::latency(args[0]),
- _=>Err("lab baseline | history | game-load | game-check | cpu30 | cpu60 | boot | disk | power | thermal | ipv4 | ipv6 | idle | download | upload".into())
+ _=>Err("lab baseline | history | game-load | game-check | cpu30 | cpu60 | boot | disk | power | thermal | quality | ipv4 | ipv6 | idle | download | upload".into())
  }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn total_capacity_survives_json_and_legacy_rounding() {
+        let total = 15.840137481689453;
+        let row = Baseline::new([(25., 8., total); 3], 100.).unwrap();
+        let mut old: Baseline = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
+        assert_eq!(old.total, total);
+        old.total = 15.840137481689451;
+        assert!(row.compare(&old).contains("küçük"));
+        old.total = total + 1. / 1073741824.;
+        assert!(row.compare(&old).contains("kapasitesi"));
+    }
     #[test]
     fn reference_format() {
         let item = Baseline::new([(10., 3., 16.), (13., 4., 16.), (7., 5., 16.)], 123.).unwrap();

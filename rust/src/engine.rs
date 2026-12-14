@@ -432,6 +432,10 @@ fn confirm(yes: bool) -> Result<()> {
 }
 
 fn plan_tweak(t: &Value, details: bool) -> Result<Vec<Entry>> {
+    inspect_tweak(t, Some(details)).map(|(_, entries)| entries)
+}
+fn inspect_tweak(t: &Value, output: Option<bool>) -> Result<(usize, Vec<Entry>)> {
+    let details = output == Some(true);
     let id = field(t, "id");
     let mut entries = Vec::new();
     let mut count = 0;
@@ -486,6 +490,9 @@ fn plan_tweak(t: &Value, details: bool) -> Result<Vec<Entry>> {
             });
         }
     }
+    if output.is_none() {
+        return Ok((count, entries));
+    }
     let state = if count == 0 {
         "YOK"
     } else if entries.is_empty() {
@@ -500,7 +507,145 @@ fn plan_tweak(t: &Value, details: bool) -> Result<Vec<Entry>> {
         count - entries.len(),
         count
     );
-    Ok(entries)
+    Ok((count, entries))
+}
+#[derive(Clone, Copy)]
+enum Status {
+    Unavailable,
+    Failed,
+    Applied,
+    Pending,
+}
+fn summarize(
+    rows: impl IntoIterator<Item = (String, String, Status, bool)>,
+) -> crate::overview::Catalogs {
+    use std::collections::BTreeSet;
+    let mut counts = crate::overview::Catalogs::new();
+    let mut applicable = BTreeSet::new();
+    let mut applied = BTreeSet::new();
+    for (catalog, group, status, default) in rows {
+        let totals = counts.entry(catalog.clone()).or_default();
+        totals.tweaks += 1;
+        if matches!(status, Status::Unavailable) {
+            continue;
+        }
+        let key = (catalog, group);
+        if applicable.insert(key.clone()) {
+            totals.applicable += 1;
+        }
+        match status {
+            Status::Applied if applied.insert(key) => totals.matched += 1,
+            Status::Failed => totals.errors += 1,
+            Status::Pending if default => totals.recommended += 1,
+            _ => {}
+        }
+    }
+    counts
+}
+pub(crate) fn overview() -> Result<()> {
+    let (os, _) = build()?;
+    let tweaks = catalog::load(&[])?;
+    let counts = summarize(tweaks.iter().map(|t| {
+        let status = match eligible(t, os).and_then(|ok| {
+            if ok {
+                inspect_tweak(t, None)
+            } else {
+                Ok((0, vec![]))
+            }
+        }) {
+            Err(_) => Status::Failed,
+            Ok((0, _)) => Status::Unavailable,
+            Ok((_, changes)) if changes.is_empty() => Status::Applied,
+            Ok(_) => Status::Pending,
+        };
+        (
+            field(t, "catalogId").into(),
+            t["exclusiveGroup"]
+                .as_str()
+                .unwrap_or_else(|| field(t, "id"))
+                .into(),
+            status,
+            t["default"] == true,
+        )
+    }));
+    serde_json::to_writer(std::io::stdout().lock(), &counts).map_err(err)
+}
+#[test]
+fn overview_groups_alternatives_and_keeps_failures_visible() {
+    use Status::*;
+    let rows = [
+        ("a", "theme", Applied, false),
+        ("a", "theme", Pending, true),
+        ("b", "theme", Failed, true),
+        ("b", "other", Unavailable, true),
+        ("c", "battery", Unavailable, false),
+    ];
+    let counts = summarize(rows.map(|(c, g, s, d)| (c.into(), g.into(), s, d)));
+    assert_eq!(
+        (
+            counts["a"].tweaks,
+            counts["a"].applicable,
+            counts["a"].matched,
+            counts["a"].recommended
+        ),
+        (2, 1, 1, 1)
+    );
+    assert_eq!(
+        (
+            counts["b"].applicable,
+            counts["b"].errors,
+            counts["b"].recommended
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(counts["c"].applicable, 0);
+}
+fn allowed_suggestion(risk: &str, admin: bool, elevated: bool) -> bool {
+    matches!(risk, "safe" | "moderate") && (!admin || elevated)
+}
+pub(crate) fn suggestions(tweaks: &[Value], report: &mut crate::advice::Advice) -> Result<()> {
+    let (os, _) = build()?;
+    let privileged = elevated();
+    for t in tweaks {
+        let audit = eligible(t, os).and_then(|ok| {
+            if ok {
+                inspect_tweak(t, None)
+            } else {
+                Ok((0, Vec::new()))
+            }
+        });
+        match audit {
+            Err(_) => report.failed += 1,
+            Ok((0, _)) => report.unsupported += 1,
+            Ok((_, changes)) if changes.is_empty() => report.active += 1,
+            Ok((_, changes)) => {
+                let admin = changes.iter().any(|entry| needs_admin(&entry.action));
+                let risk = field(t, "risk");
+                if !allowed_suggestion(risk, admin, privileged) {
+                    report.skipped += 1;
+                    continue;
+                }
+                report.pending.push(crate::advice::Suggestion {
+                    id: field(t, "id").into(),
+                    title: field(t, "title").into(),
+                    description: field(t, "description").into(),
+                    caution: field(t, "breaks").into(),
+                    moderate: risk == "moderate",
+                    admin,
+                });
+            }
+        }
+    }
+    report.pending.sort_by_key(|r| r.moderate);
+    Ok(())
+}
+#[test]
+fn recommendations_require_known_risk_and_sufficient_privileges() {
+    assert!(!allowed_suggestion("advanced", false, true));
+    assert!(!allowed_suggestion("", false, true));
+    assert!(!allowed_suggestion("safe", true, false));
+    assert!(allowed_suggestion("moderate", true, true));
+    assert!(allowed_suggestion("safe", false, false));
 }
 
 fn validate_before(a: &Value, b: &Value) -> Result<()> {
@@ -841,6 +986,36 @@ fn plan_digest(tweaks: &[Value], changes: &[Entry], plan: Option<&str>) -> Resul
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
+// Internal read-only profile review uses the same targets and digest as apply.
+pub(crate) fn review_profile(tweaks: Vec<Value>) -> Result<()> {
+    let args = ["--details", "--review", "--snapshot", "new"].map(String::from);
+    plan(
+        &args,
+        Some(tweaks),
+        true,
+        Path::new("."),
+        false,
+        true,
+        false,
+    )
+}
+fn review_ready(empty: bool, needs_elevation: bool) -> Result<()> {
+    if empty {
+        return Err(
+            "Uygulanacak değişiklik yok. Ayarlar zaten etkin veya sistemle uyumsuz.".into(),
+        );
+    }
+    if needs_elevation {
+        return Err("Seçilen ayarlar için yönetici olarak yeniden başlatın veya yönetici gerektirenleri kaldırın.".into());
+    }
+    Ok(())
+}
+#[test]
+fn empty_or_unprivileged_profile_is_not_confirmable() {
+    assert!(review_ready(true, false).is_err());
+    assert!(review_ready(false, true).is_err());
+    assert!(review_ready(false, false).is_ok());
+}
 fn plan(
     args: &[String],
     selection: Option<Vec<Value>>,
@@ -875,14 +1050,35 @@ fn plan(
     let mut changes = Vec::new();
     let mut issues = 0;
     let details = args.iter().any(|s| s == "--details");
+    let review = dry && args.iter().any(|s| s == "--review");
     for t in &tweaks {
+        if review {
+            let risk = match field(t, "risk") {
+                "safe" => "Düşük",
+                "moderate" => "Orta",
+                _ => "Yüksek",
+            };
+            println!(
+                "\n{}  •  {risk} risk\n{}",
+                field(t, "title"),
+                field(t, "description")
+            );
+            if let Some(note) = t["breaks"].as_str() {
+                println!("{note}");
+            }
+        }
         let id = field(t, "id");
         if !eligible(t, os)? {
             println!("YOK     {id} • koşul sağlanmadı");
             continue;
         }
         match plan_tweak(t, details) {
-            Ok(items) => changes.extend(items),
+            Ok(items) => {
+                if review && items.iter().any(|item| needs_admin(&item.action)) {
+                    println!("Yönetici yetkisi gerekli.");
+                }
+                changes.extend(items)
+            }
             Err(e) => {
                 issues += 1;
                 eprintln!("HATA    {id} • {e}");
@@ -897,6 +1093,12 @@ fn plan(
     println!("{} değişiklik • {issues} hata", changes.len());
     if issues > 0 && applying {
         return Err("Eksik önizleme, işlem yapılmadı".into());
+    }
+    if review {
+        review_ready(
+            changes.is_empty(),
+            !elevated() && changes.iter().any(|e| needs_admin(&e.action)),
+        )?;
     }
     if let Some(id) = &scheme
         && (actions::active()? != *id

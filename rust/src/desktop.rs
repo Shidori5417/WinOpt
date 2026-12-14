@@ -15,7 +15,7 @@ use std::{
 };
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 const GROUPS: &[(&str, &[usize])] = &[
-    ("SİSTEM", &[0, 1, 26, 28, 27, 21]),
+    ("SİSTEM", &[0, 1, 33, 26, 28, 27, 21]),
     ("OPTİMİZASYON", &[22, 3, 4, 5, 2, 6, 7]),
     ("OYUN", &[17, 18]),
     ("AĞ", &[8, 9]),
@@ -25,7 +25,7 @@ const GROUPS: &[(&str, &[usize])] = &[
 ];
 const ICONS: &[char] = &[
     '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '',
-    '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+    '', '', '', '', '', '', '', '', '', '', '', '', '', '', '\u{e770}',
 ];
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -95,6 +95,7 @@ struct App {
     transfer: crate::transfer_view::Transfer,
     upgrades: crate::upgrade_view::Updates,
     apps: crate::app_view::Apps,
+    files: crate::file_view::Explorer,
     cleanup: crate::cleanup_view::Cleanup,
     debloat: crate::debloat_view::Debloat,
     launch: [crate::startup_view::Launch; 2],
@@ -103,7 +104,14 @@ struct App {
     tools: crate::maintenance_view::Tools,
     backups: crate::backup_view::Backups,
     journals: crate::journal_view::Journals,
+    overview: crate::overview_view::Overview,
     health: crate::health_view::Health,
+    scans: [crate::advice_view::Scan; 2],
+    hardware: crate::hardware_view::Hardware,
+    games: crate::library_view::Games,
+    versions: crate::version_view::Versions,
+    dns: crate::dns_view::Dns,
+    lab: crate::lab_view::Lab,
     frames: crate::frame_view::Frames,
     drivers: crate::driver_view::Drivers,
     driver_scan: bool,
@@ -154,13 +162,7 @@ fn catalogs() -> Vec<Option<Value>> {
     cats[22] = Some(serde_json::json!({"tweaks":combined}));
     cats
 }
-fn dns_suggestion<'a>(report: &str, network: &'a Value) -> Option<&'a str> {
-    let id = report
-        .lines()
-        .find(|line| line.starts_with("Öneri: "))?
-        .rsplit_once("ayar kimliği ")?
-        .1
-        .trim();
+fn dns_suggestion<'a>(id: &str, network: &'a Value) -> Option<&'a str> {
     network["tweaks"]
         .as_array()?
         .iter()
@@ -208,6 +210,7 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
         _ => return None,
     }
     if t == "profiles" && a[1] == "preview" && a.get(2).is_some_and(|s| s == "--only") {
+        a[1] = "review".into();
         a.extend(["--snapshot".into(), "new".into()]);
     }
     Some(a)
@@ -222,18 +225,30 @@ impl App {
         settings.stars.retain(|i| *i < PAGES.len());
         settings.recent.retain(|i| *i < PAGES.len());
         settings.recent.truncate(4);
-        let auto = settings.auto_update && !cfg!(feature = "image");
+        let admin = unsafe { IsUserAnAdmin() != 0 };
+        let auto = !admin
+            && cfg!(target_arch = "x86_64")
+            && settings.auto_update
+            && !cfg!(feature = "image");
         Palette::get(settings.light).apply(ctx, settings.light);
         let mut metrics = Metrics::default();
         metrics.sample();
         Self {
+            overview: Default::default(),
             health: Default::default(),
+            scans: Default::default(),
+            hardware: Default::default(),
+            games: Default::default(),
+            versions: Default::default(),
+            dns: Default::default(),
+            lab: Default::default(),
             journals: Default::default(),
             backups: Default::default(),
             programs: Default::default(),
             transfer: Default::default(),
             upgrades: Default::default(),
             apps: Default::default(),
+            files: Default::default(),
             cleanup: Default::default(),
             debloat: Default::default(),
             launch: Default::default(),
@@ -264,14 +279,19 @@ impl App {
                     25,
                     Job::new(
                         ctx,
-                        vec!["apps".into(), "update-install".into(), "--yes".into()],
+                        vec![
+                            "apps".into(),
+                            "update-install".into(),
+                            "--yes".into(),
+                            "--json".into(),
+                        ],
                         true,
                     ),
                 )
             }),
             pending: None,
             after: None,
-            admin: unsafe { IsUserAnAdmin() != 0 },
+            admin,
             notice: String::new(),
             system: facts(),
             monitor_error: String::new(),
@@ -291,8 +311,15 @@ impl App {
         self.notice = "Arayüz tercihleri diske kaydedilemedi.".into();
     }
     fn change(&mut self, i: usize) {
-        if (matches!(self.page, 10..=14 | 16 | 19 | 20 | 21 | 23 | 24 | 28 | 31)
-            || self.after.is_some())
+        if i != 0 {
+            self.overview.cancel();
+        } else {
+            self.overview.enter();
+        }
+        if (matches!(
+            self.page,
+            8 | 10..=17 | 19..=24 | 26..=28 | 31 | 33
+        ) || self.after.is_some())
             && i != self.page
             && self
                 .task
@@ -303,9 +330,14 @@ impl App {
             self.task = None;
             self.after = None;
         }
+        if i == 8 {
+            self.dns.refresh = true;
+        }
         if i == 28 {
             self.health.refresh = !self.task.as_ref().is_some_and(|(page, _)| *page == 28);
         }
+        self.hardware.refresh = i == 33;
+        self.games.refresh = i == 17;
         self.drivers.refresh = i == 19;
         self.journals.refresh = i == 24;
         self.backups.refresh = i == 23;
@@ -438,6 +470,9 @@ impl App {
             && let Some(mut r) = job.poll()
         {
             let i = *page;
+            if job.write {
+                self.overview.invalidate();
+            }
             if job.args == ["measure", "--json"] {
                 r = r.and_then(|raw| self.states[i].readings.record(&raw));
             }
@@ -487,21 +522,13 @@ impl App {
                     ))
                 })
             }
-            if i == 22
-                && job.args.get(1).is_some_and(|s| s == "recommend")
-                && let Ok(raw) = &r
-                && let Some((key, _)) = raw.split_once(" • ")
+            if job.write
+                && job
+                    .args
+                    .first()
+                    .is_some_and(|cmd| matches!(cmd.as_str(), "profiles" | "apply" | "revert"))
             {
-                self.states[i].load_preset(key);
-            }
-            if i == 15 {
-                self.states[i].map =
-                    match (&r, job.args.get(1).map(String::as_str), job.args.get(2)) {
-                        (Ok(raw), Some("--map"), Some(root)) => {
-                            crate::disk_map::Map::parse(root, raw)
-                        }
-                        _ => None,
-                    };
+                self.scans = Default::default();
             }
             self.states[i].last = job.args.join(" ");
             if i == 30 && job.args.get(1).is_some_and(|s| s == "points") {
@@ -519,8 +546,25 @@ impl App {
                 }
                 self.states[i].result = Some(r);
                 ctx.request_repaint()
+            } else if i == 26 || (i == 22 && job.args.first().is_some_and(|s| s == "analysis")) {
+                self.scans[usize::from(i == 22)].receive(&job.args, job.write, r);
+            } else if i == 33 {
+                self.hardware.receive(r);
+            } else if i == 17 {
+                self.games.receive(&job.args, r);
+            } else if i == 25 {
+                self.versions.receive(&job.args, r);
+            } else if i == 8 {
+                self.dns.receive(&job.args, r);
+                ctx.request_repaint();
+            } else if i == 27 {
+                self.lab.receive(r);
+                ctx.request_repaint()
             } else if i == 28 {
                 self.health.receive(r)
+            } else if i == 15 {
+                self.files.receive(ctx, &job.args, job.write, r);
+                ctx.request_repaint()
             } else if i == 16 {
                 self.cleanup.receive(&job.args, job.write, r);
                 ctx.request_repaint();
@@ -873,6 +917,13 @@ impl App {
             });
         });
         ui.add_space(13.);
+        if let Some(i) = self
+            .overview
+            .draw(ui, p, self.task.is_some() || self.pending.is_some())
+        {
+            self.open(i);
+        }
+        ui.add_space(6.);
         ui.label(bold("Hızlı erişim", 19.));
         ui.add_space(3.);
         for pair in [
@@ -948,7 +999,9 @@ impl App {
                     .add_enabled(self.task.is_none(), Button::new(label))
                     .clicked()
                 {
-                    if cmd == "health" {
+                    if cmd == "hardware" {
+                        self.open(33);
+                    } else if cmd == "health" {
                         self.open(28);
                     } else {
                         self.action(ui.ctx(), label, cmd)
@@ -971,6 +1024,139 @@ impl App {
     fn page(&mut self, ui: &mut Ui, p: Palette) {
         let i = self.page;
         let page = &PAGES[i];
+        if matches!(i, 22 | 26) {
+            use crate::advice_view::Action;
+            let busy = self.task.is_some() || self.pending.is_some();
+            match self.scans[usize::from(i == 22)].draw(ui, p, busy, i == 22) {
+                Some(Action::Page(id)) => self.open(id),
+                Some(Action::Inspect(key)) => {
+                    self.states[22].load_preset(&key);
+                    if i != 22 {
+                        self.open(22);
+                    }
+                }
+                Some(Action::Read(args)) => self.start(ui.ctx(), i, args, false),
+                Some(Action::Review(args)) => {
+                    if let Some(plan) = preview(&args) {
+                        self.after = Some(Request {
+                            page: i,
+                            label: "Seçilen önerileri uygula".into(),
+                            args,
+                            preview: None,
+                        });
+                        self.start(ui.ctx(), i, plan, false);
+                    }
+                }
+                None => {}
+            }
+            if i == 26 {
+                return;
+            }
+        }
+        if i == 33 {
+            if self.hardware.refresh && self.task.is_none() && self.pending.is_none() {
+                self.hardware.refresh = false;
+                self.start(ui.ctx(), i, vec!["hardware".into(), "--json".into()], false);
+            }
+            self.hardware.draw(ui, p, self.task.is_some());
+            return;
+        }
+        if i == 17 {
+            use crate::library_view::Action;
+            let busy = self.task.is_some() || self.pending.is_some();
+            if self.games.refresh && !busy {
+                self.games.refresh = false;
+                self.start(ui.ctx(), i, self.games.scan(), false);
+            }
+            match self.games.draw(ui, p, busy || self.task.is_some()) {
+                Some(Action::Read(args)) => self.start(ui.ctx(), i, args, false),
+                Some(Action::Page(id)) => self.open(id),
+                Some(Action::Write(label, args)) => {
+                    let request = Request {
+                        page: i,
+                        label,
+                        args,
+                        preview: None,
+                    };
+                    if let Some(dry) = preview(&request.args) {
+                        self.after = Some(request);
+                        self.start(ui.ctx(), i, dry, false);
+                    } else {
+                        self.pending = Some(request);
+                    }
+                }
+                None => {}
+            }
+            self.links(ui, i);
+            return;
+        }
+        if i == 8 {
+            use crate::dns_view::Action;
+            let busy = self.task.is_some() || self.pending.is_some();
+            if self.dns.refresh && !busy {
+                self.dns.refresh = false;
+                self.start(
+                    ui.ctx(),
+                    i,
+                    vec!["bench".into(), "--history".into(), "--json".into()],
+                    false,
+                );
+            }
+            let progress = self
+                .task
+                .as_ref()
+                .filter(|(idx, _)| *idx == 8)
+                .and_then(|(_, job)| job.progress());
+            match self.dns.draw(
+                ui,
+                p,
+                self.task.is_some() || self.pending.is_some(),
+                progress,
+            ) {
+                Some(Action::Run(args)) => self.start(ui.ctx(), i, args, false),
+                Some(Action::Clear) => self.action(
+                    ui.ctx(),
+                    "DNS geçmişini temizle",
+                    "bench --clear-history --yes",
+                ),
+                Some(Action::Export) => {
+                    self.action(ui.ctx(), "DNS geçmişini kaydet", "bench --export @")
+                }
+                Some(Action::Open(idx)) => self.open(idx),
+                Some(Action::Select(requested)) => {
+                    if let Some(network) = &self.cats[7]
+                        && let Some(id) = dns_suggestion(&requested, network)
+                    {
+                        let page = &mut self.states[7];
+                        if let Some(items) = network["tweaks"].as_array() {
+                            for row in items.iter().filter(|v| v["exclusiveGroup"] == "dns") {
+                                if let Some(name) = row["id"].as_str() {
+                                    page.selected.remove(name);
+                                }
+                            }
+                        }
+                        page.selected.insert(id.to_owned());
+                        page.query = id.to_owned();
+                        page.result = None;
+                        self.open(7);
+                    } else {
+                        self.notice = "Önerilen DNS ağ kataloğunda bulunamadı.".into();
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
+        if i == 15 {
+            if let Some(job) = self
+                .files
+                .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                self.task = Some((i, job));
+            }
+            self.links(ui, i);
+            return;
+        }
         if i == 16 {
             if let Some(args) =
                 self.cleanup
@@ -1279,6 +1465,22 @@ impl App {
             self.links(ui, i);
             return;
         }
+        if i == 27 {
+            let elapsed = self
+                .task
+                .as_ref()
+                .filter(|(page, _)| *page == i)
+                .map(|(_, job)| job.start.elapsed().as_secs());
+            if let Some(args) = self.lab.draw(
+                ui,
+                p,
+                self.task.is_some() || self.pending.is_some(),
+                elapsed,
+            ) {
+                self.start(ui.ctx(), i, args, false);
+            }
+            return;
+        }
         if i == 28 {
             if self.health.refresh && self.task.is_none() && self.pending.is_none() {
                 let args = self.health.request();
@@ -1369,6 +1571,7 @@ impl App {
         }
         if i == 25 {
             p.card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.label(bold(
                     concat!("WinOpt Rust    /    ", env!("CARGO_PKG_VERSION")),
                     17.,
@@ -1381,9 +1584,12 @@ impl App {
                     )
                     .changed();
                 let c = ui
-                    .checkbox(
-                        &mut self.settings.auto_update,
-                        "Açılışta yeni Rust sürümünü denetle ve ayrı klasöre indir",
+                    .add_enabled(
+                        !self.admin && cfg!(target_arch = "x86_64"),
+                        Checkbox::new(
+                            &mut self.settings.auto_update,
+                            "Açılışta yeni Rust sürümünü denetle ve ayrı klasöre indir",
+                        ),
                     )
                     .changed();
                 let d = ui
@@ -1400,6 +1606,26 @@ impl App {
                     self.save_ui(ui.ctx())
                 }
             });
+            use crate::version_view::Action;
+            match self.versions.draw(ui, p, self.task.is_some(), self.admin) {
+                Some(Action::Check(args)) => self.start(ui.ctx(), i, args, false),
+                Some(Action::Confirm {
+                    label,
+                    args,
+                    preview,
+                }) => {
+                    self.pending = Some(Request {
+                        page: i,
+                        label,
+                        args,
+                        preview: Some(preview),
+                    })
+                }
+                Some(Action::Path(label, cmd)) => self.action(ui.ctx(), label, cmd),
+                None => {}
+            }
+            self.links(ui, i);
+            return;
         }
         let cat = self.cats[i].is_some();
         if (2..=7).contains(&i) {
@@ -1437,27 +1663,6 @@ impl App {
                 .flat_map(|s| s.selected.iter().cloned())
                 .collect();
             self.states[i].profile_toolbar(ui, &ids);
-        }
-        if i == 8
-            && let Some(Ok(report)) = &self.states[8].result
-            && let Some(network) = &self.cats[7]
-            && let Some(id) = dns_suggestion(report, network)
-            && p.button(ui, "Önerilen DNS’i ağ ayarlarında seç", true)
-                .clicked()
-        {
-            let page = &mut self.states[7];
-            if let Some(items) = network["tweaks"].as_array() {
-                for row in items.iter().filter(|v| v["exclusiveGroup"] == "dns") {
-                    if let Some(name) = row["id"].as_str() {
-                        page.selected.remove(name);
-                    }
-                }
-            }
-            page.selected.insert(id.to_owned());
-            page.query = id.to_owned();
-            page.result = None;
-            self.open(7);
-            return;
         }
         if !cat && i != 9 {
             self.states[i].options(ui, i, p);
@@ -1522,13 +1727,6 @@ impl App {
                 self.states[i].result = None
             }
             self.states[i].output(ui, p, i);
-            if let Some(path) = self.states[i].drill.take()
-                && self.task.is_none()
-            {
-                self.states[i].input = path;
-                self.states[i].only.clear();
-                self.action(ui.ctx(), "Alan haritası", "storage --map @ --json");
-            }
         }
         if let Some(cat) = &self.cats[i] {
             self.states[i].catalog(ui, p, cat, i);
@@ -1582,12 +1780,6 @@ impl App {
                     }
                 }
             }
-            if i == 15
-                && ui.link("Üst klasör").clicked()
-                && let Some(parent) = PathBuf::from(&self.states[15].input).parent()
-            {
-                self.states[15].input = parent.display().to_string();
-            }
         });
     }
     fn confirm(&mut self, ctx: &Context, p: Palette) {
@@ -1597,14 +1789,19 @@ impl App {
         let modal=Modal::new(Id::new("review")).show(ctx,|ui|{
         ui.set_width(510.);ui.label(bold(format!("{}  /  {}",PAGES[r.page].name,r.label),21.));
         ui.colored_label(p.warn,match r.page{
+ 26=>"Yalnızca seçtiğiniz ayarlar uygulanır. Önizlemeden sonra durum değişirse işlem durur.",
+ 8=>"Kaydedilen tüm DNS ölçümleri kalıcı olarak silinecek.",
             16=>"Dosyalar Geri Dönüşüm Kutusu’na taşınmadan kalıcı olarak silinir. Çökme dökümleri tanı için gerekebilir. DirectX önbelleği yeniden oluşturulurken oyunlar kısa süreli takılabilir.",
             12|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
             10|11|32 if matches!(r.args[1].as_str(),"install"|"upgrade"|"import")=>"WinGet kaynak ve paket lisansları kabul edilir. Windows yönetici izni isteyebilir.",
+            17 if r.args[1]=="--save"=>"Profil kaydedilecek. İzleme başlatılana kadar sistem ayarları değişmez.",
+            17 if r.args[1]=="--forget"=>"Yalnızca kayıtlı profil silinecek. Oyun dosyaları korunur.",
             17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
             18=>"İlk kayıtta doğrulanmış PresentMon indirilir.",
             19 if r.args[1]=="--install"=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
             29 if r.args.iter().any(|v|v=="--yes")=>"Windows dosyaları değişebilir. İnternet bağlantısı ve yeniden başlatma gerekebilir.",
-            25 if r.args[1]=="update-install"=>"Yeni Rust sürümü ayrı bir klasöre indirilecek.",
+            25 if r.args[1]=="update-open"=>"Doğrulanan sürüm ayrı pencerede açılacak. Komut kaydınız değişmez.",
+            25 if r.args[1]=="update-install"=>"Seçilen Rust sürümü ayrı bir klasörde hazırlanacak.",
             _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
         });
         ScrollArea::vertical().max_height(290.).show(ui,|ui|{
@@ -1636,9 +1833,56 @@ impl eframe::App for App {
             self.notice = "İşlem sürüyor. Tamamlandıktan sonra kapatabilirsiniz.".into();
         }
         #[cfg(feature = "image")]
-        if let Some((page, light)) = crate::visual_test::step(ctx) {
+        if let Some((page, light)) = crate::visual_test::step(ctx, self.files.ready()) {
             if self.page != page {
                 self.change(page);
+                #[cfg(feature = "image")]
+                if page == 26 && std::env::var_os("WINOPT_TEST_ADVICE").is_some() {
+                    self.start(
+                        ctx,
+                        26,
+                        vec!["analysis".into(), "auto".into(), "--json".into()],
+                        false,
+                    );
+                }
+                #[cfg(feature = "image")]
+                if page == 17 && std::env::var_os("WINOPT_TEST_LIBRARY").is_some() {
+                    self.games.refresh = false;
+                    self.games.sample();
+                }
+                #[cfg(feature = "image")]
+                if page == 25 && std::env::var_os("WINOPT_TEST_VERSION").is_some() {
+                    self.versions.sample();
+                }
+                if page == 8
+                    && let Ok(kind) = std::env::var("WINOPT_TEST_DNS")
+                {
+                    self.dns.example(kind == "history");
+                }
+                if page == 27 && std::env::var_os("WINOPT_TEST_LAB").is_some() {
+                    self.lab.receive(Ok(r#"[{"Time":"2026-12-14T15:08:12","Cpu":24,"Range":4,"Ram":8.37,"Total":16,"Free":145},{"Time":"2026-12-14T14:56:02","Cpu":37,"Range":6,"Ram":9.64,"Total":16,"Free":136},{"Time":"2026-12-14T13:02:05","Cpu":49,"Range":9,"Ram":10.7,"Total":16,"Free":132}]"#.into()));
+                }
+                if page == 15
+                    && let Ok(root) = std::env::var("WINOPT_TEST_FILES")
+                {
+                    self.files.path = root.clone();
+                    self.start(
+                        ctx,
+                        15,
+                        vec![
+                            "storage".into(),
+                            if std::env::var_os("WINOPT_TEST_COPIES").is_some() {
+                                "--duplicates"
+                            } else {
+                                "--large"
+                            }
+                            .into(),
+                            root,
+                            "--json".into(),
+                        ],
+                        false,
+                    );
+                }
                 if page == 22 {
                     self.states[22].load_preset("oyun");
                 }
@@ -1658,7 +1902,13 @@ impl eframe::App for App {
             && let Some(path) =
                 ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
-            self.states[self.page].input = path.to_string_lossy().into_owned();
+            if self.page == 15 {
+                if self.task.is_none() {
+                    self.files.drop_path(&path);
+                }
+            } else {
+                self.states[self.page].input = path.to_string_lossy().into_owned();
+            }
         }
         CentralPanel::default()
             .frame(
@@ -1684,6 +1934,12 @@ pub fn run() {
         .with_inner_size([1180., 800.])
         .with_min_inner_size([960., 610.])
         .with_app_id("WinOpt.Rust");
+    #[cfg(feature = "image")]
+    if std::env::var_os("WINOPT_VISUAL_TEST").is_some()
+        && std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some()
+    {
+        viewport = viewport.with_inner_size([960., 610.]);
+    }
     if let Ok(icon) =
         eframe::icon_data::from_png_bytes(include_bytes!("../../src/WinOpt.App/Assets/WinOpt.png"))
     {
@@ -1727,14 +1983,8 @@ mod tests {
     fn dns_selection_is_scoped_to_network_providers() {
         let network =
             serde_json::json!({"tweaks":[{"id":"dns.x","exclusiveGroup":"dns"},{"id":"other"}]});
-        assert_eq!(
-            dns_suggestion("Öneri: Sağlayıcı (12 ms), ayar kimliği dns.x", &network),
-            Some("dns.x")
-        );
-        assert_eq!(
-            dns_suggestion("Öneri: Sağlayıcı (12 ms), ayar kimliği other", &network),
-            None
-        );
+        assert_eq!(dns_suggestion("dns.x", &network), Some("dns.x"));
+        assert_eq!(dns_suggestion("other", &network), None);
         assert_eq!(
             dns_suggestion("VPN bağlı. Öneri sunulmadı.", &network),
             None
@@ -1761,7 +2011,7 @@ mod tests {
                 preview(&a).unwrap(),
                 [
                     "profiles",
-                    "preview",
+                    "review",
                     "--only",
                     &args[4],
                     "--snapshot",
