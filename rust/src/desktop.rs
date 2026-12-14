@@ -905,13 +905,35 @@ impl App {
                     ui.label(RichText::new("RUST").size(11.).color(p.accent));
                 });
                 ui.add_space(3.);
-                let response = ui.add_sized(
-                    [ui.available_width(), 34.],
-                    TextEdit::singleline(&mut self.query)
-                        .margin(8)
-                        .hint_text("Ekran veya ayar    Ctrl + K"),
-                );
-                if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
+                let response = ui
+                    .horizontal(|ui| {
+                        let search = ui.add_sized(
+                            [ui.available_width() - 54., 34.],
+                            TextEdit::singleline(&mut self.query)
+                                .margin(7)
+                                .hint_text("Ekran veya ayar"),
+                        );
+                        if ui
+                            .add(
+                                Button::new(bold("Ctrl+K", 12.).color(p.muted))
+                                    .min_size(vec2(46., 32.)),
+                            )
+                            .clicked()
+                        {
+                            search.request_focus();
+                        }
+                        search
+                    })
+                    .inner;
+                let reveal = ctx.data_mut(|d| {
+                    let last = d.get_temp::<usize>(Id::new("active-navigation"));
+                    d.insert_temp(Id::new("active-navigation"), self.page);
+                    last != Some(self.page)
+                });
+                if self.pending.is_none()
+                    && self.access.is_none()
+                    && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K))
+                {
                     response.request_focus()
                 }
                 if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -952,7 +974,15 @@ impl App {
                                         shown = true;
                                     }
                                     first.get_or_insert((i, None));
-                                    if nav(ui, p, ICONS[i], page.name, i == self.page).clicked() {
+                                    let row = nav(ui, p, ICONS[i], page.name, i == self.page);
+                                    if reveal
+                                        && i == self.page
+                                        && name != "FAVORİLER"
+                                        && q.is_empty()
+                                    {
+                                        row.scroll_to_me(Some(Align::Center));
+                                    }
+                                    if row.clicked() {
                                         target = Some((i, None));
                                     }
                                 }
@@ -1750,7 +1780,7 @@ impl App {
             return;
         }
         ui.horizontal(|ui| {
-            ui.label(bold(page.name, 28.));
+            ui.label(bold(page.name, 24.));
             if matches!(i, 1 | 9) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if p.button(ui, if self.paused { "Devam et" } else { "Duraklat" }, false)
@@ -2519,7 +2549,7 @@ impl eframe::App for App {
             .frame(
                 Frame::new()
                     .fill(p.bg)
-                    .inner_margin(Margin::symmetric(26, 18)),
+                    .inner_margin(Margin::symmetric(20, 14)),
             )
             .show(ctx, |ui| {
                 self.header(ui, p);

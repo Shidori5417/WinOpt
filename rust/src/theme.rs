@@ -48,9 +48,9 @@ impl Palette {
     pub fn card(self) -> Frame {
         Frame::new()
             .fill(self.panel)
-            .inner_margin(16)
+            .inner_margin(12)
             .stroke(Stroke::new(1_f32, self.border))
-            .corner_radius(13)
+            .corner_radius(10)
     }
     pub fn button(self, ui: &mut Ui, label: &str, primary: bool) -> Response {
         let (fill, ink) = if primary {
@@ -81,11 +81,22 @@ impl Palette {
         v.widgets.inactive.bg_fill = self.sub;
         v.widgets.inactive.weak_bg_fill = self.sub;
         v.widgets.hovered.bg_stroke = Stroke::new(1_f32, self.accent);
+        for w in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.active,
+            &mut v.widgets.hovered,
+            &mut v.widgets.open,
+            &mut v.widgets.noninteractive,
+        ] {
+            w.corner_radius = CornerRadius::same(8);
+        }
         v.hyperlink_color = self.accent;
         ctx.set_visuals(v);
         ctx.style_mut(|s| {
-            s.spacing.item_spacing = vec2(9., 9.);
-            s.spacing.button_padding = vec2(13., 7.);
+            s.spacing.item_spacing = vec2(8., 6.);
+            s.spacing.button_padding = vec2(11., 6.);
+            s.spacing.interact_size.y = 32.;
+            s.spacing.icon_width = 17.;
             s.spacing.scroll = style::ScrollStyle::floating();
             s.animation_time = 0.12;
             for (k, n) in [
@@ -101,17 +112,20 @@ impl Palette {
 }
 pub fn fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
+    let dir =
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("Fonts");
     for (name, file, family) in [
         ("ui", "segoeui.ttf", FontFamily::Proportional),
         ("bold", "seguisb.ttf", FontFamily::Name("bold".into())),
         ("icons", "segmdl2.ttf", FontFamily::Name("icons".into())),
     ] {
         let mut fallback = fonts.families[&FontFamily::Proportional].clone();
-        if let Ok(bytes) = std::fs::read(
-            std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default())
-                .join("Fonts")
-                .join(file),
-        ) {
+        if let Ok(bytes) = if name == "icons" {
+            std::fs::read(dir.join("SegoeFluentIcons.ttf"))
+                .or_else(|_| std::fs::read(dir.join(file)))
+        } else {
+            std::fs::read(dir.join(file))
+        } {
             fonts
                 .font_data
                 .insert(name.into(), FontData::from_owned(bytes).into());
@@ -132,7 +146,7 @@ pub fn symbol(code: char, size: f32) -> RichText {
     RichText::new(code.to_string()).font(icon(code, size))
 }
 pub fn nav(ui: &mut Ui, p: Palette, code: char, text: &str, selected: bool) -> Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
     let c = if selected {
         p.accent
     } else if r.hovered() {
@@ -150,6 +164,10 @@ pub fn nav(ui: &mut Ui, p: Palette, code: char, text: &str, selected: bool) -> R
                 p.sub
             },
         );
+    }
+    if r.has_focus() {
+        ui.painter()
+            .rect_stroke(rect, 8, Stroke::new(1_f32, p.accent), StrokeKind::Inside);
     }
     if selected {
         ui.painter().rect_filled(
