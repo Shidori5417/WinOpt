@@ -10,6 +10,82 @@ fn cli(args: &[&str]) -> Output {
         .unwrap()
 }
 #[test]
+fn temporary_watch_stops_without_launching_or_changing_saved_profiles() {
+    let root = std::env::temp_dir().join(format!(
+        "winopt-once-{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_micros()
+    ));
+    let state = root.join("WinOpt");
+    fs::create_dir_all(&state).unwrap();
+    let profiles = state.join("game-profiles.json");
+    fs::write(&profiles, b"[ ]").unwrap();
+    let file = root.join("WinOpt Sample Game.exe");
+    fs::write(&file, b"not an executable").unwrap();
+    let path = file.to_str().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_winopt-cli"))
+            .env("LOCALAPPDATA", &root)
+            .arg("games")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(
+        !run(&["--watch-once", path, "other", "--yes"])
+            .status
+            .success()
+    );
+    assert!(!run(&["--watch-once", path, "gaming"]).status.success());
+    assert!(!state.join("game-watch.txt").exists());
+    let (finished, deadline) = std::sync::mpsc::channel();
+    let emergency_stop = state.join("game-watch.stop");
+    let guard = std::thread::spawn(move || {
+        if deadline
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .is_err()
+        {
+            let _ = fs::write(emergency_stop, "");
+            return false;
+        }
+        true
+    });
+    let started = run(&["--watch-once", path, "competitive", "--yes"]);
+    let _ = finished.send(());
+    assert!(
+        guard.join().unwrap(),
+        "watcher held the parent's output pipe open"
+    );
+    let second = run(&["--watch-once", path, "gaming", "--yes"]);
+    let stop = run(&["--stop", "--yes"]);
+    if !stop.status.success() {
+        let _ = fs::write(state.join("game-watch.stop"), "");
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < until {
+        if fs::read_to_string(state.join("game-watch.txt")).is_ok_and(|s| s.contains("sona erdi")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        started.status.success(),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    assert!(String::from_utf8_lossy(&started.stdout).contains("competitive"));
+    assert!(!second.status.success());
+    assert!(stop.status.success());
+    assert!(
+        fs::read_to_string(state.join("game-watch.txt"))
+            .unwrap()
+            .contains("sona erdi")
+    );
+    assert_eq!(fs::read(profiles).unwrap(), b"[ ]");
+    assert!(!state.join("game-sessions").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
 fn frame_picker_only_returns_window_identities_and_rejects_stale_capture() {
     let list = cli(&["frames", "--json", "--processes"]);
     assert!(list.status.success());

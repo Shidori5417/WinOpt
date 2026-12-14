@@ -373,18 +373,72 @@ fn recover() -> Result<()> {
         ],
     )
 }
-fn start(path: &str) -> Result<()> {
-    let row = selected(path)?;
+fn temporary(path: &str, profile: &str) -> Result<Entry> {
+    let executable = checked(path)?;
+    let title = Path::new(&executable)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("Oyun adı okunamadı.")?
+        .to_owned();
+    let row = Entry {
+        executable,
+        title,
+        profile: profile.into(),
+    };
+    validate(&row)?;
+    Ok(row)
+}
+
+// Even with Stdio::null(), Windows can inherit extra copies of the CLI
+// pipes. Keeping a writer open prevents the desktop from ever seeing EOF.
+fn isolate_watch_pipes() -> Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
+        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+    };
+    let input = std::io::stdin();
+    let output = std::io::stdout();
+    let errors = std::io::stderr();
+    for handle in [
+        input.as_raw_handle(),
+        output.as_raw_handle(),
+        errors.as_raw_handle(),
+    ] {
+        // SAFETY: only change the inheritance bit of the current process's
+        // borrowed pipe handles. This one-shot CLI exits after starting the watcher.
+        unsafe {
+            if !handle.is_null()
+                && handle != INVALID_HANDLE_VALUE
+                && GetFileType(handle) == FILE_TYPE_PIPE
+                && SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) == 0
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn start(path: &str, once: Option<&str>) -> Result<()> {
+    let row = match once {
+        Some(key) => temporary(path, key)?,
+        None => selected(path)?,
+    };
     let guard = lock("game-watch.lock")?;
     if pending()?.is_some() {
         return Err("Önceki oturum yarım kalmış. games --recover --yes ile geri alın.".into());
     }
+    isolate_watch_pipes()?;
     status("İzleme başlatılıyor…")?;
     drop(guard);
     let mut worker = Command::new(env::current_exe().map_err(err)?)
         .args([
             "games",
-            "--watch-worker",
+            if once.is_some() {
+                "--watch-once-worker"
+            } else {
+                "--watch-worker"
+            },
             &row.executable,
             &row.profile,
             "--yes",
@@ -424,10 +478,12 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         [f,path,key,yes] if f=="--save"&&yes=="--yes"=>return update(path,Some(key),None),
         [f,path,key,title,yes] if f=="--save"&&yes=="--yes"=>return update(path,Some(key),Some(title)),
         [f,path,yes] if f=="--forget"&&yes=="--yes"=>return update(path,None,None),
-        [f,path,yes] if f=="--watch"&&yes=="--yes"=>return start(path),
-        [f,path,key,yes] if f=="--watch-worker"&&yes=="--yes"=>{
+        [f,path,yes] if f=="--watch"&&yes=="--yes"=>return start(path,None),
+        [f,path,key,yes] if f=="--watch-once"&&yes=="--yes"=>return start(path,Some(key)),
+        [f,path,key,yes] if matches!(f.as_str(),"--watch-worker"|"--watch-once-worker")&&yes=="--yes"=>{
             let _guard=lock("game-watch.lock")?;
-            let result=selected(path).and_then(|row|if row.profile==*key{watch(row)}else{Err("Profil değişti.".into())});
+            let entry=if f=="--watch-once-worker"{temporary(path,key)}else{selected(path)};
+            let result=entry.and_then(|row|if row.profile==*key{watch(row)}else{Err("Profil değişti.".into())});
             status(&match &result{Ok(_)=>"İzleme sona erdi.".into(),Err(e)=>format!("İzleme hatası: {e}")})?;
             return result
         }

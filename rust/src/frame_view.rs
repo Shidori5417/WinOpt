@@ -8,6 +8,7 @@ use crate::{
 use eframe::egui::*;
 #[derive(Default)]
 pub struct Frames {
+    competitive: bool,
     pub refresh: bool,
     targets: Vec<CaptureTarget>,
     selected: Option<usize>,
@@ -16,6 +17,27 @@ pub struct Frames {
     reference: Option<usize>,
 }
 impl Frames {
+    pub fn session(&mut self, ui: &mut Ui, p: Palette) -> Option<Vec<String>> {
+        let mut command = None;
+        ui.collapsing("Tek oturumluk oyun profili",|ui|{
+            ui.horizontal_wrapped(|ui|{
+                ui.selectable_value(&mut self.competitive,false,"Oyun");
+                ui.selectable_value(&mut self.competitive,true,"Rekabetçi oyun");
+                if p.button(ui,"Oyun seç ve izle",true).clicked() && let Some(path)=crate::panels::pick_exe(){
+                    let key=if self.competitive {"competitive"} else {"gaming"};
+                    command=Some(vec!["games".into(),"--watch-once".into(),path,key.into(),"--yes".into()]);
+                }
+                if ui.button("Durum").clicked(){
+                    command=Some(vec!["games".into(),"--status".into()]);
+                }
+                if ui.button("İzlemeyi durdur").clicked(){
+                    command=Some(vec!["games".into(),"--stop".into(),"--yes".into()]);
+                }
+            });
+            ui.colored_label(p.muted,"Oyun kendiliğinden açılmaz. İzleme bitince ayarlar geri alınır. Kayıtlı oyun profilleri korunur.");
+        });
+        command
+    }
     pub fn load_targets(&mut self, raw: &str) -> Result<String, String> {
         let previous = self.selected.take().and_then(|i| self.targets.get(i));
         let targets: Vec<CaptureTarget> =

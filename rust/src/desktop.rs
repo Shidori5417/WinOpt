@@ -218,6 +218,14 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
     let mut a = args.to_vec();
     let t = args.first()?.as_str();
     match t {
+        "games" if a.get(1).is_some_and(|v| v == "--watch-once") => {
+            let key = match a.get(3)?.as_str() {
+                "gaming" => "oyun",
+                "competitive" => "rekabetci",
+                _ => return None,
+            };
+            return Some(vec!["profiles".into(), "preview".into(), key.into()]);
+        }
         "profiles" if a[1] == "apply" || a[1] == "import" => {
             a[1] = if a[1] == "apply" {
                 "preview"
@@ -1965,6 +1973,17 @@ impl App {
                     preview: None,
                 });
             }
+            if let Some(args) = ui
+                .add_enabled_ui(self.task.is_none(), |ui| self.frames.session(ui, p))
+                .inner
+            {
+                let label = if args[1] == "--stop" {
+                    "İzlemeyi durdur"
+                } else {
+                    "Tek oturumluk oyun profili"
+                };
+                self.dispatch(ui.ctx(), i, label, "games", args);
+            }
             ui.add_space(6.);
             ui.label(bold("CSV ve ölçüm geçmişi", 15.).color(p.muted));
         }
@@ -2201,6 +2220,8 @@ impl App {
             17 if r.args[1]=="--save"=>"Profil kaydedilecek. İzleme başlatılana kadar sistem ayarları değişmez.",
             17 if r.args[1]=="--forget"=>"Yalnızca kayıtlı profil silinecek. Oyun dosyaları korunur.",
             17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
+            18 if r.args[1]=="--watch-once"=>"Oyunu kendiniz açın. İlk eşleşen oturum için ayarlar uygulanır. Oyun kapanınca veya izleme durdurulunca WinOpt geri almayı dener.",
+            18 if r.args[1]=="--stop"=>"Etkin oyun izlemesi durdurulur. WinOpt oturum değişikliklerini geri almayı dener.",
             18=>"İlk ölçümde PresentMon GitHub’dan indirilir ve SHA-256 ile doğrulanır. Performans günlüğü veya yönetici izni gerekebilir.",
             19 if r.args[1]=="--install"=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
             29 if r.args.iter().any(|v|v=="--yes")=>"Windows dosyaları değişebilir. İnternet bağlantısı ve yeniden başlatma gerekebilir.",
@@ -2212,6 +2233,9 @@ impl App {
             ui.label(bold(warning,15.).color(p.warn));
         }
         ScrollArea::vertical().max_height(290.).show(ui,|ui|{
+            if r.page==18 && r.args[1]=="--watch-once" {
+                ui.label(&r.args[2]);
+            }
             if !matches!(r.page,16|18){
                 let shown=r.args.iter().take_while(|v|!matches!(v.as_str(),"--expected"|"--snapshot")).map(|v|if v.contains(' '){format!("\"{v}\"")}else{v.clone()}).collect::<Vec<_>>().join(" ");
                 ui.label(format!("winopt {shown}"));
@@ -2558,6 +2582,13 @@ mod tests {
     fn catalogs_load() {
         for i in [2, 3, 4, 5, 6, 7] {
             assert!(catalog(i).is_some());
+        }
+    }
+    #[test]
+    fn one_time_watch_previews_the_selected_preset_without_saving_it() {
+        for (key, preset) in [("gaming", "oyun"), ("competitive", "rekabetci")] {
+            let args = ["games", "--watch-once", "example.exe", key, "--yes"].map(String::from);
+            assert_eq!(preview(&args).unwrap(), ["profiles", "preview", preset]);
         }
     }
     #[test]

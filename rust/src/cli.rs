@@ -83,6 +83,7 @@ const HELP: &str = r#"WinOpt • Windows x64
   winopt frames --import dosya.csv | --compare 1,2 | --export dosya.txt
   winopt games --profiles | --save EXE gaming|competitive --yes | --forget EXE --yes
   winopt games --watch EXE --yes | --status | --stop --yes | --recover --yes | --check | --load
+  winopt games --watch-once EXE gaming|competitive --yes
   winopt games [--json | --gpu DOSYA 0|1|2 --dry-run | --yes] [--snapshot new|SHA256]
   winopt audit --catalog gaming --game-exe DOSYA [--json]
   winopt apply --catalog gaming --game-exe DOSYA --only gaming.gpu.2 [--dry-run | --yes]
