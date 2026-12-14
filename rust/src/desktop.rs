@@ -95,6 +95,7 @@ struct App {
     transfer: crate::transfer_view::Transfer,
     upgrades: crate::upgrade_view::Updates,
     apps: crate::app_view::Apps,
+    cleanup: crate::cleanup_view::Cleanup,
     debloat: crate::debloat_view::Debloat,
     launch: [crate::startup_view::Launch; 2],
     security: crate::security_view::SecurityView,
@@ -233,6 +234,7 @@ impl App {
             transfer: Default::default(),
             upgrades: Default::default(),
             apps: Default::default(),
+            cleanup: Default::default(),
             debloat: Default::default(),
             launch: Default::default(),
             security: Default::default(),
@@ -289,7 +291,8 @@ impl App {
         self.notice = "Arayüz tercihleri diske kaydedilemedi.".into();
     }
     fn change(&mut self, i: usize) {
-        if (matches!(self.page, 10..=14 | 19 | 20 | 21 | 23 | 24 | 28 | 31) || self.after.is_some())
+        if (matches!(self.page, 10..=14 | 16 | 19 | 20 | 21 | 23 | 24 | 28 | 31)
+            || self.after.is_some())
             && i != self.page
             && self
                 .task
@@ -308,6 +311,7 @@ impl App {
         self.backups.refresh = i == 23;
         self.programs.refresh = i == 31;
         self.apps.refresh = i == 10;
+        self.cleanup.refresh = i == 16;
         if i == 12 {
             self.debloat.enter();
         } else if self.page == 12
@@ -517,6 +521,9 @@ impl App {
                 ctx.request_repaint()
             } else if i == 28 {
                 self.health.receive(r)
+            } else if i == 16 {
+                self.cleanup.receive(&job.args, job.write, r);
+                ctx.request_repaint();
             } else if i == 10 {
                 self.apps.receive(&job.args, job.write, r);
                 ctx.request_repaint();
@@ -964,6 +971,26 @@ impl App {
     fn page(&mut self, ui: &mut Ui, p: Palette) {
         let i = self.page;
         let page = &PAGES[i];
+        if i == 16 {
+            if let Some(args) =
+                self.cleanup
+                    .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                if let Some(dry) = preview(&args) {
+                    self.after = Some(Request {
+                        page: i,
+                        label: "Kalıcı silmeyi onayla".into(),
+                        args,
+                        preview: None,
+                    });
+                    self.start(ui.ctx(), i, dry, false);
+                } else {
+                    self.start(ui.ctx(), i, args, false);
+                }
+            }
+            self.links(ui, i);
+            return;
+        }
         if i == 10 {
             if let Some(args) = self
                 .apps
@@ -1570,7 +1597,8 @@ impl App {
         let modal=Modal::new(Id::new("review")).show(ctx,|ui|{
         ui.set_width(510.);ui.label(bold(format!("{}  /  {}",PAGES[r.page].name,r.label),21.));
         ui.colored_label(p.warn,match r.page{
-            12|16|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
+            16=>"Dosyalar Geri Dönüşüm Kutusu’na taşınmadan kalıcı olarak silinir. Çökme dökümleri tanı için gerekebilir. DirectX önbelleği yeniden oluşturulurken oyunlar kısa süreli takılabilir.",
+            12|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
             10|11|32 if matches!(r.args[1].as_str(),"install"|"upgrade"|"import")=>"WinGet kaynak ve paket lisansları kabul edilir. Windows yönetici izni isteyebilir.",
             17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
             18=>"İlk kayıtta doğrulanmış PresentMon indirilir.",
@@ -1580,14 +1608,16 @@ impl App {
             _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
         });
         ScrollArea::vertical().max_height(290.).show(ui,|ui|{
-            let shown=r.args.iter().take_while(|v|!matches!(v.as_str(),"--expected"|"--snapshot")).map(|v|if v.contains(' '){format!("\"{v}\"")}else{v.clone()}).collect::<Vec<_>>().join(" ");
-            ui.label(format!("winopt {shown}"));
+            if r.page!=16{
+                let shown=r.args.iter().take_while(|v|!matches!(v.as_str(),"--expected"|"--snapshot")).map(|v|if v.contains(' '){format!("\"{v}\"")}else{v.clone()}).collect::<Vec<_>>().join(" ");
+                ui.label(format!("winopt {shown}"));
+            }
             if let Some(s)=&r.preview{ui.separator();ui.label(s);}
         });
         ui.separator();
         ui.horizontal(|ui|{
             cancel=p.button(ui,"Vazgeç",false).clicked();
-            approve=p.button(ui,"Onayla ve devam et",true).clicked();
+            approve=p.button(ui,if r.page==16{"Kalıcı olarak sil"}else{"Onayla ve devam et"},true).clicked();
         });
     });
         if approve && let Some(r) = self.pending.take() {

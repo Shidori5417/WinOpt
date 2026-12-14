@@ -1,9 +1,9 @@
-mod cleanup_report;
 mod actions;
 mod app_report;
 mod apps;
 mod backup_report;
 mod catalog;
+mod cleanup_report;
 mod console;
 mod debloat;
 mod debloat_report;
@@ -12,6 +12,7 @@ mod engine;
 mod events;
 mod explorer;
 mod frames;
+mod file_report;
 mod games;
 mod health_report;
 mod installed_report;
@@ -48,7 +49,7 @@ const HELP: &str = r#"WinOpt • Windows x64
   winopt startup | services [--only ad,...] [--details] | --editable | --json
   winopt startup --enable AD | --disable AD [--dry-run] [--yes]
   winopt services --manual AD | --auto AD | --disable AD [--dry-run] [--yes]
-  winopt storage [--details] [--browsers] | --history | --large dizin | --duplicates dizin
+  winopt storage [--details | --json] [--browsers] | --history | --large dizin | --duplicates dizin
   winopt debloat [--only ad,...] | --profiles | --profile ad | --history
   winopt debloat --profile ad --remove --dry-run | --yes
   winopt storage --clean --dry-run | --yes

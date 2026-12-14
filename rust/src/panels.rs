@@ -243,7 +243,7 @@ impl State {
                     self.selected.iter().cloned().collect::<Vec<_>>().join(","),
                 ]);
             }
-            if t.contains("--only") && self.selected.is_empty() {
+            if t.contains("--clean") && self.selected.is_empty() {
                 return Err("Önce en az bir dosya seçin.".into());
             }
         }
@@ -776,6 +776,7 @@ mod tests {
     #[test]
     fn selected_files_stay_selected() {
         let mut s = State::new(16);
+        assert!(s.command(16, "storage --clean --yes").is_err());
         s.selected.insert("a".repeat(24));
         s.groups = [false, false, true];
         let a = s.command(16, "storage --clean --yes").unwrap();

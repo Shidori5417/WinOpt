@@ -49,9 +49,11 @@ impl ProcessGroup {
         }
     }
 }
-fn drain(stream:impl Read)->String{drain_limit(stream,4)}
-fn drain_limit(mut stream: impl Read,mib:usize) -> String {
-    let limit=mib*1024*1024;
+fn drain(stream: impl Read) -> String {
+    drain_limit(stream, 4)
+}
+fn drain_limit(mut stream: impl Read, mib: usize) -> String {
+    let limit = mib * 1024 * 1024;
     let mut buf = [0; 8192];
     let mut bytes = Vec::new();
     let mut truncated = false;
@@ -65,7 +67,9 @@ fn drain_limit(mut stream: impl Read,mib:usize) -> String {
     }
     let mut s = String::from_utf8_lossy(&bytes).into_owned();
     if truncated {
-        s.push_str(&format!("\nÇıktı {mib} MiB ile sınırlandı. Daha dar bir filtre seçin."))
+        s.push_str(&format!(
+            "\nÇıktı {mib} MiB ile sınırlandı. Daha dar bir filtre seçin."
+        ))
     }
     s
 }
@@ -95,16 +99,27 @@ fn queue_log(stream: impl Read, progress: &AtomicU8) -> String {
     }
     output
 }
-fn execute(mut args: Vec<String>, cancel: &AtomicBool, write: bool, progress: Arc<AtomicU8>) -> Report {
+fn execute(
+    mut args: Vec<String>,
+    cancel: &AtomicBool,
+    write: bool,
+    progress: Arc<AtomicU8>,
+) -> Report {
     let exe = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("winopt-cli.exe");
     let queue = write && queue_job(&args);
-    let storage=args[0]=="storage";
-    let scan=storage&&args.iter().any(|s|s=="--json");
-    let input=if storage && let Some(i)=args.iter().position(|s|s=="--only") && let Some(ids)=args.get_mut(i+1) && ids.len()>16000 {
-        Some(std::mem::replace(ids,"-".into()))
-    }else{None};
+    let storage = args[0] == "storage";
+    let scan = storage && args.iter().any(|s| s == "--json");
+    let input = if storage
+        && let Some(i) = args.iter().position(|s| s == "--only")
+        && let Some(ids) = args.get_mut(i + 1)
+        && ids.len() > 16000
+    {
+        Some(std::mem::replace(ids, "-".into()))
+    } else {
+        None
+    };
     let mut cmd = Command::new(exe);
     if queue {
         cmd.env("WINOPT_QUEUE_PIPE", "1");
@@ -112,7 +127,11 @@ fn execute(mut args: Vec<String>, cancel: &AtomicBool, write: bool, progress: Ar
     let mut child = cmd
         .args(&args)
         .creation_flags(0x08000000)
-        .stdin(if queue||input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if queue || input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -124,10 +143,18 @@ fn execute(mut args: Vec<String>, cancel: &AtomicBool, write: bool, progress: Ar
     };
     let stdout = child.stdout.take().ok_or("Çıktı kanalı yok")?;
     let stderr = child.stderr.take().ok_or("Hata kanalı yok")?;
-    let out = thread::spawn(move || if scan {drain_limit(stdout,64)}else{drain(stdout)});
-    if let Some(input)=input && let Some(mut pipe)=child.stdin.take(){
+    let out = thread::spawn(move || {
+        if scan {
+            drain_limit(stdout, 64)
+        } else {
+            drain(stdout)
+        }
+    });
+    if let Some(input) = input
+        && let Some(mut pipe) = child.stdin.take()
+    {
         use std::io::Write;
-        let _=pipe.write_all(input.as_bytes());
+        let _ = pipe.write_all(input.as_bytes());
     }
     let err = thread::spawn(move || {
         if queue {
@@ -226,7 +253,7 @@ impl Job {
             },
         )
     }
-    fn spawn(
+    pub(crate) fn spawn(
         ctx: &eframe::egui::Context,
         args: Vec<String>,
         write: bool,

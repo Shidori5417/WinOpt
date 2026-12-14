@@ -65,14 +65,16 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
         (28, compact),
         (0, false),
         (2, false),
-        (16, true),
+        (16, compact),
         (22, false),
         (18, false),
         (9, false),
     ]
     .into_iter()
     .filter(|(id, _)| {
-        if std::env::var_os("WINOPT_TEST_APPS").is_some() {
+        if std::env::var_os("WINOPT_TEST_CLEANUP").is_some() {
+            *id == 16
+        } else if std::env::var_os("WINOPT_TEST_APPS").is_some() {
             *id == 10
         } else if std::env::var_os("WINOPT_TEST_DEBLOAT").is_some() {
             *id == 12
@@ -107,7 +109,7 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     };
     let last =
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
-    let delay = if matches!(page, 12..=14) {
+    let delay = if matches!(page, 12..=14 | 16) {
         9.
     } else if matches!(page, 10 | 11) {
         16.

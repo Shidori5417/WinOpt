@@ -519,6 +519,50 @@ fn legacy_journal_preview_is_read_only() {
     fs::remove_dir(dir).unwrap();
 }
 #[test]
+fn cleanup_selection_pipe_fails_closed_and_scan_is_read_only() {
+    use std::{io::Write, process::Stdio};
+    let before = cli(&["storage", "--history"]);
+    let scan = cli(&["storage", "--json", "--days", "14"]);
+    assert!(scan.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert!(report["volumes"].is_array() && report["skipped"].is_u64());
+    let rows = report["files"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .all(|row| row["id"].as_str().unwrap().len() == 24 && row["enabled"].is_boolean())
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_winopt-cli"))
+        .args([
+            "storage",
+            "--clean",
+            "--dry-run",
+            "--only",
+            "-",
+            "--snapshot",
+            "new",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ids = (0..1500)
+        .map(|n| format!("{n:024x}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(ids.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Yeniden tarayın"));
+    assert!(before.status.success());
+    assert_eq!(before.stdout, cli(&["storage", "--history"]).stdout);
+}
+#[test]
 fn debloat_catalog_and_edited_profile_roundtrip() {
     let read = |args: &[&str]| {
         let out = cli(args);

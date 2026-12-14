@@ -15,6 +15,8 @@ mod disk_map;
 mod driver_model;
 mod driver_view;
 mod frame_view;
+mod file_report;
+mod file_view;
 mod gpu;
 mod health_report;
 mod health_view;

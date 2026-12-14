@@ -41,11 +41,15 @@ Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerl
 | Ayarlar | Altı JSON kataloğu, denetim, önizleme, uygulama, geri alma, kullanıcı ayarı yedekleri ve sekiz profil |
 | Sistem | Canlı CPU, RAM ve GPU grafikleri, olay filtreleme, sistem analizi, test merkezi, pil, güvenlik, sürücü yedeği ve güncellemeleri, Windows onarımı ve kurtarma |
 | Yönetim | Toplu başlangıç ve servis tercihleri, WinGet paketleri, yüklü programlar, kaldırma önizlemesi, Debloat kataloğu, düzenlenebilir profiller ve geçmiş |
-| Depolama | Klasör boyutları, büyük ve yinelenen dosyalar, CSV aktarımı, yaşa ve dosyaya göre temizlik, tarayıcı önbelleklerinin salt okunur taraması |
+| Depolama | Klasör boyutları, büyük ve yinelenen dosyalar, CSV aktarımı, dosya seçimi, temizlik önerileri, tarayıcı önbellekleri ve geçmiş |
 | Ağ ve oyun | Ağ trafiği grafikleri, DNS geçmişi, bağlantı kalitesi, oyun keşfi, GPU tercihleri, oturum profilleri, PresentMon kaydı, CSV analizi ve karşılaştırma |
 | Kayıtlar | 1.0.3 biçimindeki etkin JSON kayıtları ve tamamlanmış girdiler ayrı tutulur. Geri alma öncesinde mevcut değer tekrar denetlenir. |
 
 ## Rust arayüzünde kullanım
+
+**Disk temizliği** açıldığında 14 günden eski dosyaları tarar. Yaş sınırı 7, 14 veya 30 gün olabilir. Kategori ya da arama değiştiğinde seçim sıfırlanır. Öneriler geçici klasöründeki 30 günden eski, en az 1 MiB boyutundaki en büyük 100 `.tmp` dosyasını kapsar. Önizleme seçilen dosyaların sayısını, boyutunu ve ilk 100 yolu gösterir. Kalıcı silme için ayrıca onay gerekir.
+
+Tarayıcı taraması isteğe bağlıdır. Chrome, Edge, Brave, Firefox ve Zen için yalnızca tanımlı önbellek dizinleri ve dosya adları kabul edilir. Çalışan tarayıcıların dosyaları atlanır. `storage --json --browsers` salt okunur rapor üretir. Tarayıcı temizliği için `--only` ve önizleme özeti zorunludur. Tarayıcılar hariç eski komut satırı grup temizliği davranışı korunur.
 
 **Başlangıç** ve **Servisler** ekranlarında grup, durum ve düzenleme iznine göre filtreleyebilirsiniz. Filtre değişince seçim temizlenir. Filtredekileri seç düğmesi tüm sayfalardaki düzenlenebilir satırları işaretler. Hedef durumdaki kayıtlar atlanır. Servis başlangıç türü değiştirilirken çalışan servis durdurulmaz. `startup --json` ve `services --json` aynı envanteri döndürür. Önizleme ve onay arasında kayıt ya da hedef değişirse yeniden tarama gerekir.
 
