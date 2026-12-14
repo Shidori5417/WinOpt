@@ -463,7 +463,14 @@ impl State {
                 ui.label(format!("{admin} yönetici izni"));
             }
             if ui
-                .selectable_label(self.chosen_only, "Seçilenleri göster")
+                .selectable_label(
+                    self.chosen_only,
+                    if self.chosen_only {
+                        "Tümünü göster"
+                    } else {
+                        "Seçilenleri göster"
+                    },
+                )
                 .clicked()
             {
                 self.chosen_only = !self.chosen_only;
@@ -476,7 +483,10 @@ impl State {
             } else if self.audit.is_none() {
                 ui.label("Önce durumu tarayın.");
             } else {
-                review = p.button(ui, "Değişiklikleri incele", true).clicked();
+                review = p
+                    .button(ui, "Değişiklikleri incele", true)
+                    .on_hover_text("Ctrl+Enter ile önizlemeyi aç")
+                    .clicked();
             }
         });
         review

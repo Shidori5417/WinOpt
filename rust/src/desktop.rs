@@ -2092,7 +2092,7 @@ impl App {
                             continue;
                         }
                         let primary = if cat {
-                            label == "Önizle" || label == "Yükle"
+                            (label == "Önizle" && !(2..=7).contains(&i)) || label == "Yükle"
                         } else {
                             t == page.actions[0].1
                         };
@@ -2541,7 +2541,12 @@ impl eframe::App for App {
                     self.states[i].selection_bar(ui, p, cat, self.task.is_some())
                 })
                 .inner;
-            if review
+            let keyboard = self.task.is_none()
+                && self.pending.is_none()
+                && self.access.is_none()
+                && self.states[i].audit.is_some()
+                && ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Enter));
+            if (review || keyboard)
                 && let Some(&(label, command)) = PAGES[i]
                     .actions
                     .iter()

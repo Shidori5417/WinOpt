@@ -1,10 +1,10 @@
 # WinOpt arayüzü için öneriler
 
-Bu belge tasarım önerisidir. Mevcut davranış ve komutlar [kullanım rehberinde](MAP.md) yer alır.
+Bu belge, Rust arayüzünde uygulanan tasarım kararlarını ve doğrulama ölçütlerini özetler. Komutlar [kullanım rehberinde](MAP.md) yer alır.
 
-## İlk değişiklik için önerimiz
+## Seçimden geri almaya
 
-Gizlilik ekranında iki ayar seçin ve listenin sonuna inin. Kullanıcının hangi ayarları seçtiğini, hangisinin yönetici izni istediğini ve bir sonraki adımda ne olacağını görebilmesi gerekir. Bu akışı önce tek bir katalogda doğrulayıp diğer beş kataloğa yayalım.
+Altı katalogda seçim yapıldığında sabit işlem çubuğu görünür. **Seçilenleri göster** aramayı ve eksik filtresini temizler. **Değişiklikleri incele** veya **Ctrl+Enter** önizlemeyi açar. Yönetici izni gerekiyorsa önce izin seçenekleri gösterilir. Uygulama için ayrıca onay gerekir. Başarı sonrasında **Geri alma kaydını incele** yalnızca ilgili kaydı açar.
 
 | Öncelik | Gözlem | Öneri | Nasıl sınarız? |
 | --- | --- | --- | --- |
@@ -21,5 +21,7 @@ Gizlilik ekranında iki ayar seçin ve listenin sonuna inin. Kullanıcının han
 - **Astra** mevcut otomatik önizlemeyi korumayı önerdi. Yeni bir zorunlu onay eklemek yerine ilk düğme incelemeyi başlatsın, son düğme değişikliği açıkça adlandırsın. Geri alma bağlantısı doğrudan yazmak yerine ilgili kaydı incelemeye açsın.
 
 ## Doğrulama
+
+Görsel test derlemesinde (`cargo build --locked --features image --bins`) `WINOPT_VISUAL_TEST` için boş bir çıktı klasörü, `WINOPT_TEST_REDESIGN=1` ve `WINOPT_TEST_OVERVIEW=1` ayarlayın. `WINOPT_TEST_SCALE` için 100, 125 veya 150 kullanın. `WINOPT_TEST_LIGHT=1` açık temayı, `WINOPT_TEST_HEALTH_COMPACT=1` küçük pencereyi seçer. Varsayılan görünüme dönmek için ilgili değişkenleri kaldırın. Genel bakış ve gizlilik ekranları bu bilgisayarın verilerini içerir. Kare süreleri örnek veridir. Ölçek uygulama içinde benzetilir.
 
 Her iki temayı %100, %125 ve %150 ölçekte sınayın. Aynı satırdaki denetimler arasında en fazla 2 piksel yükseklik farkı, en az 32 mantıksal piksel tıklama yüksekliği ve normal metinde en az 4,5:1 karşıtlık hedefleyin. Sonuçları örnek verilerle karşılaştırın. Yeni görünüm kapalı sayfalarda ek tarama başlatmamalı. Pencere simge durumuna küçüldüğünde canlı ölçüm durmalı.

@@ -192,3 +192,28 @@ pub fn nav(ui: &mut Ui, p: Palette, code: char, text: &str, selected: bool) -> R
     );
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
+#[test]
+fn text_contrast_on_dashboard_surfaces() {
+    fn luminance(c: Color32) -> f64 {
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| {
+            let x = f64::from(v) / 255.;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    }
+    for light in [true, false] {
+        let p = Palette::get(light);
+        for surface in [p.bg, p.panel, p.sub] {
+            for color in [p.fg, p.muted, p.accent, p.green, p.purple, p.warn] {
+                let a = luminance(surface);
+                let b = luminance(color);
+                assert!(a.max(b) / a.min(b) >= 4.5, "{surface:?} and {color:?}");
+            }
+        }
+    }
+    assert!(luminance(Color32::WHITE) / luminance(rgb(0x2565d6)) >= 4.5);
+}
