@@ -83,6 +83,112 @@ fn token(text: &str) -> &str {
         .unwrap()
 }
 
+// The child is a copy of this test binary, launched only with this exact
+// test name. It never opens a game or changes any system settings.
+#[test]
+fn game_exit_restores_only_the_isolated_profile_and_archives_its_journal() {
+    use std::{
+        os::windows::process::CommandExt,
+        time::{Duration, Instant},
+    };
+    if let Some(marker) = std::env::var_os("WINOPT_SESSION_TEST_EXIT") {
+        let deadline = Instant::now() + Duration::from_secs(25);
+        while !std::path::Path::new(&marker).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        return;
+    }
+    let sandbox = Sandbox::new();
+    let canonical = fs::canonicalize(&sandbox.root).unwrap();
+    let root = std::path::Path::new(canonical.to_str().unwrap().strip_prefix(r"\\?\").unwrap());
+    let game = root.join("WinOpt Fixture Game.exe");
+    let cli = root.join("winopt-cli.exe");
+    let ids = [
+        "gaming.mode.on",
+        "gaming.backgroundrecording.off",
+        "gaming.gamedvr.off",
+        "mouse.acceleration.off",
+        "perf.minimize.off",
+    ];
+    let tweaks=ids.iter().map(|id| json!({
+        "id":id,"title":id,"category":"test",
+        "actions":[{"type":"registry","path":format!(r"HKCU\{}",sandbox.key),"name":id,"kind":"DWord","value":1}]
+    })).collect::<Vec<_>>();
+    fs::write(
+        root.join("catalogs/isolated.json"),
+        json!({"id":"isolated","tweaks":tweaks}).to_string(),
+    )
+    .unwrap();
+    fs::copy(std::env::current_exe().unwrap(), &game).unwrap();
+    fs::copy(
+        std::env::var_os("WINOPT_JOURNAL_TEST_CLI")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_winopt-cli").into()),
+        &cli,
+    )
+    .unwrap();
+    let exit = root.join("exit");
+    let mut fixture = Command::new(&game)
+        .args([
+            "--exact",
+            "game_exit_restores_only_the_isolated_profile_and_archives_its_journal",
+        ])
+        .env("WINOPT_SESSION_TEST_EXIT", &exit)
+        .creation_flags(0x08000000)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut watcher = Command::new(&cli)
+        .args(["games", "--watch-once-worker"])
+        .arg(&game)
+        .args(["gaming", "--yes"])
+        .env("LOCALAPPDATA", root)
+        .creation_flags(0x08000000)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let applied = loop {
+        if watcher.try_wait().unwrap().is_some() || Instant::now() >= deadline {
+            break false;
+        }
+        if let Ok(key) = sandbox.open()
+            && ids[..3]
+                .iter()
+                .all(|id| key.get_value::<u32, _>(*id).ok() == Some(1))
+        {
+            break key.query_info().unwrap().values == 3;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    fs::write(exit, b"done").unwrap();
+    assert!(fixture.wait().unwrap().success());
+    if !applied {
+        let _ = fs::write(root.join("WinOpt/game-watch.stop"), b"stop");
+    }
+    let until = Instant::now() + Duration::from_secs(15);
+    while watcher.try_wait().unwrap().is_none() {
+        if Instant::now() >= until {
+            let _ = watcher.kill();
+            let _ = watcher.wait();
+            panic!("isolated session did not terminate");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(watcher.wait().unwrap().success());
+    assert!(applied);
+    assert_eq!(sandbox.open().unwrap_err().kind(), ErrorKind::NotFound);
+    let reports = fs::read_dir(root.join("WinOpt/game-sessions"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "reverted"))
+        .collect::<Vec<_>>();
+    assert_eq!(reports.len(), 1);
+    let journal: Value = serde_json::from_slice(&fs::read(&reports[0]).unwrap()).unwrap();
+    assert_eq!(journal["entries"], json!([]));
+    assert_eq!(journal["revertedEntries"].as_array().unwrap().len(), 3);
+    assert!(!root.join("WinOpt/game-profiles.json").exists());
+}
+
 #[test]
 fn shared_missing_key_roundtrip_and_stale_approval() {
     let s = Sandbox::new();
