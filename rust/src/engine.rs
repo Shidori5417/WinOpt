@@ -1312,6 +1312,17 @@ fn plan(
                 if review && items.iter().any(|item| needs_admin(&item.action)) {
                     println!("Yönetici yetkisi gerekli.");
                 }
+                if review && !items.is_empty() {
+                    println!("Planlanan ayar • {}", field(t, "title"));
+                    match field(t, "refresh") {
+                        "reboot" => println!("Etkinleşmesi için bilgisayarı yeniden başlatın."),
+                        "signout" => println!("Etkinleşmesi için oturumu kapatıp açın."),
+                        "explorer" => println!(
+                            "Gezgin’in yeniden başlaması veya oturumun yenilenmesi gerekir."
+                        ),
+                        _ => {}
+                    }
+                }
                 changes.extend(items)
             }
             Err(e) => {

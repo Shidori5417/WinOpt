@@ -100,7 +100,7 @@ impl Journals {
             Err(e) => self.errors = Some(e),
         }
     }
-    fn load(&mut self, path: Option<String>) {
+    pub fn load(&mut self, path: Option<String>) {
         self.single = path;
         self.index = 0;
         self.query.clear();

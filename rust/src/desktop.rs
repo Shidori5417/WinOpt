@@ -2219,9 +2219,26 @@ impl App {
         let Some(r) = &self.pending else { return };
         let mut approve = false;
         let mut cancel = false;
+        let catalog = (2..=7).contains(&r.page) && r.args.first().is_some_and(|s| s == "apply");
+        let titles: Vec<_> = r
+            .preview
+            .iter()
+            .flat_map(|s| s.lines())
+            .filter_map(|s| s.strip_prefix("Planlanan ayar • "))
+            .collect();
+        let approve_label = if catalog && !titles.is_empty() {
+            format!("{} ayarı uygula", titles.len())
+        } else if r.page == 16 {
+            "Kalıcı olarak sil".into()
+        } else if r.page == 24 {
+            "Değişiklikleri geri al".into()
+        } else {
+            r.label.clone()
+        };
         let modal=Modal::new(Id::new("review")).show(ctx,|ui|{
         ui.set_width(510.);ui.label(bold(format!("{}  /  {}",PAGES[r.page].name,r.label),21.));
         ui.colored_label(p.warn,match r.page{
+ 2..=7 if catalog=>"Değişen değerler geri alma kaydına yazılır. Hedefler değişirse işlem durur.",
  26=>"Yalnızca seçtiğiniz ayarlar uygulanır. Önizlemeden sonra durum değişirse işlem durur.",
  8=>"Kaydedilen tüm DNS ölçümleri kalıcı olarak silinecek.",
             16=>"Dosyalar Geri Dönüşüm Kutusu’na taşınmadan kalıcı olarak silinir. Çökme dökümleri tanı için gerekebilir. DirectX önbelleği yeniden oluşturulurken oyunlar kısa süreli takılabilir.",
@@ -2246,16 +2263,33 @@ impl App {
             if r.page==18 && r.args[1]=="--watch-once" {
                 ui.label(&r.args[2]);
             }
+            if catalog {
+                for title in &titles {ui.label(bold(format!("• {title}"),15.));}
+                if let Some(s)=&r.preview {
+                    for line in ["Etkinleşmesi için bilgisayarı yeniden başlatın.","Etkinleşmesi için oturumu kapatıp açın.","Gezgin’in yeniden başlaması veya oturumun yenilenmesi gerekir."] {
+                        if s.lines().any(|l|l==line){ui.colored_label(p.warn,line);}
+                    }
+
+                }
+            }
             if !matches!(r.page,16|18){
                 let shown=r.args.iter().take_while(|v|!matches!(v.as_str(),"--expected"|"--snapshot")).map(|v|if v.contains(' '){format!("\"{v}\"")}else{v.clone()}).collect::<Vec<_>>().join(" ");
-                ui.label(format!("winopt {shown}"));
+                ui.collapsing("Komut ayrıntıları",|ui|{ui.monospace(format!("winopt {shown}"));});
             }
-            if let Some(s)=&r.preview{ui.separator();ui.label(s);}
+            if let Some(s)=&r.preview{
+                ui.separator();
+                if catalog {
+                    for line in s.lines().filter(|l|!l.starts_with("Planlanan ayar • ")&&!l.starts_with("Etkinleşmesi için ")&&!l.starts_with("Gezgin’in yeniden")&&!l.starts_with("DEĞİŞECEK ")) {
+                        if !line.is_empty(){ui.label(line);}
+                    }
+                    ui.collapsing("Teknik değişiklikler",|ui|{for line in s.lines().filter(|l|l.starts_with("DEĞİŞECEK ")){ui.label(line);}});
+                } else {ui.label(s);}
+            }
         });
         ui.separator();
         ui.horizontal(|ui|{
             cancel=p.button(ui,"Vazgeç",false).clicked();
-            approve=p.button(ui,if r.page==16{"Kalıcı olarak sil"}else{"Onayla ve devam et"},true).clicked();
+            approve=p.button(ui,&approve_label,true).clicked();
         });
     });
         if approve && let Some(r) = self.pending.take() {
@@ -2428,6 +2462,28 @@ impl eframe::App for App {
                     .find(|(_, t)| t.starts_with("apply ") && t.contains("--yes"))
             {
                 self.action(ctx, label, command);
+            }
+        }
+        if (2..=7).contains(&i)
+            && let Some(Ok(text)) = &self.states[i].result
+            && let Some(path) = text
+                .lines()
+                .find_map(|line| line.strip_prefix("Geri alma kaydı: "))
+                .map(str::to_owned)
+        {
+            let clicked = TopBottomPanel::bottom("undo-link")
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(p.green, "Ayarlar uygulandı");
+                        ui.add_enabled(self.task.is_none(), Button::new("Geri alma kaydını incele"))
+                            .clicked()
+                    })
+                    .inner
+                })
+                .inner;
+            if clicked {
+                self.journals.load(Some(path));
+                self.open(24);
             }
         }
         CentralPanel::default()
