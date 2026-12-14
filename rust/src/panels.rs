@@ -435,6 +435,49 @@ impl State {
             self.chosen_only = true;
         }
     }
+    pub fn selection_bar(&mut self, ui: &mut Ui, p: Palette, cat: &Value, busy: bool) -> bool {
+        let mut warnings = 0;
+        let mut admin = 0;
+        for item in cat["tweaks"].as_array().into_iter().flatten() {
+            let id = field(item, "id");
+            if self.selected.contains(id) {
+                warnings += usize::from(!matches!(field(item, "risk"), "safe" | ""));
+                admin += usize::from(
+                    self.audit
+                        .as_ref()
+                        .and_then(|rows| rows.get(id))
+                        .is_some_and(|r| r.admin && r.pending()),
+                );
+            }
+        }
+        let mut review = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(bold(format!("{} seçili", self.selected.len()), 15.).color(p.accent));
+            if warnings > 0 {
+                ui.colored_label(p.warn, format!("{warnings} dikkat"));
+            }
+            if admin > 0 {
+                ui.label(format!("{admin} yönetici izni"));
+            }
+            if ui
+                .selectable_label(self.chosen_only, "Seçilenleri göster")
+                .clicked()
+            {
+                self.chosen_only = !self.chosen_only;
+                self.query.clear();
+                self.pending_only = false;
+                self.scroll_to_game = true;
+            }
+            if busy {
+                ui.label("İşlem sürüyor…");
+            } else if self.audit.is_none() {
+                ui.label("Önce durumu tarayın.");
+            } else {
+                review = p.button(ui, "Değişiklikleri incele", true).clicked();
+            }
+        });
+        review
+    }
     pub fn catalog(&mut self, ui: &mut Ui, p: Palette, cat: &Value, i: usize) {
         let Some(list) = cat["tweaks"].as_array() else {
             ui.label("Katalog yüklenemedi.");
@@ -473,6 +516,9 @@ impl State {
                 .color(p.accent),
             );
         });
+        if self.selected.is_empty() {
+            self.chosen_only = false;
+        }
         if let Some(path) = &self.game_exe {
             let name = std::path::Path::new(path)
                 .file_name()
@@ -569,8 +615,7 @@ impl State {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(RichText::new(cat).color(p.muted).size(13.));
                                     if warning {
-                                        ui.label(RichText::new("Dikkat").color(p.warn))
-                                            .on_hover_text(risk);
+                                        ui.colored_label(p.warn, "Dikkat");
                                     }
                                 });
                             });
@@ -596,6 +641,12 @@ impl State {
                                             ui.colored_label(p.muted, "•  Yönetici izni gerekir");
                                         }
                                     });
+                                }
+                                if warning && field(item, "breaks").is_empty() {
+                                    ui.colored_label(
+                                        p.warn,
+                                        "Bu ayar bazı Windows işlevlerini sınırlayabilir.",
+                                    );
                                 }
                                 if !desc.is_empty() && item["exclusiveGroup"] != "gaming.gpu" {
                                     ui.label(RichText::new(desc).size(14.).color(p.muted));

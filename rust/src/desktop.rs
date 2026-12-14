@@ -1922,7 +1922,14 @@ impl App {
                 if ui
                     .add_enabled(
                         self.admin,
-                        Checkbox::new(&mut point, "Geri yükleme noktası oluştur"),
+                        Checkbox::new(
+                            &mut point,
+                            if self.admin {
+                                "Geri yükleme noktası oluştur"
+                            } else {
+                                "Geri yükleme noktası (yönetici gerekir)"
+                            },
+                        ),
                     )
                     .on_disabled_hover_text("Geri yükleme noktası için yönetici izni gerekir.")
                     .changed()
@@ -2042,6 +2049,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for &(label, t) in page.actions {
                     if i == 1 {
+                        continue;
+                    }
+                    if (2..=7).contains(&i) && t.starts_with("apply ") && t.contains("--yes") {
                         continue;
                     }
                     if cat && (t.starts_with("list ") || t == "apps presets") {
@@ -2392,6 +2402,32 @@ impl eframe::App for App {
                 }
             } else {
                 self.states[self.page].input = path.to_string_lossy().into_owned();
+            }
+        }
+        let i = self.page;
+        if (2..=7).contains(&i)
+            && !self.states[i].selected.is_empty()
+            && let Some(cat) = &self.cats[i]
+        {
+            let review = TopBottomPanel::bottom("selection")
+                .resizable(false)
+                .frame(
+                    Frame::new()
+                        .fill(p.panel)
+                        .inner_margin(Margin::symmetric(18, 10))
+                        .stroke(Stroke::new(1_f32, p.border)),
+                )
+                .show(ctx, |ui| {
+                    self.states[i].selection_bar(ui, p, cat, self.task.is_some())
+                })
+                .inner;
+            if review
+                && let Some(&(label, command)) = PAGES[i]
+                    .actions
+                    .iter()
+                    .find(|(_, t)| t.starts_with("apply ") && t.contains("--yes"))
+            {
+                self.action(ctx, label, command);
             }
         }
         CentralPanel::default()
