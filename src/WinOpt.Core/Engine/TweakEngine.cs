@@ -190,7 +190,7 @@ public sealed class TweakEngine
                 var current = handler.Detect(instance, _ctx);
                 if (!IsRestored(type, current, e.Before))
                 {
-                    if (current.State != DetectState.Applied)
+                    if (!CanRevertFrom(e, current.State))
                         throw new InvalidOperationException("Değer değişti veya okunamıyor. Üzerine yazılmadı.");
                     if (type == "dnsServers" && J.List(e.Action, "ipv6").Count == 0 &&
                         !SameServers(current.Before, e.Before, "staticV6"))
@@ -216,6 +216,16 @@ public sealed class TweakEngine
         if (!result.HasFailures) _journals.MarkReverted(journalPath);
         return result;
     }
+
+    /// <summary>
+    /// Geri alma yalnizca hedef durum hala "Uygulandi" ise guvenlidir: aksi halde kullanici degeri sonradan degistirmis olabilir.
+    /// Tek istisna: Apply sirasinda yarida kalan veya dogrulanamayan kayit (Verified=false). Cok adimli eylemlerde
+    /// (ornek: DNS IPv4 yazildi, IPv6 yazilamadi) sistem kismen degismistir, Detect ise "NotApplied" dondurur;
+    /// bu kaydin onceki durumu zaten motorun kendi yazdigi anlik goruntudur, bu yuzden geri yuklenebilir.
+    /// Okunamayan durum (NotApplicable) hicbir zaman ustune yazilmaz.
+    /// </summary>
+    internal static bool CanRevertFrom(JournalEntry entry, DetectState current) =>
+        current == DetectState.Applied || (!entry.Verified && current == DetectState.NotApplied);
 
     private static bool IsRestored(string type, DetectResult current, JsonNode before)
     {

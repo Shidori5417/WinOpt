@@ -131,7 +131,7 @@ public sealed class DnsServersHandler : ActionHandlerBase
     public override void Apply(ActionInstance inst, SystemContext ctx)
     {
         var a = inst.Action;
-        var name = J.Req(a, "adapterName");
+        var name = CurrentAdapterName(a);
         SetServers(name, "ipv4", J.List(a, "ipv4"));
         var v6 = J.List(a, "ipv6");
         if (v6.Count > 0) SetServers(name, "ipv6", v6);
@@ -140,10 +140,31 @@ public sealed class DnsServersHandler : ActionHandlerBase
 
     public override void Revert(JsonObject a, JsonNode? before, SystemContext ctx)
     {
-        var name = J.Req(a, "adapterName");
+        var name = CurrentAdapterName(a);
         SetServers(name, "ipv4", Split(J.Str(before, "staticV4")));
         SetServers(name, "ipv6", Split(J.Str(before, "staticV6")));
         ShellRefresh.FlushDns();
+    }
+
+    /// <summary>
+    /// netsh kartı görünen adıyla bulur, ama ad kullanıcı tarafından değiştirilebilir; GUID değişmez.
+    /// Bu yüzden işlem anında adı GUID'den çözeriz. Kayıttaki ad yalnızca GUID yoksa/bulunamazsa yedektir.
+    /// </summary>
+    private static string CurrentAdapterName(JsonObject a) =>
+        ResolveAdapterName(J.Str(a, "adapterGuid"), J.Str(a, "adapterName"),
+            NetworkInterface.GetAllNetworkInterfaces().Select(n => (n.Id, n.Name)));
+
+    internal static string ResolveAdapterName(string? guid, string? cachedName, IEnumerable<(string Id, string Name)> interfaces)
+    {
+        if (!string.IsNullOrWhiteSpace(guid))
+        {
+            var wanted = guid.Trim('{', '}');
+            foreach (var (id, name) in interfaces)
+                if (string.Equals(id.Trim('{', '}'), wanted, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(name))
+                    return name;
+        }
+        return !string.IsNullOrEmpty(cachedName) ? cachedName
+            : throw new InvalidOperationException("Ağ kartı bulunamadı (GUID ve kayıtlı ad çözülemedi).");
     }
 
     private static void SetServers(string adapterName, string family, List<string> servers)
