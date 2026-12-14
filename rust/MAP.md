@@ -2,7 +2,9 @@
 
 ZIP dosyasını bir klasöre çıkarın ve **winopt.exe** dosyasını açın. Yanındaki **winopt-cli.exe**, kataloglar ve lisans klasörü aynı yerde kalmalı. Rust arayüzü ve komut motoru C# uygulaması, .NET 10 veya PowerShell başlatmadan çalışır. Bazı işlemler Windows'un yerleşik araçlarını kullanır. Uygulama kurulumu için WinGet gerekir.
 
-**Ctrl + K** ile ekran arayın. Yıldız düğmesi açık ekranı favorilere ekler. Tema, son kullanılan ekranlar, düşük güç modu ve isteğe bağlı güncelleme tercihleri kullanıcıya özel `%LOCALAPPDATA%\WinOpt\Rust\ui.json` dosyasında saklanır.
+**Ctrl + K** ile ekran adı, işlem, ayar başlığı veya ayar kimliği arayın. Örneğin `telemetry.tasks.off` yazıp Enter tuşuna basarak Gizlilik ekranındaki ilgili ayarı açabilirsiniz. Arama yalnızca listeyi filtreler. Önceki seçimlerinizi korur ve ayarı uygulamaz. Yıldız düğmesi açık ekranı favorilere ekler.
+
+**Ayarlar ve sürüm** ekranında Sistem, Açık veya Koyu temayı seçin. Rust ayarları henüz yoksa eski sürümün `theme.txt` dosyasındaki tercih okunur. Tema, son kullanılan ekranlar, düşük güç modu ve isteğe bağlı güncelleme tercihleri ayrı bir dosyada, `%LOCALAPPDATA%\WinOpt\Rust\ui.json` altında saklanır.
 
 ## Windows x64 üzerinde derleme
 
@@ -43,7 +45,7 @@ Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerl
 
 | Alan | Rust sürümündeki durum |
 | --- | --- |
-| Arayüz | egui ve eframe ile 33 Türkçe ekran, açık ve koyu tema, arama, favoriler, sürükleyip bırakma, arka planda çalışan komutlar |
+| Arayüz | egui ve eframe ile 34 Türkçe ekran, sistem teması, açık ve koyu tema, arama, favoriler, sürükleyip bırakma, arka planda çalışan komutlar |
 | Ayarlar | Altı JSON kataloğu, denetim, önizleme, uygulama, geri alma, kullanıcı ayarı yedekleri ve sekiz profil |
 | Sistem | Canlı CPU, RAM ve GPU grafikleri, olay filtreleme, sistem analizi, test merkezi, pil, güvenlik, sürücü yedeği ve güncellemeleri, Windows onarımı ve kurtarma |
 | Yönetim | Toplu başlangıç ve servis tercihleri, WinGet paketleri, yüklü programlar, kaldırma önizlemesi, Debloat kataloğu, düzenlenebilir profiller ve geçmiş |

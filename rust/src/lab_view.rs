@@ -164,6 +164,12 @@ fn date(t: &str) -> String {
         .unwrap_or_else(|_| t.replace('T', " "))
 }
 impl Lab {
+    pub fn select_quality(&mut self) {
+        if let Some(i) = TESTS.iter().position(|t| t.command == "quality") {
+            self.selected = i;
+            self.clear();
+        }
+    }
     fn clear(&mut self) {
         self.output = None;
         self.rows.clear();

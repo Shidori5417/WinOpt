@@ -1,6 +1,6 @@
 use crate::{
     jobs::Job,
-    overview::{Catalogs, Packages},
+    overview::{OverviewData, Packages},
     pages::PAGES,
     theme::*,
 };
@@ -65,7 +65,7 @@ impl<T: DeserializeOwned> Scan<T> {
 }
 #[derive(Default)]
 pub struct Overview {
-    cats: Scan<Catalogs>,
+    cats: Scan<OverviewData>,
     apps: Scan<Packages>,
     paused: bool,
 }
@@ -81,8 +81,23 @@ fn count(value: Option<usize>) -> String {
     value.map_or_else(|| "—".into(), |n| n.to_string())
 }
 impl Overview {
+    #[cfg(feature = "image")]
+    pub fn ready(&self) -> bool {
+        self.cats.done.is_some() && self.apps.done.is_some()
+    }
+    pub fn cpu_detail(&self) -> String {
+        self.cats
+            .value
+            .as_ref()
+            .and_then(|s| s.logical_processors)
+            .map_or_else(String::new, |n| format!("  ·  {n} mantıksal işlemci"))
+    }
     fn card(&self, col: &mut Ui, p: Palette, key: &str, id: usize) -> bool {
-        let stats = self.cats.value.as_ref().and_then(|map| map.get(key));
+        let stats = self
+            .cats
+            .value
+            .as_ref()
+            .and_then(|map| map.catalogs.get(key));
         let response = p
             .card()
             .inner_margin(12)
@@ -181,7 +196,10 @@ impl Overview {
             if let Some(data) = &self.cats.value {
                 ui.colored_label(
                     p.muted,
-                    format!("{} ayar", data.values().map(|s| s.tweaks).sum::<usize>()),
+                    format!(
+                        "{} ayar",
+                        data.catalogs.values().map(|s| s.tweaks).sum::<usize>()
+                    ),
                 );
             }
             if scanning {
@@ -199,6 +217,38 @@ impl Overview {
         });
         if let Some(err) = &self.cats.error {
             ui.colored_label(p.warn, err);
+        }
+        if let Some(data) = &self.cats.value {
+            ui.horizontal_wrapped(|ui| {
+                if ui.link("Sistem diski").clicked() {
+                    target = Some(15);
+                }
+                if let Some((free, total)) = data
+                    .disk
+                    .filter(|(free, total)| *total > 0 && free <= total)
+                {
+                    let used = (total - free) as f64 / total as f64;
+                    ui.add(
+                        ProgressBar::new(used as f32)
+                            .desired_width(106.)
+                            .desired_height(6.)
+                            .fill(if used > 0.9 { p.warn } else { p.green }),
+                    );
+                    ui.label(format!("%{:.0} dolu", used * 100.));
+                    let gib = 1073741824.;
+                    ui.colored_label(
+                        p.muted,
+                        format!(
+                            "{:.1} GiB boş  ·  {:.1} GiB toplam",
+                            free as f64 / gib,
+                            total as f64 / gib
+                        )
+                        .replace('.', ","),
+                    );
+                } else {
+                    ui.colored_label(p.warn, "Disk okunamadı.");
+                }
+            });
         }
         let n = if ui.available_width() < 680. { 2 } else { 3 };
         for row in PAGES_BY_ID.chunks(n) {

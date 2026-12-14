@@ -34,11 +34,20 @@ struct Settings {
     auto_drivers: bool,
     recent: Vec<usize>,
     light: bool,
+    system_theme: bool,
     stars: BTreeSet<usize>,
     slow: bool,
 }
 fn prefs() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"WinOpt\Rust\ui.json"))
+}
+fn initial_theme(legacy: &str) -> Settings {
+    let value = legacy.trim().trim_start_matches('\u{feff}');
+    Settings {
+        light: value == "Light",
+        system_theme: value == "Default",
+        ..Default::default()
+    }
 }
 fn elevate() -> bool {
     use std::os::windows::ffi::OsStrExt;
@@ -118,6 +127,7 @@ struct App {
     page: usize,
     states: Vec<State>,
     cats: Vec<Option<Value>>,
+    finder: Vec<TweakLink>,
     query: String,
     settings: Settings,
     prev: Vec<usize>,
@@ -138,6 +148,31 @@ struct App {
     notice: String,
     system: (String, String),
     monitor_error: String,
+}
+struct TweakLink {
+    page: usize,
+    id: String,
+    title: String,
+    key: String,
+}
+fn tweak_links(cats: &[Option<Value>]) -> Vec<TweakLink> {
+    let mut links = Vec::new();
+    for (page, cat) in cats.iter().enumerate().take(8).skip(2) {
+        let Some(rows) = cat.as_ref().and_then(|c| c["tweaks"].as_array()) else {
+            continue;
+        };
+        for row in rows {
+            if let (Some(id), Some(title)) = (row["id"].as_str(), row["title"].as_str()) {
+                links.push(TweakLink {
+                    page,
+                    id: id.into(),
+                    title: title.into(),
+                    key: fold(&format!("{id} {title}")),
+                });
+            }
+        }
+    }
+    links
 }
 fn catalogs() -> Vec<Option<Value>> {
     let mut cats: Vec<_> = (0..PAGES.len()).map(catalog).collect();
@@ -221,8 +256,20 @@ impl App {
         let mut settings: Settings = prefs()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                let legacy = prefs()
+                    .and_then(|path| Some(path.parent()?.parent()?.join("theme.txt")))
+                    .and_then(|path| std::fs::read_to_string(path).ok())
+                    .unwrap_or_default();
+                initial_theme(&legacy)
+            });
+        if settings.system_theme
+            && let Some(theme) = ctx.system_theme()
+        {
+            settings.light = theme == Theme::Light;
+        }
         settings.stars.retain(|i| *i < PAGES.len());
+        let cats = catalogs();
         settings.recent.retain(|i| *i < PAGES.len());
         settings.recent.truncate(4);
         let admin = unsafe { IsUserAnAdmin() != 0 };
@@ -260,7 +307,8 @@ impl App {
             driver_scan: false,
             page: 0,
             states: (0..PAGES.len()).map(State::new).collect(),
-            cats: catalogs(),
+            finder: tweak_links(&cats),
+            cats,
             query: String::new(),
             settings,
             prev: Vec::new(),
@@ -717,7 +765,7 @@ impl App {
                     [ui.available_width(), 34.],
                     TextEdit::singleline(&mut self.query)
                         .margin(8)
-                        .hint_text("Ekran ara             Ctrl + K"),
+                        .hint_text("Ekran veya ayar    Ctrl + K"),
                 );
                 if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
                     response.request_focus()
@@ -725,13 +773,13 @@ impl App {
                 if ctx.input(|i| i.key_pressed(Key::Escape)) {
                     self.query.clear();
                 }
-                let q = fold(&self.query);
+                let q = fold(self.query.trim());
                 ui.add_space(4.);
                 let mut target = None;
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.;
                     ScrollArea::vertical()
-                        .id_salt(("navigation", q.is_empty()))
+                        .id_salt(("navigation", &q))
                         .auto_shrink([false, false])
                         .max_height((ui.available_height() - 57.).max(160.))
                         .show(ui, |ui| {
@@ -759,14 +807,42 @@ impl App {
                                         ui.add_space(2.);
                                         shown = true;
                                     }
-                                    first.get_or_insert(i);
+                                    first.get_or_insert((i, None));
                                     if nav(ui, p, ICONS[i], page.name, i == self.page).clicked() {
-                                        target = Some(i);
+                                        target = Some((i, None));
+                                    }
+                                }
+                            }
+                            if !q.is_empty() {
+                                for (index, link) in self
+                                    .finder
+                                    .iter()
+                                    .filter(|link| link.key.contains(&q))
+                                    .enumerate()
+                                {
+                                    if index == 0 {
+                                        ui.add_space(9.);
+                                        ui.label(bold("   AYARLAR", 11.).color(p.muted));
+                                    }
+                                    let dest = (link.page, Some(link.id.as_str()));
+                                    first.get_or_insert(dest);
+                                    if ui
+                                        .add_sized(
+                                            [ui.available_width(), 32.],
+                                            Button::new(&link.title).truncate().frame(false),
+                                        )
+                                        .on_hover_text(format!(
+                                            "{}\n{} · {}",
+                                            link.title, PAGES[link.page].name, link.id
+                                        ))
+                                        .clicked()
+                                    {
+                                        target = Some(dest);
                                     }
                                 }
                             }
                             if first.is_none() {
-                                ui.label("Ekran bulunamadı.");
+                                ui.label("Ekran veya ayar bulunamadı.");
                             }
                             if response.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
                                 target = first
@@ -775,9 +851,14 @@ impl App {
                 });
                 ui.separator();
                 if nav(ui, p, '', "Ayarlar ve sürüm", self.page == 25).clicked() {
-                    target = Some(25)
+                    target = Some((25, None))
                 }
-                if let Some(i) = target {
+                if let Some((i, id)) = target {
+                    if let Some(id) = id {
+                        self.states[i].chosen_only = false;
+                        self.states[i].query = id.to_owned();
+                    }
+                    self.query.clear();
                     self.open(i)
                 }
             });
@@ -832,6 +913,7 @@ impl App {
                     .on_hover_text("Temayı değiştir")
                     .clicked()
                 {
+                    self.settings.system_theme = false;
                     self.settings.light = !self.settings.light;
                     self.save_ui(&ctx)
                 }
@@ -900,7 +982,13 @@ impl App {
             });
         });
         ui.label(
-            RichText::new(format!("{}     •     {}", self.system.0, self.system.1)).color(p.muted),
+            RichText::new(format!(
+                "{}     •     {}{}",
+                self.system.0,
+                self.system.1,
+                self.overview.cpu_detail()
+            ))
+            .color(p.muted),
         );
         ui.add_space(9.);
         self.metrics.draw(ui, p);
@@ -925,6 +1013,20 @@ impl App {
         }
         ui.add_space(6.);
         ui.label(bold("Hızlı erişim", 19.));
+        ui.horizontal_wrapped(|ui| {
+            for i in [30, 17, 18, 15] {
+                if ui.link(PAGES[i].name).clicked() {
+                    self.open(i);
+                }
+            }
+            if ui
+                .add_enabled(self.task.is_none(), Link::new("Bağlantı kalitesi"))
+                .clicked()
+            {
+                self.lab.select_quality();
+                self.open(27);
+            }
+        });
         ui.add_space(3.);
         for pair in [
             [
@@ -1576,7 +1678,26 @@ impl App {
                     concat!("WinOpt Rust    /    ", env!("CARGO_PKG_VERSION")),
                     17.,
                 ));
-                let a = ui.checkbox(&mut self.settings.light, "Açık tema").changed();
+                let mut mode = if self.settings.system_theme {
+                    0
+                } else if self.settings.light {
+                    1
+                } else {
+                    2
+                };
+                let old = mode;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Tema");
+                    ui.selectable_value(&mut mode, 0, "Sistem");
+                    ui.selectable_value(&mut mode, 1, "Açık");
+                    ui.selectable_value(&mut mode, 2, "Koyu");
+                });
+                let a = old != mode;
+                if a {
+                    self.settings.system_theme = mode == 0;
+                    self.settings.light =
+                        mode == 1 || (mode == 0 && ui.ctx().system_theme() == Some(Theme::Light));
+                }
                 let b = ui
                     .checkbox(
                         &mut self.settings.slow,
@@ -1826,6 +1947,14 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if self.settings.system_theme
+            && !cfg!(feature = "image")
+            && let Some(theme) = ctx.system_theme()
+            && self.settings.light != (theme == Theme::Light)
+        {
+            self.settings.light = theme == Theme::Light;
+            Palette::get(self.settings.light).apply(ctx, self.settings.light);
+        }
         if ctx.input(|i| i.viewport().close_requested())
             && self.task.as_ref().is_some_and(|(_, j)| j.write)
         {
@@ -1833,7 +1962,9 @@ impl eframe::App for App {
             self.notice = "İşlem sürüyor. Tamamlandıktan sonra kapatabilirsiniz.".into();
         }
         #[cfg(feature = "image")]
-        if let Some((page, light)) = crate::visual_test::step(ctx, self.files.ready()) {
+        if let Some((page, light)) =
+            crate::visual_test::step(ctx, self.files.ready(), self.overview.ready())
+        {
             if self.page != page {
                 self.change(page);
                 #[cfg(feature = "image")]
@@ -1969,6 +2100,34 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn theme_migration_keeps_explicit_rust_preferences() {
+        assert!(initial_theme("\u{feff}Light\r\n").light);
+        assert!(initial_theme("Default").system_theme);
+        assert!(!initial_theme("Dark").light);
+        let old: Settings = serde_json::from_str(r#"{"light":true}"#).unwrap();
+        assert!(old.light && !old.system_theme);
+    }
+    #[test]
+    fn finder_indexes_each_setting_once_in_its_own_catalog() {
+        let cats = catalogs();
+        let links = tweak_links(&cats);
+        assert_eq!(
+            links.len(),
+            cats[22].as_ref().unwrap()["tweaks"]
+                .as_array()
+                .unwrap()
+                .len()
+        );
+        let unique: BTreeSet<_> = links.iter().map(|l| &l.id).collect();
+        assert_eq!(unique.len(), links.len());
+        let hit = links
+            .iter()
+            .find(|l| l.key.contains(&fold("TELEMETRİ VE GERİ")))
+            .unwrap();
+        assert_eq!(hit.page, 2);
+        assert!(hit.key.contains(&fold("TELEMETRY.TASKS.OFF")));
+    }
     #[test]
     fn routes() {
         let mut all = GROUPS

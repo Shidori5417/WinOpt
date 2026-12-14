@@ -75,5 +75,6 @@ fn main() {
         });
         std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
     }
-    desktop::run()
+    desktop::run();
+    jobs::finish_overview();
 }

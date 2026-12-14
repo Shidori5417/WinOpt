@@ -252,6 +252,26 @@ fn execute(
         Err(s)
     }
 }
+static OVERVIEW_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct OverviewGuard;
+impl OverviewGuard {
+    fn register() -> Self {
+        OVERVIEW_WORKERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+impl Drop for OverviewGuard {
+    fn drop(&mut self) {
+        OVERVIEW_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+// Only after the window has closed. Navigation never waits on a worker.
+pub fn finish_overview() {
+    let start = Instant::now();
+    while OVERVIEW_WORKERS.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(15));
+    }
+}
 pub struct Job {
     pub args: Vec<String>,
     pub write: bool,
@@ -314,8 +334,14 @@ impl Job {
         let meter = progress.clone();
 
         let ctx = ctx.clone();
+        let overview = args
+            .first()
+            .is_some_and(|s| s == "overview")
+            .then(OverviewGuard::register);
         thread::spawn(move || {
-            let _ = tx.send(op(&token, &meter));
+            let result = op(&token, &meter);
+            drop(overview);
+            let _ = tx.send(result);
             ctx.request_repaint();
         });
         Self {

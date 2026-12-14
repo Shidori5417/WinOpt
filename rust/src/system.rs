@@ -5,6 +5,7 @@ mod care;
 pub(crate) mod intel;
 #[path = "lab.rs"]
 mod lab;
+pub(crate) use lab::disk_space;
 #[path = "traffic.rs"]
 mod traffic;
 fn local() -> Result<std::path::PathBuf, String> {

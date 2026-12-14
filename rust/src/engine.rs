@@ -568,7 +568,14 @@ pub(crate) fn overview() -> Result<()> {
             t["default"] == true,
         )
     }));
-    serde_json::to_writer(std::io::stdout().lock(), &counts).map_err(err)
+    let data = crate::overview::OverviewData {
+        disk: crate::system::disk_space()
+            .ok()
+            .filter(|(free, total)| free <= total),
+        logical_processors: std::thread::available_parallelism().ok().map(usize::from),
+        catalogs: counts,
+    };
+    serde_json::to_writer(std::io::stdout().lock(), &data).map_err(err)
 }
 #[test]
 fn overview_groups_alternatives_and_keeps_failures_visible() {

@@ -23,7 +23,7 @@ impl Baseline {
         })
     }
 }
-fn disk_space() -> Result<(u64, u64)> {
+pub(crate) fn disk_space() -> Result<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let system = std::env::var_os("SystemRoot").ok_or("Windows dizini bulunamadı.")?;

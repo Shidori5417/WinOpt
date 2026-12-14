@@ -10,7 +10,7 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
-pub fn step(ctx: &Context, files_ready: bool) -> Option<(usize, bool)> {
+pub fn step(ctx: &Context, files_ready: bool, overview_ready: bool) -> Option<(usize, bool)> {
     static START: OnceLock<Instant> = OnceLock::new();
     let dir = std::env::var_os("WINOPT_VISUAL_TEST").map(std::path::PathBuf::from)?;
     let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
@@ -145,7 +145,13 @@ pub fn step(ctx: &Context, files_ready: bool) -> Option<(usize, bool)> {
     let last =
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
     let delay = if page == 0 && std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
-        12.
+        if std::env::var_os("WINOPT_TEST_EARLY_CLOSE").is_some() {
+            0.8
+        } else if overview_ready {
+            1.
+        } else {
+            40.
+        }
     } else if matches!(page, 12..=16) {
         9.
     } else if matches!(page, 10 | 11) {
