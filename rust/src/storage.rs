@@ -137,14 +137,37 @@ pub(crate) fn safe_dir(path: &Path) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Identity(u32, u32, u32);
 
+// Windows may supply TEMP using DOS 8.3 aliases. Expand names only, never
+// resolve a junction or symlink into the expected destination.
+fn expected_name(path: &Path) -> Option<Vec<u16>> {
+    let mut full: Vec<u16> = r"\\?\"
+        .encode_utf16()
+        .chain(path.as_os_str().encode_wide())
+        .collect();
+    if !full.contains(&u16::from(b'~')) {
+        return Some(full);
+    }
+    full.push(0);
+    // SAFETY: full is NUL-terminated. The sizing call includes the terminator.
+    let needed = unsafe { GetLongPathNameW(full.as_ptr(), std::ptr::null_mut(), 0) };
+    if !(1..=32768).contains(&needed) {
+        return None;
+    }
+    let mut expanded = vec![0u16; needed as usize];
+    // SAFETY: expanded contains needed writable UTF-16 code units.
+    let len = unsafe { GetLongPathNameW(full.as_ptr(), expanded.as_mut_ptr(), needed) };
+    if len == 0 || len >= needed {
+        return None;
+    }
+    expanded.truncate(len as usize);
+    Some(expanded)
+}
+
 // Check the final destination and single link count through the handle we use.
 fn identity(file: &File, path: &Path) -> Option<Identity> {
     let handle = file.as_raw_handle();
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    let full: Vec<_> = r"\\?\"
-        .encode_utf16()
-        .chain(path.as_os_str().encode_wide())
-        .collect();
+    let full = expected_name(path)?;
     let mut actual = vec![0u16; full.len() + 1];
     // SAFETY: the handle is borrowed from file and the buffer length is in wide characters.
     let len = unsafe {
@@ -1242,6 +1265,32 @@ mod tests {
         assert_eq!(size(1023), "1023 B");
         assert_eq!(size(1536), "1,5 KiB");
         assert_eq!(size(1 << 30), "1,0 GiB");
+    }
+
+    #[test]
+    fn short_names_preserve_handle_identity_and_reject_another_file() {
+        let dir = std::env::temp_dir().join(format!("WinOpt Alias Test {}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let a = dir.join("example long filename.bin");
+        let b = dir.join("different~name.bin");
+        fs::write(&a, b"same").unwrap();
+        fs::write(&b, b"same").unwrap();
+        let long: Vec<u16> = a.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = vec![0u16; 32768];
+        // SAFETY: long is terminated and short owns the advertised buffer.
+        let n = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
+            as usize;
+        assert!(n > 0 && n < short.len());
+        let alias = PathBuf::from(std::ffi::OsString::from_wide(&short[..n]));
+        let file = File::open(&a).unwrap();
+        let id = identity(&file, &a).unwrap();
+        assert!(identity(&file, &alias) == Some(id));
+        assert!(identity(&file, &b).is_none());
+        assert!(identity(&File::open(&b).unwrap(), &b).is_some());
+        drop(file);
+        fs::remove_file(a).unwrap();
+        fs::remove_file(b).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]
