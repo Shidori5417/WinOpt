@@ -211,14 +211,20 @@ impl Metrics {
             self.memory.clear()
         }
     }
+    fn temperature_label(&self, index: usize) -> String {
+        match self.temp[index].value() {
+            Some(c) => format!("{c:.0} °C"),
+            None if self.native.is_none() => "Ölçülüyor…".into(),
+            None => "Veri yok (°C)".into(),
+        }
+    }
     pub fn draw(&self, ui: &mut Ui, p: Palette) {
-        let temp = |n: Option<f64>| n.map_or("".into(), |v| format!("{v:.0} °C"));
         ui.columns(3, |cols| {
             self.load[0].tile(
                 &mut cols[0],
                 p,
                 "İşlemci",
-                &temp(self.temp[0].value()),
+                &self.temperature_label(0),
                 p.accent,
                 None,
             );
@@ -227,7 +233,7 @@ impl Metrics {
                 &mut cols[2],
                 p,
                 "Ekran kartı",
-                &temp(self.temp[1].value()),
+                &self.temperature_label(1),
                 p.green,
                 None,
             );
@@ -303,6 +309,16 @@ impl Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temperature_labels_distinguish_missing_samples_and_zero() {
+        let mut m = Metrics::default();
+        assert_eq!(m.temperature_label(0), "Ölçülüyor…");
+        m.sensors([None, None, Some(0.)], [None; 3]);
+        assert_eq!(m.temperature_label(0), "Veri yok (°C)");
+        assert_eq!(m.temperature_label(1), "0 °C");
+        m.resume();
+        assert_eq!(m.temperature_label(1), "Ölçülüyor…");
+    }
     #[test]
     fn hotter_cpu_updates_the_current_sample_only() {
         let mut metrics = Metrics::default();
