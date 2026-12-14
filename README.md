@@ -1,63 +1,71 @@
-# <img src="src/WinOpt.App/Assets/WinOpt.png" width="40" alt=""> WinOpt
+# <img src="rust/assets/WinOpt.png" width="38" alt=""> WinOpt · Rust
 
-Windows için Türkçe, taşınabilir sistem izleme ve ayar aracı. Bilgisayarınızın performansını ölçün, değişiklikleri önceden inceleyin ve desteklenen ayarları geri alın.
+Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performansı ölçün, ayarları değiştirmeden önce etkilerini inceleyin ve desteklenen değişiklikleri geri alın.
 
-**Rust geliştirme sürümü** · [Derleme, komutlar ve bilinen farklar](rust/MAP.md). Derledikten sonra `rust\winopt.cmd` ile açın. Kökteki başlatıcı ve aşağıdaki bilgiler C# 1.0.3 sürümüne aittir.
+[![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=rust-migration)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Arust-migration)
+[**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-[**Windows x64 için indir**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-win-x64.zip) · [Sürüm notları](https://github.com/Shidori5417/WinOpt/releases/latest) · [Kullanım rehberi](docs/KULLANIM.md) · [Derleme ve testler](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml)
+> [!NOTE]
+> **Rust geliştirme sürümü** · Masaüstü arayüzü ve komut satırı motoru Rust ile çalışır. .NET gerekmez. Bu dalı denemek için aşağıdaki adımlarla kaynak koddan derleyin.
 
-![WinOpt 1.0 genel bakış ekranında canlı grafikler, sekiz hızlı erişim düğmesi ve ayarların durumu](docs/genel-bakis-100.jpg)
+![WinOpt Kare süreleri ekranında örnek FPS, yüzde 1 düşük FPS ve P99 değerleriyle kare süresi grafiği](rust/assets/kare-sureleri.png)
 
-## İlk kullanım
+*Kare süreleri ekranındaki değerler örnek bir CSV kaydına aittir.*
 
-1. ZIP dosyasının **tamamını** kalıcı bir klasöre çıkarın ve `WinOpt.exe` dosyasını açın. Pakete .NET dahildir.
-2. **Bilgisayarımı analiz et** ile önerileri inceleyin. İlk değişiklikten önce **Kurtarma merkezi** üzerinden desteklenen ayarları yedekleyin.
-3. **Ctrl+K** ile bir sayfa veya ayar arayın. Sık kullandığınız araçları başlık çubuğundaki yıldızla favorilere ekleyin.
+## Hızlı başlangıç
 
-İlk normal açılışta WinOpt klasörü kullanıcı PATH’ine eklenir. Yeni bir terminalde veya **Win + R** penceresinde `winopt` yazabilirsiniz.
-
-Birden fazla kopyanız varsa kullanmak istediğiniz klasörden `WinOpt.exe` dosyasını açın. **Görünüm ve sürüm → winopt komutuyla bu kopyayı aç** seçeneğini işaretleyin. Komutun kaydını kaldırmak için aynı kopyada işareti kaldırın.
-
-## Hangi araçla başlamalı?
-
-| Amacınız | WinOpt’ta açın |
-| --- | --- |
-| Bilgisayarın neden yavaşladığını incelemek | **Canlı izleme** ve **Ölçüm merkezi** ile işlemci, bellek ve GPU kullanımını karşılaştırın. |
-| Çökme ve donmaları araştırmak | **Sistem sağlığı** ile son 24 saat, 7 gün veya 30 gündeki Windows olaylarını inceleyin. |
-| Bir oyun ayarının etkisini görmek | **Oyun kütüphanesi** ile profil seçin. **Oyun ölçümü** ile FPS ve kare sürelerini karşılaştırın. |
-| Bağlantı sorunlarını incelemek | **Bağlantı kalitesi** ile gecikme ve paket kaybını ölçün. **DNS ve ağ testi** ile önceki sonuçlara bakın. |
-| Diskte yer açmak | **Disk analizi** ile büyük klasörleri ve kopyaları bulun. **Depolama** ile geçici dosyaları önizleyin. |
-| Windows’u düzenlemek | **Profiller**, **Başlangıç**, **Servisler** ve **Uygulamalar** üzerinden tercihlerinizi yönetin. |
-
-<details>
-<summary>Canlı izleme ekranını göster</summary>
-
-![İşlemci, bellek ve ekran kartı kullanımını gösteren WinOpt 1.0 grafikleri](docs/canli-izleme-100.jpg)
-
-</details>
-
-> [!IMPORTANT]
-> **Geri Al** desteklenen ayarları eski değerlerine döndürür. Kalıcı olarak silinen dosyaları, kaldırılan uygulama verilerini veya Windows onarımlarını geri getirmez.
-
-WinOpt.exe dijital olarak imzalanmamıştır. ZIP dosyasını doğrulamak için PowerShell üzerinden `Get-FileHash .\WinOpt-win-x64.zip` çalıştırıp sonucu [yayımlanan SHA-256 değeriyle](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-win-x64.zip.sha256) karşılaştırın.
-
-## Güncelleme
-
-**Görünüm ve sürüm → Güncellemeleri denetle** ile yeni paketi ayrı bir klasöre indirebilirsiniz. WinOpt SHA-256 değerini doğrular. Otomatik indirme varsayılan olarak kapalıdır.
-
-0.3.1 kullanıyorsanız uygulama içinden yükseltmek için GitHub CLI oturumu gerekir. Yukarıdaki ZIP’i yeni bir klasöre çıkararak da 1.0’a geçebilirsiniz. 1.0’da güncelleme için GitHub hesabı gerekmez.
-
-<details>
-<summary>Kaynak koddan çalıştırma</summary>
-
-Windows x64 ve .NET 10 SDK ile proje kökünde çalıştırın.
+Windows x64 üzerinde kararlı Rust araç zinciri, Visual Studio C++ derleme araçları ve Windows SDK ile PowerShell’de çalıştırın. [MinGW-w64 seçeneği](rust/MAP.md#windows-x64-üzerinde-derleme) de desteklenir.
 
 ```powershell
-dotnet build WinOpt.slnx -c Release
-dotnet test tests/WinOpt.Core.Tests -c Release --no-build
-dotnet run --project src/WinOpt.App -c Release
+git clone --branch rust-migration --single-branch https://github.com/Shidori5417/WinOpt.git WinOpt-Rust
+cd WinOpt-Rust
+cargo build --manifest-path rust/Cargo.toml --locked --bins
+.\rust\winopt.cmd
 ```
 
-[Komut satırı örnekleri ve paketleme](docs/KULLANIM.md#geliştirme)
+Rust başlatıcısı **`rust\winopt.cmd`** dosyasıdır. Depo kökündeki `winopt.cmd` C# sürümünü açar.
+
+## İlk deneme
+
+1. **Genel bakış** ekranında işlemci, bellek, GPU ve disk durumunu inceleyin.
+2. **Ctrl+K** ile bir ayar bulun. Seçim yaptığınızda alttaki çubuk, riskli ve yönetici izni gerektiren ayarları sayar.
+3. **Ctrl+Enter** ile değişiklikleri inceleyin. **Vazgeç** ile hiçbir ayarı değiştirmeden çıkabilirsiniz.
+4. Uygulama sonrasında **Geri alma kaydını incele** ile ilgili kaydı açın. Geri alma için ayrıca onay gerekir.
+
+| Amacınız | Açılacak ekran |
+| --- | --- |
+| Donanım yükünü ve sıcaklıkları izlemek | Canlı izleme |
+| Oyun performansını iki ölçüm arasında karşılaştırmak | Kare süreleri |
+| Açılışta çalışan uygulamaları düzenlemek | Başlangıç |
+| Büyük ve yinelenen dosyaları bulmak | Depolama |
+| DNS gecikmesini karşılaştırmak | DNS testi |
+
+> [!IMPORTANT]
+> Geri alma yalnızca desteklenen değişiklikleri kapsar. Kalıcı olarak silinen dosyaları ve kaldırılan uygulama verilerini geri getirmez. Sıcaklık ölçümleri donanım, sürücü ve erişim iznine bağlıdır.
+
+## Komut satırı
+
+Bu komutlar sistem ayarlarını değiştirmez.
+
+```powershell
+.\rust\winopt.cmd validate
+.\rust\winopt.cmd list --catalog gizlilik
+.\rust\winopt.cmd sensor-data
+```
+
+<details>
+<summary>Testleri çalıştırma ve taşınabilir paket oluşturma</summary>
+
+Depo kökünde çalıştırın.
+
+```powershell
+cargo test --manifest-path rust/Cargo.toml --locked --all-targets
+cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-features -- -D warnings
+.\scripts\Publish-Rust.ps1
+```
+
+Paketleme betiği `artifacts` altında yeni bir klasöre `WinOpt-Rust-win-x64.zip` ve SHA-256 doğrulama dosyasını yazar. ZIP’in tamamını çıkarın ve `winopt.exe` dosyasını açın. Yanındaki komut satırı programını, katalogları ve lisansları aynı klasörde tutun.
 
 </details>
+
+[Geçiş kararları](rust/DECISIONS.md) · [Bilinen farklar ve açık kontroller](rust/MAP.md#bilinen-farklar-ve-açık-kontroller)
