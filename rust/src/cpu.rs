@@ -114,6 +114,8 @@ impl Drop for Session {
     }
 }
 
+pub(super) const ACCESS_DENIED: &str = "PawnIO erişimi reddedildi. WinOpt’u yönetici olarak açın.";
+
 pub(super) fn temperature() -> Result<f64, &'static str> {
     if !supported() {
         return Err("Bu işlemci için uyumlu bir WMI sensörü gerekiyor.");
@@ -170,7 +172,7 @@ pub(super) fn temperature() -> Result<f64, &'static str> {
         let mut io = null_mut();
         let status = open(&mut io);
         if status == 0x80070005u32 as i32 {
-            return Err("PawnIO erişimi reddedildi. WinOpt’u yönetici olarak açın.");
+            return Err(ACCESS_DENIED);
         }
         if status < 0 || io.is_null() {
             return Err("PawnIO sürücüsü açılamadı. Hizmeti ve erişim iznini kontrol edin.");

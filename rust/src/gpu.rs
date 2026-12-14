@@ -1,5 +1,29 @@
 use crate::gpu_counter::Counter;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::time::{Duration, Instant};
+
+// Throttle denied driver opens only. Never reuse a temperature sample.
+#[derive(Default)]
+struct PackageProbe {
+    denied_at: Option<Instant>,
+}
+impl PackageProbe {
+    fn sample(
+        &mut self,
+        now: Instant,
+        read: impl FnOnce() -> Result<f64, &'static str>,
+    ) -> Result<f64, &'static str> {
+        if self
+            .denied_at
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(30))
+        {
+            return Err(crate::cpu::ACCESS_DENIED);
+        }
+        let result = read();
+        self.denied_at = (result == Err(crate::cpu::ACCESS_DENIED)).then_some(now);
+        result
+    }
+}
 pub struct Reading {
     pub requested: std::time::Instant,
     pub usage: Option<f64>,
@@ -25,10 +49,11 @@ impl Worker {
             }
         });
         std::thread::spawn(move || {
+            let mut package = PackageProbe::default();
             while let Ok(requested) = requests.recv() {
                 let (reply, load) = mpsc::sync_channel(1);
                 let _ = query.try_send(reply);
-                let cpu = crate::cpu::temperature();
+                let cpu = package.sample(Instant::now(), crate::cpu::temperature);
                 let gpu = crate::thermals::driver_temperature();
                 let usage = load
                     .recv_timeout(std::time::Duration::from_millis(150))
@@ -58,6 +83,24 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_permission_failures_delay_retries() {
+        let mut probe = PackageProbe::default();
+        let start = Instant::now();
+        let denied = Err(crate::cpu::ACCESS_DENIED);
+        assert_eq!(probe.sample(start, || denied), denied);
+        assert_eq!(
+            probe.sample(start + Duration::from_secs(29), || panic!()),
+            denied
+        );
+        let retry = start + Duration::from_secs(30);
+        assert_eq!(probe.sample(retry, || Ok(47.)), Ok(47.));
+        assert_eq!(
+            probe.sample(retry, || Err("unavailable")),
+            Err("unavailable")
+        );
+        assert_eq!(probe.sample(retry, || Ok(49.)), Ok(49.));
+    }
     #[test]
     #[ignore = "hardware smoke test"]
     fn pdh() {
