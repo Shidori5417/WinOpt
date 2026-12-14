@@ -118,7 +118,6 @@ pub fn catalog(i: usize) -> Option<Value> {
         5 => "guc",
         6 => "kisisellestirme",
         7 => "ag",
-        10 => "apps/uygulamalar",
         _ => return None,
     };
     let rel = format!("catalogs/{name}.json");
@@ -445,8 +444,7 @@ impl State {
         }
     }
     pub fn catalog(&mut self, ui: &mut Ui, p: Palette, cat: &Value, i: usize) {
-        let apps = i == 10;
-        let Some(list) = cat[if apps { "apps" } else { "tweaks" }].as_array() else {
+        let Some(list) = cat["tweaks"].as_array() else {
             ui.label("Katalog yüklenemedi.");
             return;
         };
@@ -457,28 +455,7 @@ impl State {
                     .margin(8)
                     .desired_width(180.),
             );
-            if apps {
-                if let Some(presets) = cat["presets"].as_array() {
-                    ComboBox::from_id_salt("preset")
-                        .selected_text("Paket seç")
-                        .show_ui(ui, |ui| {
-                            for (j, preset) in presets.iter().enumerate() {
-                                if ui
-                                    .selectable_label(self.preset == j + 1, field(preset, "title"))
-                                    .clicked()
-                                {
-                                    self.preset = j + 1;
-                                    self.selected = preset["apps"]
-                                        .as_array()
-                                        .into_iter()
-                                        .flatten()
-                                        .filter_map(|x| x.as_str().map(String::from))
-                                        .collect();
-                                }
-                            }
-                        });
-                }
-            } else if i == 22 {
+            if i == 22 {
                 ui.checkbox(&mut self.chosen_only, "Yalnızca seçilenler");
             } else if p.button(ui, "Varsayılanları seç", false).clicked() {
                 self.selected = list
@@ -511,7 +488,7 @@ impl State {
                     if self.chosen_only && !self.selected.contains(id) {
                         continue;
                     }
-                    let title = field(item, if apps { "name" } else { "title" });
+                    let title = field(item, "title");
                     let desc = field(item, "description");
                     let cat = field(item, "category");
                     if !search.is_empty()

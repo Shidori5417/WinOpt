@@ -17,7 +17,7 @@ pub(super) struct Snapshot<'a> {
     name: String,
     model: String,
     #[serde(rename = "Type")]
-    kind: &'static str,
+    kind: String,
     connected: bool,
     link_mbps: u64,
     addresses: &'a [String],
@@ -31,18 +31,7 @@ pub(super) fn snapshot<'a>(r: &MIB_IF_ROW2, config: &'a Config) -> Option<Snapsh
     Some(Snapshot {
         name: text(&r.Alias),
         model: text(&r.Description),
-        kind: match r.Type {
-            6 => "Ethernet",
-            71 => "Wireless80211",
-            23 => "Ppp",
-            131 => "Tunnel",
-            24 => "Loopback",
-            53 => "PropVirtual",
-            144 => "Ieee1394",
-            243 => "Wwanpp",
-            244 => "Wwanpp2",
-            _ => "Other",
-        },
+        kind: legacy_type(r.Type),
         connected: r.OperStatus == 1,
         link_mbps: if r.ReceiveLinkSpeed == u64::MAX {
             0
@@ -53,6 +42,41 @@ pub(super) fn snapshot<'a>(r: &MIB_IF_ROW2, config: &'a Config) -> Option<Snapsh
         gateways: &c.gateways,
         dns: &c.dns,
     })
+}
+// NetworkInterfaceType.ToString() preserves the numeric value for unnamed Windows types.
+fn legacy_type(id: u32) -> String {
+    match id {
+        1 => "Unknown",
+        6 => "Ethernet",
+        9 => "TokenRing",
+        15 => "Fddi",
+        20 => "BasicIsdn",
+        21 => "PrimaryIsdn",
+        23 => "Ppp",
+        24 => "Loopback",
+        26 => "Ethernet3Megabit",
+        28 => "Slip",
+        37 => "Atm",
+        48 => "GenericModem",
+        62 => "FastEthernetT",
+        63 => "Isdn",
+        69 => "FastEthernetFx",
+        71 => "Wireless80211",
+        94 => "AsymmetricDsl",
+        95 => "RateAdaptDsl",
+        96 => "SymmetricDsl",
+        97 => "VeryHighSpeedDsl",
+        114 => "IPOverAtm",
+        117 => "GigabitEthernet",
+        131 => "Tunnel",
+        143 => "MultiRateSymmetricDsl",
+        144 => "HighPerformanceSerialBus",
+        237 => "Wman",
+        243 => "Wwanpp",
+        244 => "Wwanpp2",
+        _ => return id.to_string(),
+    }
+    .into()
 }
 impl Snapshot<'_> {
     pub(super) fn print(&self) {
@@ -218,6 +242,13 @@ mod tests {
                 port: 53
             }]
         );
+    }
+    #[test]
+    fn legacy_adapter_types_preserve_unnamed_virtual_interfaces() {
+        assert_eq!(legacy_type(53), "53");
+        assert_eq!(legacy_type(144), "HighPerformanceSerialBus");
+        assert_eq!(legacy_type(1), "Unknown");
+        assert_eq!(legacy_type(6543), "6543");
     }
     #[test]
     fn legacy_snapshot_arrays() {

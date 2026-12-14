@@ -93,6 +93,10 @@ struct Request {
 struct App {
     programs: crate::installed_view::Programs,
     transfer: crate::transfer_view::Transfer,
+    upgrades: crate::upgrade_view::Updates,
+    apps: crate::app_view::Apps,
+    debloat: crate::debloat_view::Debloat,
+    launch: [crate::startup_view::Launch; 2],
     security: crate::security_view::SecurityView,
     power: crate::power_view::PowerView,
     tools: crate::maintenance_view::Tools,
@@ -162,7 +166,7 @@ fn dns_suggestion<'a>(report: &str, network: &'a Value) -> Option<&'a str> {
         .find(|row| row["id"] == id && row["exclusiveGroup"] == "dns")?["id"]
         .as_str()
 }
-fn preview(args: &[String]) -> Option<Vec<String>> {
+pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
     let mut a = args.to_vec();
     let t = args.first()?.as_str();
     match t {
@@ -180,7 +184,7 @@ fn preview(args: &[String]) -> Option<Vec<String>> {
         {
             let k = a.iter().position(|s| s == "--yes")?;
             a[k] = "--dry-run".into();
-            if matches!(t, "storage" | "apply") {
+            if matches!(t, "storage" | "apply" | "startup" | "services" | "debloat") {
                 a.extend(["--snapshot".into(), "new".into()]);
             }
         }
@@ -194,7 +198,8 @@ fn preview(args: &[String]) -> Option<Vec<String>> {
                 "remove-installed" | "install" | "uninstall" | "upgrade" | "import"
             ) =>
         {
-            *a.last_mut()? = "--dry-run".into();
+            let index = a.iter().position(|arg| arg == "--yes")?;
+            a[index] = "--dry-run".into();
             if a[1] != "remove-installed" {
                 a.extend(["--snapshot".into(), "new".into()]);
             }
@@ -226,6 +231,10 @@ impl App {
             backups: Default::default(),
             programs: Default::default(),
             transfer: Default::default(),
+            upgrades: Default::default(),
+            apps: Default::default(),
+            debloat: Default::default(),
+            launch: Default::default(),
             security: Default::default(),
             power: Default::default(),
             tools: Default::default(),
@@ -280,7 +289,7 @@ impl App {
         self.notice = "Arayüz tercihleri diske kaydedilemedi.".into();
     }
     fn change(&mut self, i: usize) {
-        if matches!(self.page, 19 | 20 | 23 | 24 | 28)
+        if (matches!(self.page, 10..=14 | 19 | 20 | 21 | 23 | 24 | 28 | 31) || self.after.is_some())
             && i != self.page
             && self
                 .task
@@ -289,6 +298,7 @@ impl App {
         {
             // Dropping a read-only Job cancels its worker and disconnects late results.
             self.task = None;
+            self.after = None;
         }
         if i == 28 {
             self.health.refresh = !self.task.as_ref().is_some_and(|(page, _)| *page == 28);
@@ -297,6 +307,18 @@ impl App {
         self.journals.refresh = i == 24;
         self.backups.refresh = i == 23;
         self.programs.refresh = i == 31;
+        self.apps.refresh = i == 10;
+        if i == 12 {
+            self.debloat.enter();
+        } else if self.page == 12
+            && let Some((12, job)) = &self.task
+            && job.queue()
+        {
+            job.stop();
+        }
+        if matches!(i, 13 | 14) {
+            self.launch[i - 13].refresh = true;
+        }
         self.security.refresh = i == 21;
         self.power.refresh = i == 20;
         self.tools.refresh = i == 30;
@@ -495,6 +517,18 @@ impl App {
                 ctx.request_repaint()
             } else if i == 28 {
                 self.health.receive(r)
+            } else if i == 10 {
+                self.apps.receive(&job.args, job.write, r);
+                ctx.request_repaint();
+            } else if i == 12 {
+                self.debloat.receive(&job.args, job.write, r);
+                ctx.request_repaint();
+            } else if matches!(i, 13 | 14) {
+                self.launch[i - 13].receive(&job.args, job.write, r);
+                ctx.request_repaint();
+            } else if i == 11 {
+                self.upgrades.receive(&job.args, job.write, r);
+                ctx.request_repaint();
             } else if i == 32 {
                 self.transfer.receive(&job.args, r);
                 ctx.request_repaint()
@@ -783,7 +817,20 @@ impl App {
                     PAGES[*i].name,
                     j.start.elapsed().as_secs()
                 ));
-                if j.write {
+                if j.queue() {
+                    if let Some(n) = j.progress() {
+                        ui.add(
+                            ProgressBar::new(n as f32 / 100.)
+                                .desired_width(80.)
+                                .show_percentage(),
+                        );
+                    }
+                    if j.stopping() {
+                        ui.label("Geçerli paket bekleniyor…");
+                    } else if ui.button("Kuyruğu durdur").clicked() {
+                        j.stop();
+                    }
+                } else if j.write {
                     ui.label("İşlem bitene kadar bekleyin.");
                 } else if ui.button("Durdur").clicked() {
                     j.stop();
@@ -917,6 +964,91 @@ impl App {
     fn page(&mut self, ui: &mut Ui, p: Palette) {
         let i = self.page;
         let page = &PAGES[i];
+        if i == 10 {
+            if let Some(args) = self
+                .apps
+                .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                if let Some(dry) = preview(&args) {
+                    self.after = Some(Request {
+                        page: i,
+                        label: if args[1] == "install" {
+                            "Yüklemeyi incele"
+                        } else {
+                            "Kaldırmayı incele"
+                        }
+                        .into(),
+                        args,
+                        preview: None,
+                    });
+                    self.start(ui.ctx(), i, dry, false);
+                } else {
+                    self.start(ui.ctx(), i, args, false);
+                }
+            }
+            return;
+        }
+        if i == 12 {
+            if let Some(args) =
+                self.debloat
+                    .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                if let Some(dry) = preview(&args) {
+                    self.after = Some(Request {
+                        page: i,
+                        label: "Seçilen uygulamaları kaldır".into(),
+                        args,
+                        preview: None,
+                    });
+                    self.start(ui.ctx(), i, dry, false);
+                } else {
+                    self.start(ui.ctx(), i, args, false);
+                }
+            }
+            return;
+        }
+        if matches!(i, 13 | 14) {
+            if let Some(args) = self.launch[i - 13].draw(
+                ui,
+                p,
+                self.task.is_some() || self.pending.is_some(),
+                i == 14,
+            ) {
+                if let Some(dry) = preview(&args) {
+                    self.after = Some(Request {
+                        page: i,
+                        label: "Başlangıç türünü değiştir".into(),
+                        args,
+                        preview: None,
+                    });
+                    self.start(ui.ctx(), i, dry, false);
+                } else {
+                    self.start(ui.ctx(), i, args, false);
+                }
+            }
+            self.links(ui, i);
+            return;
+        }
+        if i == 11 {
+            if let Some(args) =
+                self.upgrades
+                    .draw(ui, p, self.task.is_some() || self.pending.is_some())
+            {
+                if let Some(dry) = preview(&args) {
+                    self.after = Some(Request {
+                        page: i,
+                        label: "Seçilen paketleri güncelle".into(),
+                        args,
+                        preview: None,
+                    });
+                    self.start(ui.ctx(), i, dry, false);
+                } else {
+                    self.start(ui.ctx(), i, args, false);
+                }
+            }
+            self.links(ui, i);
+            return;
+        }
         if i == 32 {
             use crate::transfer_view::Action;
             match self
@@ -1614,6 +1746,31 @@ mod tests {
         );
     }
     #[test]
+    fn upgrade_scans_do_not_start_confirmation() {
+        for command in [
+            "apps upgrade --json",
+            "apps history",
+            "apps upgrade --json --include-unknown",
+        ] {
+            assert!(preview(&crate::pages::arguments(command, "").unwrap()).is_none());
+        }
+        let args =
+            crate::pages::arguments("apps upgrade winget:Test.App --include-unknown --yes", "")
+                .unwrap();
+        assert_eq!(
+            preview(&args).unwrap(),
+            [
+                "apps",
+                "upgrade",
+                "winget:Test.App",
+                "--include-unknown",
+                "--dry-run",
+                "--snapshot",
+                "new"
+            ]
+        );
+    }
+    #[test]
     fn exact_preview() {
         let a = crate::pages::arguments("apply --catalog gaming --only @ --yes", "a,b").unwrap();
         assert_eq!(
@@ -1632,7 +1789,7 @@ mod tests {
     }
     #[test]
     fn catalogs_load() {
-        for i in [2, 3, 4, 5, 6, 7, 10] {
+        for i in [2, 3, 4, 5, 6, 7] {
             assert!(catalog(i).is_some());
         }
     }
@@ -1646,7 +1803,7 @@ mod tests {
                 let args = crate::pages::arguments(t, "sample").unwrap();
                 if let Some(dry) = preview(&args) {
                     assert!(!dry.iter().any(|v| v == "--yes"));
-                    if i == 16 {
+                    if matches!(i, 12..=14 | 16) {
                         assert!(dry.ends_with(&["--snapshot".into(), "new".into()]));
                     }
                 }

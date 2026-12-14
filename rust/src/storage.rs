@@ -22,27 +22,16 @@ const EXCLUDED: u32 = FILE_ATTRIBUTE_REPARSE_POINT
     | FILE_ATTRIBUTE_OFFLINE
     | FILE_ATTRIBUTE_ENCRYPTED;
 
-pub(crate) fn size(bytes: u64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut n = bytes as f64;
-    for unit in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
-        n /= 1024.;
-        if n < 1024. {
-            return format!("{n:.1} {unit}").replace('.', ",");
-        }
-    }
-    unreachable!()
-}
-
+pub(crate) use crate::cleanup_report::size;
+use crate::cleanup_report::{Volume,Report,Candidate};
 fn fixed(root: &Path) -> bool {
     let drive: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: drive is NUL-terminated and remains live throughout the call.
     unsafe { GetDriveTypeW(drive.as_ptr()) == 3 } // DRIVE_FIXED
 }
 
-fn volumes() {
+fn volumes()->Vec<Volume> {
+ let mut drives=Vec::new();
     // SAFETY: GetLogicalDrives takes no arguments.
     let mask = unsafe { GetLogicalDrives() };
     for n in 0..26 {
@@ -62,14 +51,10 @@ fn volumes() {
         } != 0
             && total != 0
         {
-            let pct = total.saturating_sub(free) as f64 * 100. / total as f64;
-            println!(
-                "{root}   %{pct:.0} dolu   •   {} boş / {}",
-                size(free),
-                size(total)
-            );
+            drives.push(Volume{root,total,free});
         }
     }
+    drives
 }
 
 #[derive(Deserialize, Serialize)]
@@ -217,6 +202,32 @@ fn checked_open(path: &Path, expected: &Metadata, access: Access) -> Option<(Fil
     Some((file, id))
 }
 
+const BROWSERS:&[(&str,&str,bool,&str)]= &[
+ ("Chrome",r"Google\Chrome\User Data",true,"chrome.exe"),
+ ("Edge",r"Microsoft\Edge\User Data",true,"msedge.exe"),
+ ("Brave",r"BraveSoftware\Brave-Browser\User Data",true,"brave.exe"),
+ ("Firefox",r"Mozilla\Firefox\Profiles",false,"firefox.exe"),
+ ("Zen",r"zen\Profiles",false,"zen.exe"),
+];
+fn cache_owner(local:&Path,path:&Path)->Option<&'static str>{
+ for &(_,dir,chromium,exe) in BROWSERS{
+ let Ok(relative)=path.strip_prefix(local.join(dir))else{continue};
+ let mut parts=relative.iter();
+ let profile=parts.next()?.to_str()?;
+ let first=parts.next()?.to_str()?;
+ let second=parts.next()?.to_str()?;
+ let file=parts.next()?.to_str()?;
+ let valid=if chromium{chromium_profile(profile)&&first=="Cache"&&second=="Cache_Data"}else{!matches!(profile,"."|"..")&&first=="cache2"&&second=="entries"};
+ if valid&&parts.next().is_none()&&cache_file(file,chromium){return Some(exe);}
+ }
+ None
+}
+fn active_browsers()->BTreeSet<&'static str>{
+ let processes=crate::games::play::processes();
+ BROWSERS.iter().filter_map(|&(_,_,_,exe)|{
+ processes.as_ref().map_or(true,|list|list.iter().any(|(_,name)|name.eq_ignore_ascii_case(exe))).then_some(exe)
+ }).collect()
+}
 fn chromium_profile(name: &str) -> bool {
     name == "Default"
         || name
@@ -353,6 +364,7 @@ fn cleanup_id(f: &Item) -> String {
 struct CleanupSelection<'a> {
     only: Option<BTreeSet<&'a str>>,
     snapshot: Option<&'a str>,
+    json:bool,
 }
 fn cleanup_digest(mut ids: Vec<String>) -> String {
     ids.sort_unstable();
@@ -386,13 +398,7 @@ fn cleanup(
         groups.push((name.to_owned(), scan));
     }
     if browsers {
-        for (name, dir, chromium) in [
-            ("Chrome", r"Google\Chrome\User Data", true),
-            ("Edge", r"Microsoft\Edge\User Data", true),
-            ("Brave", r"BraveSoftware\Brave-Browser\User Data", true),
-            ("Firefox", r"Mozilla\Firefox\Profiles", false),
-            ("Zen", r"zen\Profiles", false),
-        ] {
+        for &(name,dir,chromium,_) in BROWSERS {
             let root = local.join(dir);
             if !safe_dir(&root) {
                 continue;
@@ -426,6 +432,20 @@ fn cleanup(
             );
         }
     }
+    let active=if browsers {active_browsers()}else{BTreeSet::new()};
+    if selection.json {
+        let mut report=Report{volumes:volumes(),active:active.iter().map(|s|s.to_string()).collect(),..Default::default()};
+        for (name,scan) in groups{
+            report.skipped+=scan.skipped;
+            for f in scan.files{
+                let enabled=allowed_target(local,&f.path)||cache_owner(local,&f.path).is_some_and(|exe|!active.contains(exe));
+                report.files.push(Candidate{id:cleanup_id(&f),group:name.clone(),path:f.path.to_string_lossy().into_owned(),bytes:f.meta.len(),modified:DateTime::<Local>::from(f.meta.modified().map_err(|e|e.to_string())?).timestamp(),enabled});
+            }
+        }
+        report.files.sort_unstable_by_key(|f|Reverse(f.bytes));
+        println!("{}",serde_json::to_string(&report).map_err(|e|e.to_string())?);
+        return Ok(());
+    }
     if selection.snapshot.is_some() {
         let digest = cleanup_digest(
             groups
@@ -443,6 +463,7 @@ fn cleanup(
             println!("Önizleme özeti • {digest}");
         }
     }
+    let mut shown=0;
     let (mut count, mut total, mut skipped) = (0, 0u64, 0);
     for (name, scan) in &groups {
         skipped += scan.skipped;
@@ -453,7 +474,9 @@ fn cleanup(
         total += bytes;
         count += scan.files.len();
         println!("{name} • {} dosya • {}", scan.files.len(), size(bytes));
-        if details {
+        if selection.snapshot.is_some() && !apply{
+            for f in scan.files.iter().take(100-shown){println!("  {} • {}",f.path.display(),size(f.meta.len()));shown+=1;}
+        }else if details {
             for f in &scan.files {
                 if allowed_target(local, &f.path) {
                     println!(
@@ -477,6 +500,8 @@ fn cleanup(
         size(total)
     );
     if !apply {
+        if selection.snapshot.is_some() && count>shown {println!("{} dosya daha. Tam listeyi seçim ekranında inceleyin.",count-shown);}
+        if browsers && selection.snapshot.is_some(){println!("Açık tarayıcıların önbellekleri atlanır.");}
         println!("Salt okunur tarama");
         return Ok(());
     }
@@ -497,7 +522,7 @@ fn cleanup(
             result.groups.push(group);
         }
         for item in scan.files {
-            if delete_candidate(local, &item, cutoff).is_some() {
+            if delete_candidate(local, &item, cutoff,browsers.then_some(&active)).is_some() {
                 result.deleted += 1;
                 result.bytes += item.meta.len();
             } else {
@@ -695,9 +720,12 @@ fn allowed_target(local: &Path, path: &Path) -> bool {
     }
 }
 
-fn delete_candidate(local: &Path, item: &Item, cutoff: SystemTime) -> Option<()> {
-    if !allowed_target(local, &item.path)
-        || !safe_dir(item.path.parent()?)
+fn delete_candidate(local: &Path, item: &Item, cutoff: SystemTime, browsers:Option<&BTreeSet<&str>>) -> Option<()> {
+    if !allowed_target(local,&item.path) {
+        let exe=cache_owner(local,&item.path)?;
+        if browsers?.contains(exe){return None;}
+    }
+    if !safe_dir(item.path.parent()?)
         || item.meta.created().ok()? >= cutoff
         || item.meta.modified().ok()? >= cutoff
     {
@@ -922,6 +950,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if matches!(args,[s]if s=="--history") {
         return history(&local_data()?);
     }
+    let mut json=false;
+    let mut input=String::new();
+    if args.windows(2).any(|pair|pair==["--only","-"]){
+        std::io::stdin().take(16*1024*1024+1).read_to_string(&mut input).map_err(|e|e.to_string())?;
+        if input.len()>16*1024*1024{return Err("Seçim çok büyük. Daha dar filtre seçin.".into());}
+    }
     let (mut clean, mut yes, mut preview, mut details, mut browsers) =
         (false, false, false, false, false);
     let (mut days, mut selected) = (None, None);
@@ -930,6 +964,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
+            "--json" if !json=>json=true,
             "--clean" if !clean => clean = true,
             "--snapshot" if snapshot.is_none() => {
                 snapshot = Some(it.next().ok_or("Önizleme özeti gerekli.")?.as_str())
@@ -947,10 +982,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 })
             }
             "--only" if only.is_none() => {
-                let ids: BTreeSet<_> = it
-                    .next()
-                    .ok_or("Dosya kimliği gerekli.")?
-                    .split(',')
+                let value=it.next().ok_or("Dosya kimliği gerekli.")?;
+                let ids:BTreeSet<_>=if value=="-"{input.trim()}else{value.as_str()}.split(',')
                     .collect();
                 if ids
                     .iter()
@@ -980,11 +1013,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         return Err("Önizleme özeti geçersiz.".into());
     }
-    if clean != (yes || preview) || (yes && preview) || (clean && browsers) {
-        return Err("Temizlik için --clean ile --dry-run veya --yes gerekli. Tarayıcılar yalnızca taranabilir.".into());
+    if clean != (yes || preview) || (yes && preview) || (json && (clean||details||only.is_some())) {
+        return Err("Temizlik için --clean ile --dry-run veya --yes gerekli. --json yalnızca tarama içindir.".into());
     }
+    if clean && browsers && (only.is_none() || snapshot.is_none()) {
+        return Err("Tarayıcı önbelleği için dosya seçimi ve doğrulanmış önizleme gerekli.".into());
+    }
+    if yes && !input.is_empty() && snapshot.is_none(){return Err("Seçim için önizleme özeti gerekli.".into());}
     let root = local_data()?;
-    volumes();
+    if !json{
+        for Volume{root,total,free} in volumes(){
+            let pct = total.saturating_sub(free) as f64 * 100. / total as f64;
+            println!("{root}   %{pct:.0} dolu   •   {} boş / {}",size(free),size(total));
+        }
+    }
     cleanup(
         &root,
         browsers,
@@ -992,7 +1034,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         yes,
         days.unwrap_or(14),
         selected.as_deref().unwrap_or(&["temp", "dumps", "directx"]),
-        CleanupSelection { only, snapshot },
+        CleanupSelection { only, snapshot,json },
     )
 }
 

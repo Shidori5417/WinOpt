@@ -1,352 +1,12 @@
 //! Current-user AppX inventory, explicit profile selection and verified removal.
+use crate::debloat_report::*;
 use crate::storage::{local_data, new_log, save_log};
 use chrono::{DateTime, FixedOffset, Local};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs};
 
-const APPS: &[(&str, &str, &str, &str, &str)] = &[
-    (
-        "Microsoft.WindowsCamera",
-        "Kamera",
-        "Medya",
-        "Windows Kamera ile fotoğraf ve video çekemezsiniz.",
-        "Microsoft.WindowsCamera_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Windows.Photos",
-        "Fotoğraflar",
-        "Medya",
-        "Resimleri açmak ve düzenlemek için başka bir uygulama gerekebilir.",
-        "Microsoft.Windows.Photos_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Paint",
-        "Paint",
-        "Medya",
-        "Kaydedilmemiş çizimleri önce kaydedin.",
-        "Microsoft.Paint_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.ScreenSketch",
-        "Ekran Alıntısı Aracı",
-        "Araçlar",
-        "Win+Shift+S ve ekran kaydı etkilenebilir.",
-        "Microsoft.ScreenSketch_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.WindowsCalculator",
-        "Hesap Makinesi",
-        "Araçlar",
-        "Hesap geçmişi ve birim dönüştürücü kaldırılır.",
-        "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.WindowsNotepad",
-        "Not Defteri",
-        "Araçlar",
-        "Kaydedilmemiş sekmeler kaybolabilir. Dosyaları önce kaydedin.",
-        "Microsoft.WindowsNotepad_8wekyb3d8bbwe",
-    ),
-    (
-        "MicrosoftCorporationII.QuickAssist",
-        "Hızlı Yardım",
-        "Araçlar",
-        "Bu uygulamayla uzaktan yardım alıp veremezsiniz.",
-        "MicrosoftCorporationII.QuickAssist_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Copilot",
-        "Microsoft Copilot",
-        "Üretkenlik",
-        "Bağımsız Copilot uygulaması kaldırılır. Diğer uygulamalardaki özellikler kalabilir.",
-        "Microsoft.Copilot_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Whiteboard",
-        "Microsoft Whiteboard",
-        "Üretkenlik",
-        "Yerel çizimleri ve panoları önce eşitleyin.",
-        "Microsoft.Whiteboard_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Office.OneNote",
-        "OneNote for Windows 10",
-        "Üretkenlik",
-        "Eşitlenmemiş notlar kaybolabilir. Önce yedek alın.",
-        "Microsoft.Office.OneNote_8wekyb3d8bbwe",
-    ),
-    (
-        "MSTeams",
-        "Microsoft Teams",
-        "İletişim",
-        "Masaüstü toplantıları ve iş veya okul bildirimleri etkilenir.",
-        "MSTeams_8wekyb3d8bbwe",
-    ),
-    (
-        "MicrosoftTeams",
-        "Teams (eski kişisel sürüm)",
-        "İletişim",
-        "Kişisel sohbetlere bu uygulamadan erişemezsiniz.",
-        "MicrosoftTeams_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.People",
-        "Kişiler",
-        "İletişim",
-        "Eşitlenmemiş kişileri önce dışarı aktarın.",
-        "Microsoft.People_8wekyb3d8bbwe",
-    ),
-    (
-        "microsoft.windowscommunicationsapps",
-        "Posta ve Takvim",
-        "İletişim",
-        "Yerel posta ve takvim verilerini önce dışarı aktarın.",
-        "microsoft.windowscommunicationsapps_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.MSPaint",
-        "Paint 3D",
-        "Medya",
-        "Yerel projeler kaybolabilir. Yeniden kurulum mümkün olmayabilir.",
-        "Microsoft.MSPaint_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.3DBuilder",
-        "3D Builder",
-        "Medya",
-        "3B modelleri düzenlemek için başka bir araç gerekebilir.",
-        "Microsoft.3DBuilder_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.BingNews",
-        "Microsoft Haberler",
-        "Haber ve içerik",
-        "Haber uygulaması ve bildirimleri kaldırılır.",
-        "Microsoft.BingNews_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.BingWeather",
-        "Hava Durumu",
-        "Haber ve içerik",
-        "Uygulamadaki konumlar ve tahminler etkilenebilir.",
-        "Microsoft.BingWeather_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.MicrosoftSolitaireCollection",
-        "Solitaire & Casual Games",
-        "Oyun",
-        "Eşitlenmemiş oyun ilerlemesi kaybolabilir.",
-        "Microsoft.MicrosoftSolitaireCollection_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.GamingApp",
-        "Xbox",
-        "Oyun",
-        "Game Pass kitaplığı ve oyun kurulumları için Xbox uygulaması gerekebilir.",
-        "Microsoft.GamingApp_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.XboxGamingOverlay",
-        "Xbox Game Bar",
-        "Oyun",
-        "Win+G, oyun içi araçlar ve ekran kaydı etkilenir.",
-        "Microsoft.XboxGamingOverlay_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.XboxApp",
-        "Xbox Konsol Yardımcısı",
-        "Oyun",
-        "Eski Xbox konsol bağlantı özellikleri kaldırılır.",
-        "Microsoft.XboxApp_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.YourPhone",
-        "Telefon Bağlantısı",
-        "İletişim",
-        "Telefondan gelen arama, mesaj ve bildirimlere bilgisayardan erişim etkilenir.",
-        "Microsoft.YourPhone_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.SkypeApp",
-        "Skype",
-        "İletişim",
-        "Yerel görüşme verileri kaybolabilir.",
-        "Microsoft.SkypeApp_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.OutlookForWindows",
-        "Yeni Outlook",
-        "İletişim",
-        "Posta ve takvim erişimi etkilenir. Önce taslaklarınızı eşitleyin.",
-        "Microsoft.OutlookForWindows_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.MicrosoftOfficeHub",
-        "Microsoft 365 merkezi",
-        "Üretkenlik",
-        "Microsoft 365 başlangıç uygulaması kaldırılır.",
-        "Microsoft.MicrosoftOfficeHub_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.MicrosoftStickyNotes",
-        "Yapışkan Notlar",
-        "Üretkenlik",
-        "Eşitlenmemiş notlar silinebilir. Önce yedekleyin.",
-        "Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Todos",
-        "Microsoft To Do",
-        "Üretkenlik",
-        "Eşitlenmemiş görevler kaybolabilir.",
-        "Microsoft.Todos_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.PowerAutomateDesktop",
-        "Power Automate",
-        "Üretkenlik",
-        "Masaüstü otomasyonları çalışmayabilir.",
-        "Microsoft.PowerAutomateDesktop_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.WindowsAlarms",
-        "Saat",
-        "Araçlar",
-        "Alarmlar, zamanlayıcılar ve odak oturumları etkilenir.",
-        "Microsoft.WindowsAlarms_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.WindowsMaps",
-        "Haritalar",
-        "Araçlar",
-        "Çevrimdışı harita erişimi etkilenebilir.",
-        "Microsoft.WindowsMaps_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.GetHelp",
-        "Yardım Al",
-        "Araçlar",
-        "Bazı Windows sorun giderme bağlantıları çalışmayabilir.",
-        "Microsoft.GetHelp_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Getstarted",
-        "İpuçları",
-        "Araçlar",
-        "Windows kullanım ipuçları kaldırılır.",
-        "Microsoft.Getstarted_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.WindowsFeedbackHub",
-        "Geri Bildirim Merkezi",
-        "Araçlar",
-        "Windows geri bildirim ve hata raporlama uygulaması kaldırılır.",
-        "Microsoft.WindowsFeedbackHub_8wekyb3d8bbwe",
-    ),
-    (
-        "Clipchamp.Clipchamp",
-        "Clipchamp",
-        "Medya",
-        "Yerel video projelerini ve medya dosyalarını önce yedekleyin.",
-        "Clipchamp.Clipchamp_yxz26nhyzhsrt",
-    ),
-    (
-        "Microsoft.ZuneMusic",
-        "Medya Oynatıcı",
-        "Medya",
-        "Ses ve video dosyaları için başka bir oynatıcı gerekebilir.",
-        "Microsoft.ZuneMusic_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.ZuneVideo",
-        "Filmler ve TV",
-        "Medya",
-        "Satın alınan içeriklere uygulama üzerinden erişim etkilenir.",
-        "Microsoft.ZuneVideo_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.WindowsSoundRecorder",
-        "Ses Kaydedici",
-        "Medya",
-        "Yerel kayıtlarınızı önce yedekleyin.",
-        "Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.MixedReality.Portal",
-        "Karma Gerçeklik Portalı",
-        "Medya",
-        "Uyumlu başlıklar için gereken portal kaldırılır.",
-        "Microsoft.MixedReality.Portal_8wekyb3d8bbwe",
-    ),
-    (
-        "Microsoft.Microsoft3DViewer",
-        "3B Görüntüleyici",
-        "Medya",
-        "3B dosyaları açmak için başka bir uygulama gerekebilir.",
-        "Microsoft.Microsoft3DViewer_8wekyb3d8bbwe",
-    ),
-];
-struct Profile {
-    id: &'static str,
-    title: &'static str,
-    description: &'static str,
-    names: &'static [&'static str],
-}
-const PROFILES: &[Profile] = &[
-    Profile {
-        id: "light",
-        title: "Haber ve öneriler",
-        description: "Haberler, hava durumu, ipuçları ve geri bildirim araçları.",
-        names: &[
-            "Microsoft.BingNews",
-            "Microsoft.BingWeather",
-            "Microsoft.Getstarted",
-            "Microsoft.WindowsFeedbackHub",
-        ],
-    },
-    Profile {
-        id: "gaming",
-        title: "Oyuncu",
-        description: "Xbox ve Game Bar korunur. Haber, öneri ve telefon bağlantısı uygulamaları seçilir.",
-        names: &[
-            "Microsoft.BingNews",
-            "Microsoft.BingWeather",
-            "Microsoft.Getstarted",
-            "Microsoft.YourPhone",
-            "Microsoft.MicrosoftSolitaireCollection",
-            "Microsoft.Copilot",
-        ],
-    },
-    Profile {
-        id: "office",
-        title: "Ofis",
-        description: "Oyun uygulamaları seçilir. Xbox kitaplığı ve Game Bar kaydı etkilenebilir.",
-        names: &[
-            "Microsoft.GamingApp",
-            "Microsoft.XboxGamingOverlay",
-            "Microsoft.XboxApp",
-            "Microsoft.MicrosoftSolitaireCollection",
-        ],
-    },
-    Profile {
-        id: "media",
-        title: "Alternatif medya oynatıcı",
-        description: "Windows oynatıcılarını seçer. Satın alınmış içeriklere erişimi kontrol edin.",
-        names: &["Microsoft.ZuneMusic", "Microsoft.ZuneVideo"],
-    },
-    Profile {
-        id: "legacy",
-        title: "Eski 3B araçları",
-        description: "3B görüntüleme ve karma gerçeklik araçlarını seçer. Yeniden kurulum sınırlı olabilir.",
-        names: &[
-            "Microsoft.MixedReality.Portal",
-            "Microsoft.Microsoft3DViewer",
-            "Microsoft.3DBuilder",
-        ],
-    },
-];
-
-#[derive(Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Deserialize, Serialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "PascalCase")]
 pub(crate) struct Entry {
     pub(crate) family: String,
@@ -358,19 +18,6 @@ pub(crate) struct Entry {
 #[path = "packages.rs"]
 mod packages;
 pub(crate) use packages::{Labels, scan, scan_labels};
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "PascalCase")]
-struct Record {
-    id: String,
-    time: String,
-    title: String,
-    family: String,
-    version: String,
-    profile: String,
-    status: String,
-    error: Option<String>,
-}
 
 fn record(s: &str) -> Option<(DateTime<FixedOffset>, Record)> {
     let r: Record = serde_json::from_str(s.trim_start_matches('\u{feff}')).ok()?;
@@ -388,7 +35,7 @@ fn record(s: &str) -> Option<(DateTime<FixedOffset>, Record)> {
     Some((time, r))
 }
 
-fn history() -> Result<(), String> {
+fn history(json: bool) -> Result<(), String> {
     let dir = local_data()?.join(r"WinOpt\DebloatHistory");
     let mut rows = Vec::new();
     let mut skipped = 0;
@@ -417,6 +64,12 @@ fn history() -> Result<(), String> {
         }
     }
     rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+    if json {
+        return report(&History {
+            records: rows.into_iter().map(|(_, r)| r).collect(),
+            skipped,
+        });
+    }
     let count = rows.len();
     for (time, r) in rows {
         println!(
@@ -496,7 +149,90 @@ fn remove(entry: &Entry, profile: &str) -> Result<(), String> {
     result
 }
 
+fn removal_digest(selection: &[String], targets: &[&Entry]) -> Result<String, String> {
+    let plan = serde_json::to_vec(&("debloat", selection, targets)).map_err(|e| e.to_string())?;
+    Ok(format!("{:X}", Sha256::digest(plan)))
+}
+
+fn report(value: &impl Serialize) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string(value).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+fn process_queue(
+    targets: &[&Entry],
+    controlled: bool,
+    stop: &std::sync::atomic::AtomicBool,
+    mut perform: impl FnMut(&Entry) -> Result<(), String>,
+) -> Result<(), String> {
+    let total = targets.len();
+    let mut completed = 0;
+    let mut errors = Vec::new();
+    for (i, entry) in targets.iter().copied().enumerate() {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
+        if controlled {
+            eprintln!("WINOPT_STEP {i} {total}");
+        }
+        match perform(entry) {
+            Ok(()) => {
+                completed += 1;
+                if !controlled {
+                    println!("Kaldırıldı • {}", entry.family);
+                }
+            }
+            Err(e) if controlled => errors.push(format!("{} • {e}", entry.family)),
+            Err(e) => return Err(e),
+        }
+    }
+    let skipped = total - completed - errors.len();
+    println!(
+        "{completed} kaldırıldı • {} hata • {skipped} atlandı",
+        errors.len()
+    );
+    if errors.is_empty() && skipped == 0 {
+        Ok(())
+    } else {
+        Err(if errors.is_empty() {
+            "Kuyruk durduruldu.".into()
+        } else {
+            errors.join("\n")
+        })
+    }
+}
 pub fn run(args: &[String]) -> Result<(), String> {
+    let (args, snapshot) = match args {
+        [selection @ .., flag, key]
+            if flag == "--snapshot"
+                && matches!(selection.len(), 4 | 6)
+                && selection[2] == "--remove" =>
+        {
+            (selection, Some(key.as_str()))
+        }
+        _ => (args, None),
+    };
+    let (args, source) = match args {
+        [cmd, _, op, mode, flag, id]
+            if cmd == "--only"
+                && op == "--remove"
+                && matches!(mode.as_str(), "--dry-run" | "--yes")
+                && flag == "--source" =>
+        {
+            (
+                &args[..4],
+                Some(
+                    PROFILES
+                        .iter()
+                        .find(|p| p.id == id)
+                        .ok_or("Geçersiz profil.")?,
+                ),
+            )
+        }
+        _ => (args, None),
+    };
     let (args, apply, removal) = match args {
         [cmd, _, op, mode]
             if matches!(cmd.as_str(), "--profile" | "--only")
@@ -514,7 +250,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
             for p in PROFILES {println!("{} • {} • {}",p.id,p.title,p.description);}
             return Ok(());
         }
-        [cmd] if cmd=="--history"=>return history(),
+        [cmd] if cmd=="--history"=>return history(false),
+        [cmd,json] if cmd=="--history" && json=="--json"=>return history(true),
+        [cmd] if cmd=="--json"=>{
+            let entries=scan()?;
+            return report(&APPS.iter().filter_map(|&(name,_,_,_,family)|{
+                let (entry,removable)=match_family(&entries,family);
+                entry.map(|e|Package{name:name.into(),version:e.version.clone(),removable})
+            }).collect::<Vec<_>>());
+        }
         [cmd,id] if cmd=="--profile"=>profile=Some(PROFILES.iter().find(|p|p.id.eq_ignore_ascii_case(id)).ok_or("Profil bulunamadı. winopt debloat --profiles ile listeleyin.")?),
         [cmd,names] if cmd=="--only"=>{
             only.extend(names.split(',').map(|s|s.trim().to_ascii_lowercase()));
@@ -552,11 +296,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
             rows.push((!removable, group, title, name, status, effect));
         }
     }
+    if let Some(expected) = snapshot {
+        let mut selection = args.to_vec();
+        if let Some(p) = source {
+            selection.push(p.id.into());
+        }
+        let digest = removal_digest(&selection, &targets)?;
+        if expected == "new" && !apply {
+            println!("Önizleme özeti • {digest}");
+        } else if !digest.eq_ignore_ascii_case(expected) {
+            return Err("Paket seçimi veya sürümü değişti. Yeniden önizleyin.".into());
+        }
+    }
     if let Some(p) = profile {
         println!("{} • {} eşleşme", p.title, rows.len());
     }
     rows.sort();
-    if !apply {
+    if apply {
+        let controlled = std::env::var_os("WINOPT_QUEUE_PIPE").is_some();
+        let stop = crate::apps::queue_stop(controlled);
+        let title = profile.or(source).map_or("Elle seçim", |p| p.title);
+        return process_queue(&targets, controlled, &stop, |entry| remove(entry, title));
+    } else {
         println!("Salt okunur önizleme");
     }
     if removal {
@@ -568,18 +329,44 @@ pub fn run(args: &[String]) -> Result<(), String> {
         println!("{title} • {name} • {status}\n  {effect}");
     }
     println!("{} tanımlı uygulama • {count} kaldırılabilir.", APPS.len());
-    if apply {
-        for entry in targets {
-            remove(entry, profile.map_or("Elle seçim", |p| p.title))?;
-            println!("Kaldırıldı • {}", entry.family);
-        }
-    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn removal_binds_package_set_and_version() {
+        let selection = ["--profile".into(), "light".into()];
+        let mut app = Entry {
+            family: "A".into(),
+            full_name: "A_1".into(),
+            version: "1".into(),
+            removable: true,
+        };
+        let digest = removal_digest(&selection, &[&app]).unwrap();
+        assert_ne!(digest, removal_digest(&selection, &[]).unwrap());
+        app.version = "2".into();
+        assert_ne!(digest, removal_digest(&selection, &[&app]).unwrap());
+    }
+    #[test]
+    fn stop_only_skips_remaining_packages() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let item = Entry {
+            family: "a".into(),
+            full_name: "a_1".into(),
+            version: "1".into(),
+            removable: true,
+        };
+        let mut count = 0;
+        let result = process_queue(&[&item, &item], true, &stop, |_| {
+            count += 1;
+            stop.store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(count, 1);
+    }
     #[test]
     fn profile_members_exist() {
         assert_eq!(APPS.len(), 40);

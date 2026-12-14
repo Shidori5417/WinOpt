@@ -40,12 +40,18 @@ Kataloglarda ayar kartlarını işaretleyin. **Önizle** ile değişecek değerl
 | Arayüz | egui ve eframe ile 33 Türkçe ekran, açık ve koyu tema, arama, favoriler, sürükleyip bırakma, arka planda çalışan komutlar |
 | Ayarlar | Altı JSON kataloğu, denetim, önizleme, uygulama, geri alma, kullanıcı ayarı yedekleri ve sekiz profil |
 | Sistem | Canlı CPU, RAM ve GPU grafikleri, olay filtreleme, sistem analizi, test merkezi, pil, güvenlik, sürücü yedeği ve güncellemeleri, Windows onarımı ve kurtarma |
-| Yönetim | Toplu başlangıç ve servis tercihleri, WinGet paketleri, yüklü programlar, kaldırma önizlemesi, Debloat profilleri ve geçmiş |
+| Yönetim | Toplu başlangıç ve servis tercihleri, WinGet paketleri, yüklü programlar, kaldırma önizlemesi, Debloat kataloğu, düzenlenebilir profiller ve geçmiş |
 | Depolama | Klasör boyutları, büyük ve yinelenen dosyalar, CSV aktarımı, yaşa ve dosyaya göre temizlik, tarayıcı önbelleklerinin salt okunur taraması |
 | Ağ ve oyun | Ağ trafiği grafikleri, DNS geçmişi, bağlantı kalitesi, oyun keşfi, GPU tercihleri, oturum profilleri, PresentMon kaydı, CSV analizi ve karşılaştırma |
 | Kayıtlar | 1.0.3 biçimindeki etkin JSON kayıtları ve tamamlanmış girdiler ayrı tutulur. Geri alma öncesinde mevcut değer tekrar denetlenir. |
 
 ## Rust arayüzünde kullanım
+
+**Başlangıç** ve **Servisler** ekranlarında grup, durum ve düzenleme iznine göre filtreleyebilirsiniz. Filtre değişince seçim temizlenir. Filtredekileri seç düğmesi tüm sayfalardaki düzenlenebilir satırları işaretler. Hedef durumdaki kayıtlar atlanır. Servis başlangıç türü değiştirilirken çalışan servis durdurulmaz. `startup --json` ve `services --json` aynı envanteri döndürür. Önizleme ve onay arasında kayıt ya da hedef değişirse yeniden tarama gerekir.
+
+**Uygulamalar** ekranında hazır paketler mevcut seçime eklenir. Filtre dışında kalan seçimler sayılır. Kurulu paketler yükleme sırasında, kurulu olmayanlar kaldırma sırasında atlanır. Çakışan seçimler önizlemeyi engeller. WinGet taraması başarısızsa katalog incelenebilir ve işlemler için yenileme gerekir. **Kuyruğu durdur** çalışan paketin bitmesini bekler ve sıradakileri başlatmaz. `apps list --json` doğrulanmış kataloğu, hazır paketleri, kurulu sürümleri ve varsa tarama hatasını döndürür.
+
+**Güncellemeler** açıldığında WinGet listesini okur ve sonucu bellekte tutar. **Yenile** güncel listeyi getirir. Arama, kapsam değişikliği ve yenileme önceki seçimi temizler. **Görünenleri seç** yalnızca filtrede kalan paketleri işaretler. Sürümü bilinmeyenleri dahil etmek isteğe bağlıdır. **Kuyruğu durdur** başlamış paketi kesmeden sonraki paketleri durdurur. WinGet ve Windows geçmişleri ayrı sekmelerde okunur. Komut satırında `apps upgrade --json` paket adlarını, kimliklerini, kaynaklarını ve sürümlerini listeler.
 
 **Paket aktarımı** WinOpt ve WinGet JSON dosyalarını önizler. Önizlemede kurulu paketler ayrılır. Kurulumdan önce WinOpt dosya içeriğini, kapsamı, paket kaynaklarını ve ilgili yüklü sürümleri yeniden denetler. Bir fark varsa yeni önizleme ister. Dışa aktarım, program listesini yeni bir dosyaya kaydeder. Uygulama verilerini veya belirli sürümleri yedeklemez. Komut satırında `apps import -i liste.json --dry-run --snapshot new` ile alınan özet `apps import -i liste.json --yes --snapshot ÖZET` ile kullanılabilir.
 
@@ -69,6 +75,8 @@ Komut satırında aynı veriyi almak için `winopt-cli.exe health --json --days 
 - Canlı izleme sensörleri aynı Rust işlemi içinde arka planda okunur. Donanım, pil, sürücüler, güvenlik, yüklü güncellemeler ve disk raporları doğrudan Windows API'lerini veya WMI'ı kullanır. Güç ve TRIM sorguları Windows'un `powercfg.exe` ve `fsutil.exe` araçlarını çağırır. Erişim izni olmayan bölümler ayrı bildirilir.
 - Başlangıç ekranı kullanıcı ve makine Run anahtarlarını, 32 bit makine kayıtlarını ve iki başlangıç klasörünü tarar. Makine kayıtları ve birden çok kullanıcı girdisiyle eşleşen adlar yalnızca görüntülenir.
 - Debloat ve yüklü uygulama ekranları geçerli kullanıcının Appx paketlerini WinRT üzerinden okur. Kaldırma öncesinde paket ailesi, tam ad, sürüm ve kaldırma izni yeniden denetlenir. Windows'un kaldırma engeli listesine erişilemiyorsa kaldırma kapalı kalır. Bu sorguda kullanılan `appxalluserstore.dll` işlevi Windows sürümüne bağlıdır.
+- Debloat ekranı `debloat --json` ile kurulu katalog paketlerini, `debloat --history --json` ile mevcut geçmişi okur. Hazır profil yalnızca seçim hazırlar. Filtre dışında kalan seçimler sayılır ve önizlemeye dahil edilir. Kuyruğu durdurmak çalışan paketin tamamlanmasını bekler.
+- Komut satırında `debloat --profile light --remove --dry-run --snapshot new` ile alınan özeti aynı seçimde `--snapshot ÖZET` olarak geçebilirsiniz. Paketler veya sürümler değişmişse ilk kaldırma başlamadan işlem durur.
 - Sürücüler ekranı `drivers --json` ile aygıtları okur. Arama ve OEM filtresi seçimi sıfırlar. Yedekleme öncesinde seçilen kaydın SHA-256 özeti güncel envanterle karşılaştırılır.
 - Sürücü teklifleri Windows Update Agent üzerinden alınır. `drivers --cached --json` yalnızca önbelleği okur. `drivers --scan --json` çevrimiçi arama yapar. Kurulum tek bir güncel teklif ve açık onay gerektirir. Lisans onayı veya kullanıcı etkileşimi gereken teklifler Windows Update ekranına bırakılır.
 - Sistem sağlığı ve açılış raporu Windows olay günlüklerini doğrudan okur. Erişim hatası ile boş sonuç ayrı gösterilir. Sağlık raporu her günlükte en yeni 1.000 kaydı değerlendirir.

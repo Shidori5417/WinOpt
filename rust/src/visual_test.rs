@@ -48,6 +48,11 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     let driver = std::env::var_os("WINOPT_TEST_DRIVER").is_some();
     let journals = std::env::var_os("WINOPT_TEST_JOURNALS").is_some();
     let next = [
+        (10, compact),
+        (12, compact),
+        (13, compact),
+        (14, !compact),
+        (11, compact),
         (32, compact),
         (31, compact),
         (21, compact),
@@ -67,7 +72,15 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     ]
     .into_iter()
     .filter(|(id, _)| {
-        if std::env::var_os("WINOPT_TEST_TRANSFER").is_some() {
+        if std::env::var_os("WINOPT_TEST_APPS").is_some() {
+            *id == 10
+        } else if std::env::var_os("WINOPT_TEST_DEBLOAT").is_some() {
+            *id == 12
+        } else if std::env::var_os("WINOPT_TEST_STARTUP").is_some() {
+            matches!(*id, 13 | 14)
+        } else if std::env::var_os("WINOPT_TEST_UPGRADES").is_some() {
+            *id == 11
+        } else if std::env::var_os("WINOPT_TEST_TRANSFER").is_some() {
             *id == 32
         } else if std::env::var_os("WINOPT_TEST_PROGRAMS").is_some() {
             *id == 31
@@ -94,14 +107,22 @@ pub fn step(ctx: &Context) -> Option<(usize, bool)> {
     };
     let last =
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
-    if elapsed - last
-        > if page == 21 || page == 31 {
-            9.
-        } else if matches!(page, 0 | 9 | 28 | 19 | 20 | 23 | 24 | 30) {
-            6.
-        } else {
-            1.
-        }
+    let delay = if matches!(page, 12..=14) {
+        9.
+    } else if matches!(page, 10 | 11) {
+        16.
+    } else if page == 21 || page == 31 {
+        9.
+    } else if matches!(page, 0 | 9 | 28 | 19 | 20 | 23 | 24 | 30) {
+        6.
+    } else {
+        1.
+    };
+    if elapsed - last > delay
+        && ctx.input(|i| {
+            i.viewport().minimized != Some(true)
+                && i.viewport().inner_rect.is_some_and(|r| r.is_positive())
+        })
     {
         ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::new(page)));
     }

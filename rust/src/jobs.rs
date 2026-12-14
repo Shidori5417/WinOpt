@@ -49,8 +49,9 @@ impl ProcessGroup {
         }
     }
 }
-fn drain(mut stream: impl Read) -> String {
-    const LIMIT: usize = 4 * 1024 * 1024;
+fn drain(stream:impl Read)->String{drain_limit(stream,4)}
+fn drain_limit(mut stream: impl Read,mib:usize) -> String {
+    let limit=mib*1024*1024;
     let mut buf = [0; 8192];
     let mut bytes = Vec::new();
     let mut truncated = false;
@@ -58,25 +59,60 @@ fn drain(mut stream: impl Read) -> String {
         if n == 0 {
             break;
         }
-        let take = n.min(LIMIT - bytes.len());
+        let take = n.min(limit - bytes.len());
         bytes.extend_from_slice(&buf[..take]);
         truncated |= take < n;
     }
     let mut s = String::from_utf8_lossy(&bytes).into_owned();
     if truncated {
-        s.push_str("\nÇıktı 4 MiB ile sınırlandı. Daha dar bir filtre seçin.")
+        s.push_str(&format!("\nÇıktı {mib} MiB ile sınırlandı. Daha dar bir filtre seçin."))
     }
     s
 }
 pub type Report = Result<String, String>;
-fn execute(args: Vec<String>, cancel: &AtomicBool, write: bool) -> Report {
+fn queue_job(args: &[String]) -> bool {
+    matches!(args,[a,b,..] if (a=="apps"&&matches!(b.as_str(),"upgrade"|"install"|"uninstall"|"import")) || (a=="debloat" && matches!(b.as_str(),"--only"|"--profile")))
+        && args.iter().any(|s| s == "--yes")
+}
+fn queue_log(stream: impl Read, progress: &AtomicU8) -> String {
+    use std::io::{BufRead, BufReader};
+    let mut output = String::new();
+    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        if let Some((n, total)) = line
+            .strip_prefix("WINOPT_STEP ")
+            .and_then(|s| s.split_once(' '))
+            && let (Ok(n), Ok(total)) = (n.parse::<u32>(), total.parse::<u32>())
+            && n < total
+        {
+            progress.store(
+                (u64::from(n) * 100 / u64::from(total)) as u8,
+                Ordering::Relaxed,
+            );
+        } else if output.len() < 4194304 {
+            output.push_str(&line);
+            output.push('\n');
+        }
+    }
+    output
+}
+fn execute(mut args: Vec<String>, cancel: &AtomicBool, write: bool, progress: Arc<AtomicU8>) -> Report {
     let exe = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("winopt-cli.exe");
-    let mut child = Command::new(exe)
+    let queue = write && queue_job(&args);
+    let storage=args[0]=="storage";
+    let scan=storage&&args.iter().any(|s|s=="--json");
+    let input=if storage && let Some(i)=args.iter().position(|s|s=="--only") && let Some(ids)=args.get_mut(i+1) && ids.len()>16000 {
+        Some(std::mem::replace(ids,"-".into()))
+    }else{None};
+    let mut cmd = Command::new(exe);
+    if queue {
+        cmd.env("WINOPT_QUEUE_PIPE", "1");
+    }
+    let mut child = cmd
         .args(&args)
         .creation_flags(0x08000000)
-        .stdin(Stdio::null())
+        .stdin(if queue||input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -88,11 +124,28 @@ fn execute(args: Vec<String>, cancel: &AtomicBool, write: bool) -> Report {
     };
     let stdout = child.stdout.take().ok_or("Çıktı kanalı yok")?;
     let stderr = child.stderr.take().ok_or("Hata kanalı yok")?;
-    let out = thread::spawn(move || drain(stdout));
-    let err = thread::spawn(move || drain(stderr));
+    let out = thread::spawn(move || if scan {drain_limit(stdout,64)}else{drain(stdout)});
+    if let Some(input)=input && let Some(mut pipe)=child.stdin.take(){
+        use std::io::Write;
+        let _=pipe.write_all(input.as_bytes());
+    }
+    let err = thread::spawn(move || {
+        if queue {
+            queue_log(stderr, &progress)
+        } else {
+            drain(stderr)
+        }
+    });
     let start = Instant::now();
     let limit = if args[0] == "sensor-data" { 20 } else { 900 };
     let status = loop {
+        if queue
+            && cancel.load(Ordering::Relaxed)
+            && let Some(mut pipe) = child.stdin.take()
+        {
+            use std::io::Write;
+            let _ = pipe.write_all(&[1]);
+        }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
@@ -144,8 +197,8 @@ impl Job {
                 )
             });
         }
-        Self::spawn(ctx, args, write, move |token, _| {
-            execute(copy, token, write)
+        Self::spawn(ctx, args, write, move |token, progress| {
+            execute(copy, token, write, progress.clone())
         })
     }
     pub fn progress(&self) -> Option<u8> {
@@ -177,7 +230,7 @@ impl Job {
         ctx: &eframe::egui::Context,
         args: Vec<String>,
         write: bool,
-        op: impl FnOnce(&AtomicBool, &AtomicU8) -> Report + Send + 'static,
+        op: impl FnOnce(&AtomicBool, &Arc<AtomicU8>) -> Report + Send + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -207,9 +260,15 @@ impl Job {
         }
     }
     pub fn stop(&self) {
-        if !self.write {
+        if !self.write || self.queue() {
             self.cancel.store(true, Ordering::Relaxed);
         }
+    }
+    pub fn queue(&self) -> bool {
+        self.write && queue_job(&self.args)
+    }
+    pub fn stopping(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
     }
 }
 impl Drop for Job {
@@ -220,6 +279,31 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn progress_does_not_swallow_diagnostics_or_enable_killing_writes() {
+        let progress = AtomicU8::new(255);
+        let s = queue_log(
+            &b"WINOPT_STEP 1 3\nwarning\nWINOPT_STEP 0 0\n"[..],
+            &progress,
+        );
+        assert_eq!(progress.load(Ordering::Relaxed), 33);
+        assert_eq!(s, "warning\nWINOPT_STEP 0 0\n");
+        assert!(queue_job(&[
+            "apps".into(),
+            "upgrade".into(),
+            "--yes".into()
+        ]));
+        assert!(queue_job(&[
+            "apps".into(),
+            "install".into(),
+            "--yes".into()
+        ]));
+        assert!(!queue_job(&[
+            "apps".into(),
+            "upgrade".into(),
+            "--dry-run".into()
+        ]));
+    }
     #[test]
     fn windows_servicing_is_protected_even_for_checks() {
         let ctx = eframe::egui::Context::default();

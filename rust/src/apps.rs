@@ -1,4 +1,8 @@
 //! Curated package selection, WinGet inventory, installation queue and verification.
+use crate::{
+    app_report::{App, Catalog, Preset, Report},
+    upgrade_report::Upgrade,
+};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,11 +24,11 @@ mod portable;
 pub(crate) use installed::protected_store;
 type Result<T> = std::result::Result<T, String>;
 const USAGE: &str = "winopt apps
-  list [--category AD] [--preset AD] [--search METİN] [--installed] [--no-status]
+  list [--category AD] [--preset AD] [--search METİN] [--installed] [--no-status] | list --json
   presets | validate | history [--log-dir KLASÖR]
   install KİMLİK... [--preset AD] [--scope user|machine]
   uninstall KİMLİK...
-  upgrade [KİMLİK... | --all] [--include-unknown]
+  upgrade [KİMLİK... | --all] [--include-unknown] | upgrade --json
   export -o DOSYA [--others]
   import -i DOSYA [--scope user|machine]
   installed [--search METİN] [--kind MSI|Win32|Store] [--size] [--json]
@@ -52,6 +56,7 @@ struct Options {
     all: bool,
     unknown: bool,
     others: bool,
+    json: bool,
     snapshot: Option<String>,
     file_hash: Option<String>,
 }
@@ -88,6 +93,7 @@ fn parse(args: &[String]) -> Result<Options> {
             "--all" => o.all = true,
             "--include-unknown" => o.unknown = true,
             "--others" => o.others = true,
+            "--json" if !o.json => o.json = true,
             "--help" | "-h" => o.cmd = "help".into(),
             s if s.starts_with('-') => return Err(format!("Bilinmeyen seçenek: {s}")),
             s if o.cmd.is_empty() => o.cmd = s.to_ascii_lowercase(),
@@ -108,7 +114,19 @@ fn parse(args: &[String]) -> Result<Options> {
     {
         return Err("Önizleme özeti geçersiz.".into());
     }
-    if (o.all && (cmd != "upgrade" || !o.ids.is_empty()))
+    if (o.json
+        && (!matches!(cmd, "upgrade" | "list")
+            || o.installed
+            || o.no_status
+            || o.category.is_some()
+            || o.preset.is_some()
+            || o.search.is_some()
+            || o.all
+            || o.yes
+            || o.dry
+            || !o.ids.is_empty()
+            || o.snapshot.is_some()))
+        || (o.all && (cmd != "upgrade" || !o.ids.is_empty()))
         || (o.unknown && cmd != "upgrade")
         || (o.preset.is_some() && !matches!(cmd, "list" | "install"))
         || (o.scope.is_some() && !matches!(cmd, "install" | "import"))
@@ -124,33 +142,6 @@ fn parse(args: &[String]) -> Result<Options> {
     Ok(o)
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct App {
-    id: String,
-    name: String,
-    category: String,
-    winget: Option<String>,
-    msstore: Option<String>,
-    homepage: Option<String>,
-    note: Option<String>,
-    scope: Option<String>,
-    description: Option<String>,
-    exclusive_group: Option<String>,
-}
-#[derive(Deserialize)]
-struct Preset {
-    id: String,
-    title: String,
-    description: Option<String>,
-    apps: Vec<String>,
-}
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct Catalog {
-    apps: Vec<App>,
-    presets: Vec<Preset>,
-}
 #[derive(Deserialize, Serialize, Clone, Debug)]
 struct Package {
     id: String,
@@ -249,7 +240,7 @@ impl Catalog {
             {
                 return Err(format!("Geçersiz hazır paket: {}", p.id));
             }
-            self.resolve(&p.apps)?;
+            self.resolve_inner(&p.apps, false)?;
         }
         Ok(())
     }
@@ -266,6 +257,9 @@ impl Catalog {
             .find(|a| a.packages().any(|p| p.id.eq_ignore_ascii_case(id)))
     }
     fn resolve(&self, ids: &[String]) -> Result<Vec<Job<'_>>> {
+        self.resolve_inner(ids, true)
+    }
+    fn resolve_inner(&self, ids: &[String], show_manual: bool) -> Result<Vec<Job<'_>>> {
         let mut jobs = Vec::new();
         let (mut seen, mut groups) = (HashSet::new(), HashSet::new());
         for id in ids {
@@ -296,10 +290,12 @@ impl Catalog {
                     .or_else(|| a.packages().next())
             };
             let Some(pkg) = package else {
-                println!(
-                    "ELLE • {id} • {}",
-                    app.and_then(|a| a.homepage.as_deref()).unwrap_or_default()
-                );
+                if show_manual {
+                    println!(
+                        "ELLE • {id} • {}",
+                        app.and_then(|a| a.homepage.as_deref()).unwrap_or_default()
+                    );
+                }
                 continue;
             };
             if !seen.insert(pkg.id.to_ascii_lowercase()) {
@@ -462,8 +458,8 @@ fn inventory() -> Result<Inventory> {
     result
 }
 
-fn parse_table(table: &str) -> Inventory {
-    let mut upgrades = Inventory::new();
+fn upgrade_rows(table: &str) -> BTreeMap<String, Upgrade> {
+    let mut upgrades = BTreeMap::new();
     let mut lines = table.lines().peekable();
     while let Some(line) = lines.next() {
         if line.trim().len() < 10 || !line.trim().bytes().all(|b| b == b'-') {
@@ -471,7 +467,7 @@ fn parse_table(table: &str) -> Inventory {
         }
         while let Some(row) = lines.peek() {
             let cols = row.split_whitespace().collect::<Vec<_>>();
-            let [.., id, _, target, source] = cols.as_slice() else {
+            let [name @ .., id, current, target, source] = cols.as_slice() else {
                 break;
             };
             if cols.len() < 5 {
@@ -480,14 +476,14 @@ fn parse_table(table: &str) -> Inventory {
             if valid(id, source) {
                 upgrades.insert(
                     id.to_ascii_lowercase(),
-                    Package {
+                    Upgrade {
+                        name: name.join(" "),
                         id: (*id).into(),
                         source: (*source).into(),
-                        version: Some((*target).into()),
+                        current: (*current).into(),
+                        target: (*target).into(),
                     },
                 );
-            } else if !matches!(*source, "winget" | "msstore") {
-                break;
             }
             lines.next();
         }
@@ -495,7 +491,22 @@ fn parse_table(table: &str) -> Inventory {
     upgrades
 }
 
-fn upgrades(unknown: bool) -> Result<Inventory> {
+fn parse_table(table: &str) -> Inventory {
+    upgrade_rows(table)
+        .into_iter()
+        .map(|(key, row)| {
+            (
+                key,
+                Package {
+                    id: row.id,
+                    source: row.source,
+                    version: Some(row.target),
+                },
+            )
+        })
+        .collect()
+}
+fn upgrades(unknown: bool) -> Result<String> {
     let mut args = vec!["list", "--upgrade-available"];
     if unknown {
         args.push("--include-unknown");
@@ -505,14 +516,12 @@ fn upgrades(unknown: bool) -> Result<Inventory> {
         out = winget(&args)?;
     }
     if code(&out) == 0x8A150014 {
-        return Ok(Inventory::new());
+        return Ok(String::new());
     }
     if !out.status.success() {
         return Err(error(&out));
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    println!("{}", text.trim());
-    Ok(parse_table(&text))
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn list(cat: &Catalog, o: &Options) -> Result<()> {
@@ -630,7 +639,13 @@ fn confirmed() -> Result<()> {
     }
 }
 
-fn execute(op: &str, job: &Job<'_>, o: &Options, log: &Path) -> Result<(Output, u32)> {
+fn execute(
+    op: &str,
+    job: &Job<'_>,
+    o: &Options,
+    log: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<(Output, u32)> {
     let pkg = &job.pkg;
     let scope = o
         .scope
@@ -671,7 +686,12 @@ fn execute(op: &str, job: &Job<'_>, o: &Options, log: &Path) -> Result<(Output, 
             return Ok((out, retries.len() as u32 + 1));
         }
         println!("{kind}. 20 saniye içinde tekrar denenecek.");
-        std::thread::sleep(Duration::from_secs(20));
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(200));
+            if stop.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok((out, retries.len() as u32));
+            }
+        }
     }
 }
 
@@ -726,6 +746,20 @@ fn verify_plan(op: &str, jobs: &[Job<'_>], o: &Options, before: &Inventory) -> R
     Ok(())
 }
 
+pub(crate) fn queue_stop(controlled: bool) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if controlled {
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut byte = [0];
+            if io::stdin().read_exact(&mut byte).is_err() || byte == [1] {
+                flag.store(true, std::sync::atomic::Ordering::Release);
+            }
+        });
+    }
+    stop
+}
 fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
     if jobs.is_empty() {
         verify_plan(op, &jobs, o, &Inventory::new())?;
@@ -809,7 +843,17 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
         .ok_or("Uygulama günlüğü açılamadı.")?;
     let mut failures = 0;
     let mut changed = Vec::new();
-    for job in pending {
+    let controlled = env::var_os("WINOPT_QUEUE_PIPE").is_some();
+    let stop = queue_stop(controlled);
+    let total = pending.len();
+    for (index, job) in pending.into_iter().enumerate() {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            println!("Kuyruk durduruldu. {} paket başlatılmadı.", total - index);
+            break;
+        }
+        if controlled {
+            eprintln!("WINOPT_STEP {index} {total}");
+        }
         let pkg = &job.pkg;
         let log = dir.join(format!(
             "{}-{op}-{}.log",
@@ -818,7 +862,7 @@ fn queue(op: &str, jobs: Vec<Job<'_>>, o: &Options) -> Result<()> {
         ));
         println!("WinGet {op} • {}", pkg.id);
         let start = Instant::now();
-        let (out, attempts) = execute(op, &job, o, &log)?;
+        let (out, attempts) = execute(op, &job, o, &log, &stop)?;
         let status = code(&out);
         let outcome = match status {
             0 => "Done",
@@ -903,6 +947,31 @@ pub fn run(args: &[String]) -> Result<()> {
                 );
             }
         }
+        "list" if o.json => {
+            let mut report = Report {
+                catalog: cat,
+                ..Default::default()
+            };
+            match inventory() {
+                Ok(packages) => {
+                    for a in &report.catalog.apps {
+                        if let Some(pkg) = a
+                            .packages()
+                            .find_map(|p| packages.get(&p.id.to_ascii_lowercase()))
+                        {
+                            report
+                                .installed
+                                .insert(a.id.clone(), pkg.version.clone().unwrap_or_default());
+                        }
+                    }
+                }
+                Err(e) => report.error = Some(e),
+            }
+            println!(
+                "{}",
+                serde_json::to_string(&report).map_err(|e| e.to_string())?
+            );
+        }
         "list" => return list(&cat, &o),
         "export" => {
             let path = Path::new(o.output.as_ref().ok_or("export için -o DOSYA gerekli")?);
@@ -941,7 +1010,17 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         "upgrade" => {
             let mut jobs = cat.resolve(&o.ids)?;
-            let available = upgrades(o.unknown)?;
+            let table = upgrades(o.unknown)?;
+            if o.json {
+                let rows = upgrade_rows(&table).into_values().collect::<Vec<_>>();
+                println!(
+                    "{}",
+                    serde_json::to_string(&rows).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            println!("{}", table.trim());
+            let available = parse_table(&table);
             if !o.all && o.ids.is_empty() {
                 for pkg in available.values() {
                     println!("Paket • {}:{} • Güncelleme var", pkg.source, pkg.id);
@@ -983,6 +1062,14 @@ mod tests {
             serde_json::from_str(include_str!("../../catalogs/apps/uygulamalar.json")).unwrap();
         cat.validate().unwrap();
         cat
+    }
+    #[test]
+    fn catalog_report_options_are_read_only() {
+        for flag in ["--all", "--yes", "--dry-run", "--installed", "--no-status"] {
+            assert!(parse(&["list".into(), "--json".into(), flag.into()]).is_err());
+        }
+        assert!(parse(&["list".into(), "--all".into()]).is_err());
+        assert!(parse(&["list".into(), "--json".into()]).is_ok());
     }
     #[test]
     fn preset_resolution_and_conflicts() {
@@ -1087,6 +1174,17 @@ mod tests {
         assert_eq!(set["apps"], json!(["chrome"]));
         assert_eq!(import(&cat, &set).unwrap(), ["chrome", "winget:Custom.App"]);
         assert_eq!(import(&cat, &native).unwrap().len(), 2);
+    }
+    #[test]
+    fn scan_preserves_names_and_skips_unsupported_sources() {
+        let rows = upgrade_rows(
+            "Name Id Version Available Source\n--------------------\nSkip App Invalid 1 2 local\nTest Program Test.App Unknown 3.1 winget\n",
+        );
+        let row = &rows["test.app"];
+        assert_eq!(rows.len(), 1);
+        assert_eq!(row.current, "Unknown");
+        assert_eq!(row.name, "Test Program");
+        assert_eq!(row.target, "3.1");
     }
     #[test]
     fn upgrades_only_use_trusted_sources() {

@@ -231,7 +231,33 @@ fn names(mut list: Vec<String>) -> String {
         list.join(", ")
     }
 }
+use crate::startup_report::Record;
+pub(crate) fn report() -> Result<Vec<Record>, String> {
+    let mut rows = read(&[], true)?;
+    rows.sort_by_cached_key(|r| (!r.editable, r.title.to_lowercase()));
+    Ok(rows)
+}
 pub(super) fn list(only: &[&str], details: bool) -> Result<(), String> {
+    for row in read(only, details)? {
+        println!(
+            "{}  •  {}  •  {} / {}",
+            row.name, row.title, row.status, row.mode
+        );
+        if details {
+            println!("    {}", row.note);
+            println!(
+                "    Gereken servisler   {}\n    Bu servise bağlı olanlar   {}",
+                row.required, row.dependents
+            );
+            if !row.command.is_empty() {
+                println!("    Komut   {}", row.command);
+            }
+        }
+    }
+    Ok(())
+}
+fn read(only: &[&str], details: bool) -> Result<Vec<Record>, String> {
+    let mut result = Vec::new();
     let rows = enumerate()?;
     let root = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey(r"SYSTEM\CurrentControlSet\Services")
@@ -254,18 +280,26 @@ pub(super) fn list(only: &[&str], details: bool) -> Result<(), String> {
         }
         let key = root.open_subkey(&s.name).ok();
         let start = key.as_ref().map_or("Bilinmiyor", startup);
-        println!(
-            "{}  •  {}  •  {} / {start}",
-            s.name,
-            s.display,
-            status(s.state)
-        );
+        let optional = crate::startup::optional(&s.name).ok();
+        let mut row = Record {
+            name: s.name.clone(),
+            title: s.display.clone(),
+            status: status(s.state).into(),
+            mode: start.into(),
+            group: if optional.is_some() {
+                "İsteğe bağlı"
+            } else {
+                "Diğer servisler"
+            }
+            .into(),
+            editable: optional.is_some() && start != "Bilinmiyor",
+            ..Default::default()
+        };
         if details {
-            let note = crate::startup::optional(&s.name)
-                .ok()
+            let note = optional
                 .filter(|_| start != "Bilinmiyor")
                 .map_or("Yalnızca görüntüleme", |(_, note)| note);
-            println!("    {note}");
+            row.note = note.into();
             let required = key
                 .as_ref()
                 .and_then(|k| match k.get_value::<Vec<String>, _>("DependOnService") {
@@ -279,15 +313,17 @@ pub(super) fn list(only: &[&str], details: bool) -> Result<(), String> {
                 .and_then(|m| dependents(m, &s.name).ok())
                 .map(names)
                 .unwrap_or_else(|| "Okunamadı".into());
-            println!("    Gereken servisler   {required}\n    Bu servise bağlı olanlar   {users}");
+            row.required = required;
+            row.dependents = users;
             if let Some(key) = key
                 && let Ok(path) = key.get_value::<String, _>("ImagePath")
             {
-                println!("    Komut   {path}");
+                row.command = path;
             }
         }
+        result.push(row);
     }
-    Ok(())
+    Ok(result)
 }
 #[cfg(test)]
 mod tests {

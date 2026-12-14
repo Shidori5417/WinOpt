@@ -405,7 +405,7 @@ fn unambiguous(items: &mut [Entry]) {
             && item.name.trim() == item.name;
     }
 }
-pub fn applications(only: &[&str], details: bool, editable_only: bool) -> Result<()> {
+fn entries(editable_only: bool) -> Result<Vec<Entry>> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut items = Vec::new();
@@ -480,7 +480,44 @@ pub fn applications(only: &[&str], details: bool, editable_only: bool) -> Result
     }
     unambiguous(&mut items);
     items.sort_by_cached_key(|e| (!e.editable, e.name.to_lowercase()));
-    for item in items {
+    Ok(items)
+}
+fn mode_label(mode: &str) -> &str {
+    match mode {
+        "enabled" => "Etkin",
+        "disabled" => "Devre dışı",
+        "manual" => "Elle",
+        "automatic" => "Otomatik",
+        "automaticDelayed" => "Otomatik (gecikmeli)",
+        _ => "Bilinmiyor",
+    }
+}
+pub fn report(cmd: &str) -> Result<()> {
+    use crate::startup_report::Record;
+    let rows = if cmd == "services" {
+        crate::system::services::report()?
+    } else {
+        entries(false)?
+            .into_iter()
+            .map(|item| Record {
+                title: item.name.clone(),
+                name: item.name,
+                group: item.label.into(),
+                command: item.command,
+                mode: mode_label(item.status).into(),
+                editable: item.editable,
+                ..Default::default()
+            })
+            .collect()
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&rows).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+pub fn applications(only: &[&str], details: bool, editable_only: bool) -> Result<()> {
+    for item in entries(editable_only)? {
         if editable_only && !item.editable
             || only.iter().any(|s| !s.is_empty())
                 && !only
@@ -489,11 +526,7 @@ pub fn applications(only: &[&str], details: bool, editable_only: bool) -> Result
         {
             continue;
         }
-        let state = match item.status {
-            "enabled" => "Etkin",
-            "disabled" => "Devre dışı",
-            _ => "Bilinmiyor",
-        };
+        let state = mode_label(item.status);
         let name = item.name.replace(['\r', '\n'], " ");
         let kind = if item.editable {
             "Düzenlenebilir"
@@ -508,6 +541,8 @@ pub fn applications(only: &[&str], details: bool, editable_only: bool) -> Result
     Ok(())
 }
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
+    let mut snapshot = None;
+    let mut targets = Vec::new();
     let (mut yes, mut dry, mut dir, mut changes) = (false, false, None, Vec::new());
     let mut seen = std::collections::BTreeSet::new();
     let mut iter = args.iter();
@@ -515,6 +550,9 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         match flag.as_str() {
             "--yes" | "-y" => yes = true,
             "--dry-run" => dry = true,
+            "--snapshot" if snapshot.is_none() => {
+                snapshot = Some(iter.next().ok_or("Önizleme özeti eksik.")?)
+            }
             "--journal-dir" => {
                 dir = Some(PathBuf::from(
                     iter.next()
@@ -568,7 +606,16 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         let fp = fingerprint(source, name)?;
         let old = state(source, name)?;
         let expected = field(&old, "mode")?;
-        println!("{name} • {expected} → {target}");
+        let path = if source == "service" {
+            RegKey::predef(HKEY_LOCAL_MACHINE)
+                .open_subkey(format!(r"SYSTEM\CurrentControlSet\Services\{name}"))
+                .and_then(|k| k.get_value::<String, _>("ImagePath"))
+                .ok()
+        } else {
+            None
+        };
+        targets.push(json!([source, name, fp, old, target, path]));
+        println!("{name} • {} → {}", mode_label(expected), mode_label(target));
         if target == expected {
             println!("Değişiklik gerekmiyor.");
             continue;
@@ -582,6 +629,15 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         tweaks.push(
             json!({"id":id,"catalogId":cmd,"title":name,"refresh":"none","actions":[action]}),
         );
+    }
+    if let Some(expected) = snapshot {
+        // Bind even unchanged selections. The new StartupApproved timestamp is generated per write.
+        let digest = hash(&Value::Array(targets).to_string());
+        if expected == "new" && dry && !yes {
+            println!("Önizleme özeti • {digest}");
+        } else if !digest.eq_ignore_ascii_case(expected) {
+            return Err("Önizlemeden sonra kayıt veya hedef değişti. Yeniden tarayın.".into());
+        }
     }
     if tweaks.is_empty() {
         return Ok(());

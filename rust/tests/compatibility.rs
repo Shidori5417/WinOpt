@@ -414,6 +414,71 @@ fn transfer_rechecks_file_bytes_and_scope_without_running_winget() {
     assert!(String::from_utf8_lossy(&stale.stderr).contains("Tekrar önizleyin"));
 }
 #[test]
+fn startup_and_service_previews_are_stable_and_target_bound() {
+    for cmd in ["startup", "services"] {
+        let result = cli(&[cmd, "--json"]);
+        assert!(result.status.success());
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(
+            rows.iter()
+                .filter(|r| r["name"] == "RpcSs" || r["name"] == "WinDefend")
+                .all(|r| r["editable"] == false)
+        );
+        let Some(row) = rows.iter().find(|r| r["editable"] == true) else {
+            continue;
+        };
+        let name = row["name"].as_str().unwrap();
+        let enable = if cmd == "services" {
+            "--manual"
+        } else {
+            "--enable"
+        };
+        let (action, other) = if row["mode"] == "Devre dışı" {
+            (enable, "--disable")
+        } else {
+            ("--disable", enable)
+        };
+        let dry = |flag: &str, hash: &str| cli(&[cmd, flag, name, "--dry-run", "--snapshot", hash]);
+        let initial = dry(action, "new");
+        assert!(
+            initial.status.success(),
+            "{}",
+            String::from_utf8_lossy(&initial.stderr)
+        );
+        let text = String::from_utf8(initial.stdout).unwrap();
+        let hash = text
+            .lines()
+            .find_map(|s| s.strip_prefix("Önizleme özeti • "))
+            .unwrap();
+        assert!(dry(action, hash).status.success());
+        assert!(!dry(other, hash).status.success());
+        assert!(!dry(action, "bad").status.success());
+    }
+}
+#[test]
+fn debloat_profile_preview_is_bound_to_selection() {
+    let dry = |profile: &str, key: &str| {
+        cli(&[
+            "debloat",
+            "--profile",
+            profile,
+            "--remove",
+            "--dry-run",
+            "--snapshot",
+            key,
+        ])
+    };
+    let result = dry("light", "new");
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stdout).unwrap();
+    let key = text
+        .lines()
+        .find_map(|s| s.strip_prefix("Önizleme özeti • "))
+        .unwrap();
+    assert!(dry("light", key).status.success());
+    assert!(!dry("gaming", key).status.success());
+}
+#[test]
 fn legacy_journal_preview_is_read_only() {
     let dir = std::env::temp_dir().join(format!(
         "winopt-journal-{}-{}",
@@ -452,6 +517,50 @@ fn legacy_journal_preview_is_read_only() {
     fs::remove_file(bad).unwrap();
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn debloat_catalog_and_edited_profile_roundtrip() {
+    let read = |args: &[&str]| {
+        let out = cli(args);
+        assert!(out.status.success());
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let history = read(&["debloat", "--history", "--json"]);
+    assert!(history["records"].is_array() && history["skipped"].is_u64());
+    let catalog = read(&["debloat", "--json"]);
+    let rows = catalog.as_array().unwrap();
+    for row in rows {
+        assert!(
+            row["name"].is_string() && row["version"].is_string() && row["removable"].is_boolean()
+        );
+    }
+    if let Some(row) = rows.iter().find(|r| r["removable"] == true) {
+        let name = row["name"].as_str().unwrap();
+        let dry = |source: &str, key: &str| {
+            cli(&[
+                "debloat",
+                "--only",
+                name,
+                "--remove",
+                "--dry-run",
+                "--source",
+                source,
+                "--snapshot",
+                key,
+            ])
+        };
+        let initial = dry("gaming", "new");
+        assert!(initial.status.success());
+        let text = String::from_utf8(initial.stdout).unwrap();
+        let key = text
+            .lines()
+            .find_map(|s| s.strip_prefix("Önizleme özeti • "))
+            .unwrap();
+        assert!(text.contains(name));
+        assert!(dry("gaming", key).status.success());
+        assert!(!dry("light", key).status.success());
+    }
+    assert_eq!(history, read(&["debloat", "--history", "--json"]));
 }
 #[test]
 fn debloat_profiles_are_read_only_and_history_is_unchanged() {

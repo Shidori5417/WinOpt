@@ -1,9 +1,15 @@
 #![windows_subsystem = "windows"]
+mod app_report;
+mod app_view;
 mod backup_report;
 mod backup_view;
 mod chart;
+mod cleanup_report;
+mod cleanup_view;
 mod console;
 mod cpu;
+mod debloat_report;
+mod debloat_view;
 mod desktop;
 mod disk_map;
 mod driver_model;
@@ -29,10 +35,14 @@ mod reports;
 mod security_report;
 mod security_view;
 mod sensor_sources;
+mod startup_report;
+mod startup_view;
 mod theme;
 mod thermals;
 mod traffic_view;
 mod transfer_view;
+mod upgrade_report;
+mod upgrade_view;
 #[cfg(feature = "image")]
 mod visual_test;
 mod wmi;

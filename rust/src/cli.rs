@@ -1,9 +1,12 @@
+mod cleanup_report;
 mod actions;
+mod app_report;
 mod apps;
 mod backup_report;
 mod catalog;
 mod console;
 mod debloat;
+mod debloat_report;
 mod driver_model;
 mod engine;
 mod events;
@@ -26,9 +29,11 @@ mod security_report;
 mod sensor_sources;
 mod sensors;
 mod startup;
+mod startup_report;
 mod storage;
 mod system;
 mod thermals;
+mod upgrade_report;
 mod wmi;
 
 const HELP: &str = r#"WinOpt • Windows x64
@@ -40,7 +45,7 @@ const HELP: &str = r#"WinOpt • Windows x64
   winopt revert [--journal dosya] [--dry-run] [--expected SHA256] [--yes] [--restart-explorer]
   winopt hardware | measure | monitor | health | drivers | traffic | battery [--json] | security [--json]
   winopt lab power [--json]
-  winopt startup | services [--only ad,...] [--details] | --editable
+  winopt startup | services [--only ad,...] [--details] | --editable | --json
   winopt startup --enable AD | --disable AD [--dry-run] [--yes]
   winopt services --manual AD | --auto AD | --disable AD [--dry-run] [--yes]
   winopt storage [--details] [--browsers] | --history | --large dizin | --duplicates dizin
@@ -91,6 +96,7 @@ fn dispatch(cmd: &str, args: &[String]) -> Result<(), String> {
         "path" => path::run(args),
         "sensor-data" if args.is_empty() => sensors::data(),
         "analysis" | "lab" | "recovery" | "maintenance" => system::run(cmd, args),
+        "services" | "startup" if args == ["--json"] => startup::report(cmd),
         "services" | "startup" if args == ["--editable"] => startup::editable(cmd),
         "services" | "startup"
             if args.iter().any(|s| {
