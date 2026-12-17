@@ -164,6 +164,7 @@ impl Profiles {
                 let args = vec![
                     "analysis".into(),
                     PURPOSES[self.purpose].0.into(),
+                    "--brief".into(),
                     "--json".into(),
                 ];
                 // The native host polls the shared worker; egui has no window here.
@@ -324,7 +325,7 @@ impl Profiles {
             Some(Err(error)) => *error,
             None if self.job.is_some() => {
                 ui.canvas.request_repaint_after(100);
-                "Donanım ve mevcut ayarlar inceleniyor…"
+                "Profil ayarları denetleniyor…"
             }
             None => "Bir kullanım amacı seçin ve analizi başlatın.",
         };

@@ -66,7 +66,7 @@ const HELP: &str = r#"WinOpt • Windows x64
   winopt storage --clean --dry-run | --yes
   winopt bench [--rounds 1-10] [--no-ping] [--save] [--json] | --history [--json] | --quality
   winopt apps help
-  winopt analysis [auto|oyun|gelistirici|gizlilik] [--json]
+  winopt analysis [auto|oyun|gelistirici|gizlilik] [--json | --brief --json]
   winopt health --json [--days 1|7|30]
   winopt health [--days 1|7|30] [--filter critical|system|crash|hang] [--search metin]
   winopt lab baseline|history|game-load|game-check|cpu30|cpu60|boot|disk|power|thermal|quality|ipv4|ipv6|idle|download|upload

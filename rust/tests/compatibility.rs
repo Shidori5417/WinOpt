@@ -473,6 +473,26 @@ fn smart_scan_accounts_for_the_entire_game_preset() {
         .sum::<u64>();
     let pending = data["pending"].as_array().unwrap();
     assert_eq!(count + pending.len() as u64, 3);
+    assert!(!data["summary"].as_array().unwrap().is_empty());
+    let quick = cli(&["analysis", "oyun", "--brief", "--json"]);
+    assert!(
+        quick.status.success(),
+        "{}",
+        String::from_utf8_lossy(&quick.stderr)
+    );
+    let mut expected = data;
+    expected["summary"] = serde_json::json!([]);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&quick.stdout).unwrap(),
+        expected
+    );
+    for args in [
+        &["analysis", "oyun", "--brief"][..],
+        &["analysis", "unknown", "--brief", "--json"],
+        &["analysis", "oyun", "--brief", "--brief", "--json"],
+    ] {
+        assert!(!cli(args).status.success());
+    }
     assert!(!cli(&["analysis", "unknown", "--json"]).status.success());
 }
 #[test]

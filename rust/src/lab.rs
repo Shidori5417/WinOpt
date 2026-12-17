@@ -348,16 +348,54 @@ fn purpose_precedes_memory_pressure_and_battery() {
     assert_eq!(recommendation(None, 5., 16., true), "dizustu");
     assert_eq!(recommendation(None, 5., 16., false), "dengeli");
 }
-pub(super) fn analysis(args: &[&str]) -> Result {
-    let (args, json) = match args {
-        [rest @ .., "--json"] => (rest, true),
-        _ => (args, false),
+#[derive(Debug, PartialEq, Eq)]
+enum AnalysisMode {
+    Console,
+    Full,
+    Brief,
+}
+fn analysis_args<'a>(args: &[&'a str]) -> Result<(Option<&'a str>, AnalysisMode)> {
+    let (args, mode) = match args {
+        [rest @ .., "--brief", "--json"] => (rest, AnalysisMode::Brief),
+        [rest @ .., "--json"] => (rest, AnalysisMode::Full),
+        _ => (args, AnalysisMode::Console),
     };
     let profile = match args {
         [] | ["auto"] => None,
         ["oyun" | "gelistirici" | "gizlilik"] => Some(args[0]),
-        _ => return Err("analysis [auto | oyun | gelistirici | gizlilik]".into()),
+        _ => {
+            return Err(
+                "analysis [auto | oyun | gelistirici | gizlilik] [--json | --brief --json]".into(),
+            );
+        }
     };
+    Ok((profile, mode))
+}
+fn emit_advice(profile: Option<&str>, name: &str, summary: Vec<String>) -> Result {
+    let mut report = crate::advice::Advice {
+        purpose: profile.unwrap_or("auto").into(),
+        summary,
+        ..Default::default()
+    };
+    crate::profiles::suggestions(name, &mut report)?;
+    serde_json::to_writer(std::io::stdout().lock(), &report).map_err(|e| e.to_string())
+}
+fn has_battery() -> bool {
+    wmi::query("Win32_Battery", &["Name"]).is_ok_and(|rows| !rows.is_empty())
+}
+pub(super) fn analysis(args: &[&str]) -> Result {
+    let (profile, mode) = analysis_args(args)?;
+    // The native panel only renders suggestions. Explicit purposes need no system survey.
+    if mode == AnalysisMode::Brief {
+        let name = match profile {
+            Some(name) => name,
+            None => {
+                let (used, total) = ram()?;
+                recommendation(None, used, total, has_battery())
+            }
+        };
+        return emit_advice(profile, name, Vec::new());
+    }
     let (used, total) = ram()?;
     let mut summary = vec![format!("RAM {used:.1} / {total:.1} GiB")];
     match disk_space() {
@@ -390,21 +428,14 @@ pub(super) fn analysis(args: &[&str]) -> Result {
             intel::read(false).unwrap_or_else(|| "Intel Resizable BAR bilgisi okunamadı.".into()),
         );
     }
-    let battery = wmi::query("Win32_Battery", &["Name"]).is_ok_and(|rows| !rows.is_empty());
-    let name = recommendation(profile, used, total, battery);
+    let name = recommendation(profile, used, total, has_battery());
     summary.push(
         crate::startup::enabled_summary()
             .unwrap_or_else(|_| "Başlangıç kayıtları okunamadı.".into()),
     );
-    if json {
+    if mode == AnalysisMode::Full {
         summary.push(resource_report(1, true).unwrap_or_else(|_| "Süreç örneği alınamadı.".into()));
-        let mut report = crate::advice::Advice {
-            purpose: profile.unwrap_or("auto").into(),
-            summary,
-            ..Default::default()
-        };
-        crate::profiles::suggestions(name, &mut report)?;
-        return serde_json::to_writer(std::io::stdout().lock(), &report).map_err(|e| e.to_string());
+        return emit_advice(profile, name, summary);
     }
     println!("{}", summary.join("\n"));
     resources(1)?;
@@ -426,6 +457,33 @@ pub(super) fn run(args: &[&str]) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn brief_analysis_requires_exact_json_suffix() {
+        assert_eq!(analysis_args(&[]).unwrap(), (None, AnalysisMode::Console));
+        assert_eq!(
+            analysis_args(&["--brief", "--json"]).unwrap(),
+            (None, AnalysisMode::Brief)
+        );
+        for key in ["auto", "oyun", "gelistirici", "gizlilik"] {
+            let purpose = (key != "auto").then_some(key);
+            assert_eq!(
+                analysis_args(&[key, "--json"]).unwrap(),
+                (purpose, AnalysisMode::Full)
+            );
+            assert_eq!(
+                analysis_args(&[key, "--brief", "--json"]).unwrap(),
+                (purpose, AnalysisMode::Brief)
+            );
+        }
+        for bad in [
+            &["--brief"][..],
+            &["--json", "--brief"],
+            &["--brief", "--brief", "--json"],
+            &["bad", "--brief", "--json"],
+        ] {
+            assert!(analysis_args(bad).is_err());
+        }
+    }
     #[test]
     fn total_capacity_survives_json_and_legacy_rounding() {
         let total = 15.840137481689453;
