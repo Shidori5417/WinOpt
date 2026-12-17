@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "winopt"
-version = "1.1.0-dev"
+version = "1.1.0"
 dependencies = [
  "base64",
  "chrono",
