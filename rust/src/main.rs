@@ -40,6 +40,9 @@ mod library;
 mod library_view;
 mod maintenance;
 mod maintenance_view;
+mod native_catalog;
+mod native_monitor;
+mod native_profiles;
 mod overview;
 mod overview_view;
 mod pages;
@@ -303,10 +306,41 @@ fn install_panic_hook() {
         previous(info);
     }));
 }
+fn desktop_target(page: &str, preset: Option<&str>) -> Option<(usize, Option<&'static str>)> {
+    let id = page.parse::<usize>().ok()?;
+    pages::PAGES.get(id)?;
+    let key = match preset {
+        Some(key) if id == 22 => Some(presets::PRESETS.iter().find(|p| p.key == key)?.key),
+        Some(_) => return None,
+        None => None,
+    };
+    Some((id, key))
+}
 fn main() {
     if std::env::args_os()
         .nth(1)
-        .is_some_and(|a| a == "--ui-preview")
+        .is_some_and(|a| a == "--desktop-page")
+    {
+        let args: Vec<_> = std::env::args_os().skip(2).collect();
+        let target = match args.as_slice() {
+            [page] => page.to_str().and_then(|p| desktop_target(p, None)),
+            [page, key] => page
+                .to_str()
+                .zip(key.to_str())
+                .and_then(|(p, k)| desktop_target(p, Some(k))),
+            _ => None,
+        };
+        let Some(target) = target else {
+            std::process::exit(2)
+        };
+        install_panic_hook();
+        desktop::run(None, Some(target));
+        jobs::finish_overview();
+        return;
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--ui-preview" || a == "--ui")
     {
         install_panic_hook();
         if let Err(e) = ui_preview::run(std::env::args_os().nth(2).is_some_and(|a| a == "--warp")) {
@@ -350,12 +384,19 @@ fn main() {
         None
     };
     install_panic_hook();
-    desktop::run(token);
+    desktop::run(token, None);
     jobs::finish_overview();
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_deep_links_never_forward_commands() {
+        assert_eq!(desktop_target("22", Some("oyun")), Some((22, Some("oyun"))));
+        assert!(desktop_target("22", Some("--yes")).is_none());
+        assert!(desktop_target("1", Some("oyun")).is_none());
+        assert!(desktop_target("999", None).is_none());
+    }
     #[test]
     fn panic_record_redacts_paths_sanitizes_controls_and_bounds_size() {
         let pairs = vec![

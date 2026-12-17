@@ -1,4 +1,4 @@
-//! Read-only engine preview, hosted in a separate process.
+//! Native WinOpt workspace. Mutating operations stay in the full desktop review flow.
 use windows_sys::Win32::{Storage::FileSystem::GetDiskFreeSpaceExW, System::SystemInformation::*};
 use winopt_ui::{
     Canvas, Color, Input,
@@ -54,8 +54,199 @@ fn rgb(n: u32) -> Color {
     let c = |s: u32| ((n >> s) & 255) as f32 / 255.;
     [c(16), c(8), c(0), 1.]
 }
+const NAV: [&str; 5] = [
+    "Genel bakış",
+    "Canlı izleme",
+    "Ayar denetimi",
+    "Profiller",
+    "Tüm araçlar",
+];
+
+#[derive(Default)]
+struct Shell {
+    page: usize,
+    nav: [Control; 5],
+    monitor: crate::native_monitor::Monitor,
+    catalog: crate::native_catalog::Catalog,
+    profiles: crate::native_profiles::Profiles,
+    tools: [Control; 12],
+    prev: Control,
+    next: Control,
+    group: usize,
+    failed: bool,
+}
+fn launch(page: usize, key: Option<&str>) -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    cmd.arg("--desktop-page").arg(page.to_string());
+    if let Some(value) = key {
+        cmd.arg(value);
+    }
+    cmd.spawn().map(|_| ())
+}
+impl Shell {
+    fn draw(&mut self, ui: &mut Ui<'_>, left: f32, right: f32) {
+        let s = ui.style;
+        let h = ui.canvas.height;
+        let cols = if right - left >= 690. { 3 } else { 2 };
+        let rows = if h < 570. { 4 } else { 5 };
+        let per = (rows * cols).min(12);
+        let count = crate::pages::PAGES.len();
+        let groups = count.div_ceil(per);
+        self.group = self.group.min(groups - 1);
+        let mut ids = match self.page {
+            0 => vec![1, 2, 3],
+            1 => vec![10],
+            2 => self.catalog.ids(),
+            3 => self.profiles.ids(),
+            _ => (20..20 + (count - self.group * per).min(per))
+                .chain([40, 41])
+                .collect(),
+        };
+        ids.extend(100..105);
+        ui.focus.navigate(ui.input, &ids);
+        ui.canvas.rect([0., 0., 184., h], s.surface);
+        ui.canvas.line([184., 0.], [184., h], 1., s.edge);
+        for j in 0..3 {
+            let x = 25. + 9. * j as f32;
+            ui.canvas
+                .rounded_rect([x, 40. - 6. * j as f32, x + 6., 51.], 2., s.accent);
+        }
+        ui.canvas
+            .label([62., 16., 178., 62.], "WinOpt", 22., true, s.text);
+        ui.canvas
+            .label([26., 80., 176., 109.], "ÇALIŞMA ALANI", 12., true, s.muted);
+        let mut target = self.page;
+        for (j, title) in NAV.iter().enumerate() {
+            let t = 115. + j as f32 * 49.;
+            if ui.menu_item(
+                &mut self.nav[j],
+                100 + j,
+                [13., t, 171., t + 41.],
+                title,
+                j == self.page,
+            ) || ui.input.key == Some(0x70 + j as u32) && j < 4
+            {
+                target = j;
+            }
+        }
+        if self.page != target {
+            if self.page == 1 {
+                self.monitor.leave();
+            }
+            *ui.focus = Focus::default();
+            self.page = target;
+            self.failed = false;
+            ui.input.key = None;
+            ui.input.click = None;
+            ui.canvas.request_repaint_after(1);
+        }
+        ui.canvas.line([22., h - 98.], [162., h - 98.], 1., s.edge);
+        ui.canvas.label(
+            [26., h - 88., 174., h - 57.],
+            "T    Temayı değiştir",
+            14.,
+            false,
+            s.muted,
+        );
+        ui.canvas.label(
+            [26., h - 54., 174., h - 22.],
+            concat!("WinOpt UI   ", env!("CARGO_PKG_VERSION")),
+            13.,
+            true,
+            s.text,
+        );
+        let area = [left, 30., right, h - 55.];
+        let result = match self.page {
+            0 => return,
+            1 => {
+                self.monitor.draw(ui, area);
+                None
+            }
+            2 => self.catalog.draw(ui, area).map(|page| launch(page, None)),
+            3 => self
+                .profiles
+                .draw(ui, area)
+                .map(|key| launch(22, Some(&key))),
+            _ => {
+                ui.canvas
+                    .label([left, 25., right, 71.], "Tüm araçlar", 30., true, s.text);
+                ui.canvas.label(
+                    [left, 73., right, 104.],
+                    "Seçtiğiniz araç klasik arayüzde ayrı bir pencerede açılır.",
+                    15.,
+                    false,
+                    s.muted,
+                );
+                let back = ui.button(
+                    &mut self.prev,
+                    40,
+                    [left, h - 100., left + 110., h - 58.],
+                    "Önceki",
+                );
+                let next = ui.button(
+                    &mut self.next,
+                    41,
+                    [right - 110., h - 100., right, h - 58.],
+                    "Sonraki",
+                );
+                if back || ui.input.key == Some(37) {
+                    self.group = (self.group + groups - 1) % groups;
+                } else if next || ui.input.key == Some(39) {
+                    self.group = (self.group + 1) % groups;
+                }
+                ui.canvas.label(
+                    [(left + right) * 0.5 - 20., h - 100., right - 122., h - 58.],
+                    format!("{} / {}", self.group + 1, groups),
+                    15.,
+                    true,
+                    s.muted,
+                );
+                let mut request = None;
+                let dx = (right - left + 12.) / cols as f32;
+                let dy = ((h - 233.) / rows as f32).min(75.);
+                for (j, item) in crate::pages::PAGES
+                    .iter()
+                    .enumerate()
+                    .skip(self.group * per)
+                    .take(per)
+                {
+                    let k = j % per;
+                    let x = left + (k % cols) as f32 * dx;
+                    let y = 120. + (k / cols) as f32 * dy;
+                    if ui.menu_item(
+                        &mut self.tools[k],
+                        20 + k,
+                        [x, y, x + dx - 12., y + dy - 11.],
+                        item.name,
+                        false,
+                    ) {
+                        request = Some(launch(j, None));
+                    }
+                }
+                request
+            }
+        };
+        if let Some(outcome) = result {
+            self.failed = outcome.is_err();
+        }
+        let hint = if self.failed {
+            "Pencere açılamadı. Tekrar deneyin."
+        } else {
+            match self.page {
+                1 => "Grafiklerde önceki ölçümleri görmek için imleci çizgiye taşıyın.",
+                2 => "←  →    Kategori değiştir       /       F5   Yenile",
+                3 => "Profil, klasik arayüzde ayrı bir pencerede açılır.",
+                _ => "←  →    Sayfa değiştir",
+            }
+        };
+        ui.canvas
+            .label([left, h - 45., right, h - 10.], hint, 14., false, s.muted);
+    }
+}
+
 #[derive(Default)]
 struct View {
+    shell: Shell,
     focus: Focus,
     refresh: Control,
     unit: Control,
@@ -71,8 +262,8 @@ impl View {
     fn draw(&mut self, c: &mut Canvas, i: Input, s: &mut Snapshot, now: f64) {
         let w = c.width;
         let h = c.height;
-        let left = (w * 0.06).max((w - 1080.) * 0.5);
-        let right = w - left;
+        let left = 184. + ((w - 184.) * 0.045).max((w - 1264.) * 0.5);
+        let right = w - left + 184.;
         let half = (right - left - 16.) / 2.;
         let (bg, surface, text, muted, edge, accent, green) = if i.dark {
             (
@@ -91,7 +282,20 @@ impl View {
             accent: rgb(accent),
         };
         c.clear = rgb(bg);
-        self.focus.navigate(i, &[1, 2, 3]);
+        self.shell.draw(
+            &mut Ui {
+                canvas: c,
+                input: i,
+                focus: &mut self.focus,
+                style,
+                now,
+            },
+            left,
+            right,
+        );
+        if self.shell.page != 0 {
+            return;
+        }
         let compact = h < 550.;
         let content = if !self.expanded {
             496.
@@ -124,17 +328,9 @@ impl View {
             style,
             now,
         };
-        for j in 0..3 {
-            let x = left + 9. * j as f32;
-            ui.canvas.rounded_rect(
-                [x, y + 34. - 6. * j as f32, x + 6., y + 45.],
-                2.,
-                style.accent,
-            );
-        }
         ui.canvas.label(
-            [left + 38., y + 12., right - 230., y + 55.],
-            "WinOpt UI",
+            [left, y + 12., right - 230., y + 55.],
+            "Kaynak kullanımı",
             18.,
             true,
             style.text,
@@ -325,7 +521,7 @@ impl View {
         );
         ui.canvas.label(
             [right - 155., y + footer, right, y + footer + 42.],
-            concat!("Önizleme   /   v", env!("CARGO_PKG_VERSION")),
+            "F1 – F4   Ekranlar",
             14.,
             false,
             style.muted,
@@ -340,7 +536,7 @@ pub fn run(warp: bool) -> windows::core::Result<()> {
     let mut s = Snapshot::read();
     let mut view = View::default();
     let start = std::time::Instant::now();
-    winopt_ui::run("WinOpt UI • Önizleme", warp, move |c, i| {
+    winopt_ui::run("WinOpt UI", warp, move |c, i| {
         view.draw(c, i, &mut s, start.elapsed().as_secs_f64())
     })
 }
@@ -348,6 +544,52 @@ pub fn run(warp: bool) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_consumes_activation_and_resets_page_focus() {
+        let mut view = View::default();
+        let mut snapshot = Snapshot {
+            ram: None,
+            disk: None,
+            time: String::new(),
+        };
+        let mut c = Canvas::new(760., 500., false);
+        let click = Some([70., 280.]);
+        view.draw(
+            &mut c,
+            Input {
+                press_origin: click,
+                click,
+                ..Default::default()
+            },
+            &mut snapshot,
+            0.,
+        );
+        assert_eq!(view.shell.page, 3);
+        assert_eq!(view.focus.current(), None);
+        c.reset();
+        view.draw(
+            &mut c,
+            Input {
+                key: Some(9),
+                ..Default::default()
+            },
+            &mut snapshot,
+            1.,
+        );
+        assert_eq!(view.focus.current(), Some(10));
+        c.reset();
+        view.draw(
+            &mut c,
+            Input {
+                key: Some(112),
+                ..Default::default()
+            },
+            &mut snapshot,
+            2.,
+        );
+        assert_eq!(view.shell.page, 0);
+        assert_eq!(view.focus.current(), None);
+    }
     #[test]
     fn keyboard_controls_and_idle_frames_follow_motion_preference() {
         for reduced_motion in [false, true] {

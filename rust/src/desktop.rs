@@ -1165,6 +1165,14 @@ impl App {
         Self::new_with_log(ctx, resume, SessionLog::from_env())
     }
     fn new_with_log(ctx: &Context, resume: Option<String>, session_log: SessionLog) -> Self {
+        Self::start_desktop(ctx, resume, session_log, true)
+    }
+    fn start_desktop(
+        ctx: &Context,
+        resume: Option<String>,
+        session_log: SessionLog,
+        check_updates: bool,
+    ) -> Self {
         fonts(ctx);
         let mut settings: Settings = prefs()
             .and_then(|path| std::fs::read(path).ok())
@@ -1186,7 +1194,8 @@ impl App {
         settings.recent.retain(|i| *i < PAGES.len());
         settings.recent.truncate(4);
         let admin = unsafe { IsUserAnAdmin() != 0 };
-        let auto = resume.is_none()
+        let auto = check_updates
+            && resume.is_none()
             && !admin
             && cfg!(target_arch = "x86_64")
             && settings.auto_update
@@ -2724,15 +2733,28 @@ impl App {
         }
     }
 
+    fn native_button(&mut self, ui: &mut Ui, p: Palette) {
+        if p.button(ui, "WinOpt UI", false)
+            .on_hover_text(
+                "Sistem özeti, canlı izleme, ayar denetimi ve profilleri ayrı pencerede aç",
+            )
+            .clicked()
+            && let Err(err) = std::env::current_exe()
+                .and_then(|exe| std::process::Command::new(exe).arg("--ui").spawn())
+        {
+            self.notice = format!("WinOpt UI açılamadı • {err}");
+        }
+    }
     fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
         let compact = ui.ctx().content_rect().height() < 700.0;
         let anim_time = self.anim_time();
-        let top_min_w = if compact { 410.0 } else { 290.0 };
+        let top_min_w = if compact { 540.0 } else { 430.0 };
         if ui.available_width() >= top_min_w {
             ui.horizontal(|ui| {
                 ui.label(bold("Genel bakış", 23.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
+                    self.native_button(ui, p);
                     if p.button(ui, "Sistem analizi", true).clicked() {
                         self.open(26);
                     }
@@ -2770,6 +2792,7 @@ impl App {
                 {
                     self.open(1);
                 }
+                self.native_button(ui, p);
                 if p.button(ui, "Sistem analizi", true).clicked() {
                     self.open(26);
                 }
@@ -3554,11 +3577,7 @@ impl App {
                         "Sürücüler ekranını açınca Windows Update tekliflerini ara",
                     )
                     .changed();
-                if p.button(ui,"WinOpt UI önizlemesini aç",true).clicked()
-                    && let Err(err)=std::env::current_exe().and_then(|exe|std::process::Command::new(exe).arg("--ui-preview").spawn()){
-                    self.notice=format!("Önizleme açılamadı • {err}");
-                }
-                ui.label("Yeni çizim motorunu ayrı pencerede deneyin. T ile temayı değiştirin.");
+                self.native_button(ui,p);
                 let e = ui.button("Son kullanılanları temizle").clicked();
                 if e {
                     self.settings.recent.clear()
@@ -4290,7 +4309,7 @@ impl eframe::App for App {
         caption::resize_edges(ctx);
     }
 }
-pub fn run(resume: Option<String>) {
+pub fn run(resume: Option<String>, target: Option<(usize, Option<&'static str>)>) {
     let session_log = SessionLog::from_env();
     session_log.record(0, SessionEvent::Startup);
     let mut viewport = ViewportBuilder::default()
@@ -4332,7 +4351,20 @@ pub fn run(resume: Option<String>) {
     if let Err(e) = eframe::run_native(
         "WinOpt",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new_with_log(&cc.egui_ctx, resume, app_log)))),
+        Box::new(move |cc| {
+            let mut app = if target.is_some() {
+                App::start_desktop(&cc.egui_ctx, resume, app_log, false)
+            } else {
+                App::new_with_log(&cc.egui_ctx, resume, app_log)
+            };
+            if let Some((page, preset)) = target {
+                app.open(page);
+                if let Some(key) = preset {
+                    app.states[22].load_preset(key);
+                }
+            }
+            Ok(Box::new(app))
+        }),
     ) {
         session_log.record(0, SessionEvent::RunError);
         let msg=format!("Arayüz başlatılamadı. Grafik sürücüsünü kontrol edin. Komut satırı için winopt-cli.exe kullanılabilir.\n{e}\0").encode_utf16().collect::<Vec<_>>();
