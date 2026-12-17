@@ -1,6 +1,8 @@
 //! WinOpt UI uses device-independent pixels and straight RGBA colors.
 mod gpu;
 mod host;
+pub mod motion;
+mod shapes;
 mod text;
 pub use host::run;
 use windows::{Win32::Foundation::HWND, core::Result};
@@ -30,6 +32,10 @@ pub type Rect = [f32; 4];
 
 #[derive(Clone, Copy, Default)]
 pub struct Input {
+    pub press_origin: Option<[f32; 2]>,
+    pub shift: bool,
+    pub reduced_motion: bool,
+    pub wheel: f32,
     pub pointer: Option<[f32; 2]>,
     pub click: Option<[f32; 2]>,
     pub key: Option<u32>,
@@ -51,6 +57,7 @@ pub struct Label {
 
 /// Shapes are batched in submission order. Labels form a final overlay.
 pub struct Canvas {
+    pub(crate) animate: bool,
     pub width: f32,
     pub height: f32,
     pub clear: Color,
@@ -61,6 +68,7 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(width: f32, height: f32, warp: bool) -> Self {
         Self {
+            animate: false,
             width: width.max(1.),
             height: height.max(1.),
             warp,
@@ -70,8 +78,15 @@ impl Canvas {
         }
     }
     pub fn reset(&mut self) {
+        self.animate = false;
         self.vertices.clear();
         self.labels.clear();
+    }
+    pub fn request_animation_frame(&mut self) {
+        self.animate = true;
+    }
+    pub fn animation_requested(&self) -> bool {
+        self.animate
     }
     pub fn triangle(&mut self, points: [[f32; 2]; 3], color: Color) {
         if points.iter().flatten().any(|x| !x.is_finite()) {
@@ -105,33 +120,8 @@ impl Canvas {
         self.triangle([a, b, c], color);
         self.triangle([a, c, d], color);
     }
-    pub fn rounded(&mut self, [l, t, r, b]: Rect, radius: f32, color: Color) {
-        if r <= l || b <= t {
-            return;
-        }
-        let rad = radius.min((r - l) * 0.5).min((b - t) * 0.5);
-        if rad <= 0. {
-            self.rect([l, t, r, b], color);
-            return;
-        }
-        let center = [(l + r) * 0.5, (t + b) * 0.5];
-        let mut prev = [r, t + rad];
-        for (i, [x, y]) in [
-            [r - rad, b - rad],
-            [l + rad, b - rad],
-            [l + rad, t + rad],
-            [r - rad, t + rad],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for j in 0..=8 {
-                let (s, c) = ((i as f32 + j as f32 / 8.) * std::f32::consts::FRAC_PI_2).sin_cos();
-                let next = [x + rad * c, y + rad * s];
-                self.triangle([center, prev, next], color);
-                prev = next;
-            }
-        }
+    pub fn rounded(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.rounded_rect(rect, radius, color);
     }
     pub fn label(
         &mut self,

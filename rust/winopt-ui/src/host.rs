@@ -2,6 +2,7 @@
 use crate::{Canvas, Input, Renderer};
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
 };
 use windows::{
@@ -29,8 +30,36 @@ struct Frame {
 struct Host {
     frame: RefCell<Frame>,
     input: Cell<Input>,
-    pressed: Cell<bool>,
+    pending: RefCell<VecDeque<Input>>,
+    timer: Cell<bool>,
     error: Cell<Option<Error>>,
+}
+
+const FRAME_TIMER: usize = 130;
+
+fn reduced_motion() -> bool {
+    let mut enabled = 1i32;
+    // SPI_GETCLIENTAREAANIMATION writes a Win32 BOOL.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut enabled).cast()),
+            Default::default(),
+        )
+        .is_ok()
+            && enabled == 0
+    }
+}
+
+fn release(input: &mut Input, pos: [f32; 2]) -> Option<Input> {
+    input.pointer = Some(pos);
+    let origin = input.press_origin.take()?;
+    Some(Input {
+        press_origin: Some(origin),
+        click: Some(pos),
+        ..*input
+    })
 }
 
 fn size(w: i32, h: i32, dpi: u32) -> Result<(i32, i32)> {
@@ -74,12 +103,28 @@ fn title_theme(hwnd: HWND, dark: bool) {
 }
 
 impl Host {
+    fn schedule(&self, hwnd: HWND, animate: bool) {
+        if self.timer.get() == animate {
+            return;
+        }
+        unsafe {
+            if animate {
+                self.timer
+                    .set(SetTimer(Some(hwnd), FRAME_TIMER, 16, None) != 0);
+            } else {
+                self.timer.set(false);
+                let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            }
+        }
+    }
+
     fn paint(&self, hwnd: HWND, dpi: u32) -> Result<()> {
         let mut rect = RECT::default();
         unsafe {
             GetClientRect(hwnd, &mut rect)?;
         }
-        if rect.right <= 0 || rect.bottom <= 0 {
+        if rect.right <= 0 || rect.bottom <= 0 || unsafe { IsIconic(hwnd).as_bool() } {
+            self.schedule(hwnd, false);
             return Ok(());
         }
         // A DXGI call can dispatch nested window messages on this same thread.
@@ -97,16 +142,25 @@ impl Host {
             *renderer = None;
             *size = dimensions;
         }
-        let mut input = self.input.get();
-        input.key = None;
-        input.click = None;
-        let mut event = self.input.replace(input);
+        let input = self.input.get();
+        let mut event = self.pending.borrow_mut().pop_front().unwrap_or(input);
         for retry in [false, true] {
             if renderer.is_none() {
                 *renderer = Some(Renderer::new(hwnd, size.0, size.1, dpi as f32, *warp)?);
             }
-            let result = renderer.as_mut().unwrap().frame(event, app.as_mut());
-            if result.is_ok() || retry {
+            let device = renderer.as_mut().unwrap();
+            let result = device.frame(event, app.as_mut());
+            if result.is_ok() {
+                self.schedule(hwnd, device.canvas.animate && !event.reduced_motion);
+                // Nested DXGI dispatch may have consumed a WM_PAINT while borrowed.
+                if !self.pending.borrow().is_empty() {
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+                return Ok(());
+            }
+            if retry {
                 return result;
             }
             // Recreate the entire device chain once. Never repeat a click or key.
@@ -123,7 +177,16 @@ impl Host {
             let dpi = GetDpiForWindow(hwnd).max(1);
             let mut input = self.input.get();
             match msg {
-                WM_CLOSE | WM_DESTROY => PostQuitMessage(0),
+                WM_CLOSE | WM_DESTROY => {
+                    self.schedule(hwnd, false);
+                    PostQuitMessage(0);
+                }
+                WM_TIMER if wp.0 == FRAME_TIMER => {
+                    if self.timer.get() {
+                        self.schedule(hwnd, false);
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
                 WM_ERASEBKGND => return Ok(LRESULT(1)),
                 WM_GETMINMAXINFO => {
                     let (x, y) = size(760, 500, dpi)?;
@@ -148,10 +211,23 @@ impl Host {
                     let _ = EndPaint(hwnd, &ps);
                     self.paint(hwnd, dpi)?;
                 }
-                WM_CAPTURECHANGED => self.pressed.set(false),
+                WM_CAPTURECHANGED | WM_CANCELMODE | WM_KILLFOCUS => {
+                    if input.press_origin.take().is_some() {
+                        self.input.set(input);
+                        if GetCapture() == hwnd {
+                            let _ = ReleaseCapture();
+                        }
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    return Ok(DefWindowProcW(hwnd, msg, wp, lp));
+                }
                 WM_SIZE | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP
-                | WM_KEYDOWN => {
+                | WM_KEYDOWN | WM_MOUSEWHEEL | WM_SETTINGCHANGE => {
+                    let mut event = None;
+                    input.shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
                     match msg {
+                        WM_SIZE if wp.0 == SIZE_MINIMIZED as usize => self.schedule(hwnd, false),
+                        WM_SETTINGCHANGE => input.reduced_motion = reduced_motion(),
                         WM_MOUSEMOVE => {
                             if input.pointer.is_none() {
                                 let mut track = TRACKMOUSEEVENT {
@@ -170,25 +246,49 @@ impl Host {
                         }
                         WM_MOUSELEAVE => input.pointer = None,
                         WM_LBUTTONDOWN => {
-                            self.pressed.set(true);
                             let _ = SetCapture(hwnd);
+                            input.pointer = Some(pointer(lp, dpi));
+                            input.press_origin = input.pointer;
                         }
-                        WM_LBUTTONUP if self.pressed.replace(false) => {
-                            let _ = ReleaseCapture();
-                            input.click = Some(pointer(lp, dpi));
+                        WM_LBUTTONUP => {
+                            event = release(&mut input, pointer(lp, dpi));
+                            self.input.set(input);
+                            if GetCapture() == hwnd {
+                                let _ = ReleaseCapture();
+                            }
+                        }
+                        WM_MOUSEWHEEL => {
+                            event = Some(Input {
+                                wheel: (wp.0 >> 16) as i16 as f32 / 120.,
+                                ..input
+                            });
                         }
                         WM_KEYDOWN => {
-                            input.key = Some(wp.0 as u32);
+                            if lp.0 & (1 << 30) != 0
+                                && matches!(
+                                    VIRTUAL_KEY(wp.0 as u16),
+                                    VK_SPACE | VK_RETURN | VK_T | VK_F5
+                                )
+                            {
+                                return Ok(LRESULT(0));
+                            }
                             if wp.0 == VK_T.0 as usize && lp.0 & (1 << 30) == 0 {
                                 input.dark = !input.dark;
                                 title_theme(hwnd, input.dark);
                             }
+                            event = Some(Input {
+                                key: Some(wp.0 as u32),
+                                ..input
+                            });
                         }
                         _ => {}
                     }
                     self.input.set(input);
+                    if let Some(event) = event {
+                        self.pending.borrow_mut().push_back(event);
+                    }
                     let _ = InvalidateRect(Some(hwnd), None, false);
-                    if msg == WM_LBUTTONUP || msg == WM_KEYDOWN {
+                    if event.is_some() {
                         let _ = UpdateWindow(hwnd);
                     }
                 }
@@ -231,9 +331,11 @@ pub fn run(
         }),
         input: Cell::new(Input {
             dark: true,
+            reduced_motion: reduced_motion(),
             ..Default::default()
         }),
-        pressed: Cell::new(false),
+        pending: RefCell::default(),
+        timer: Cell::new(false),
         error: Cell::new(None),
     };
     unsafe {
@@ -308,5 +410,18 @@ mod tests {
     #[test]
     fn captured_pointer_coordinates_are_signed_and_scaled() {
         assert_eq!(pointer(LPARAM((30 << 16) | 0xfff1), 144), [-10., 20.]);
+    }
+
+    #[test]
+    fn release_preserves_origin_only_for_one_click() {
+        let mut input = Input {
+            press_origin: Some([2., 5.]),
+            ..Default::default()
+        };
+        let click = release(&mut input, [20., 50.]).unwrap();
+        assert_eq!(click.press_origin, Some([2., 5.]));
+        assert_eq!(click.click, Some([20., 50.]));
+        assert!(input.click.is_none() && input.press_origin.is_none());
+        assert!(release(&mut input, [2., 5.]).is_none());
     }
 }
