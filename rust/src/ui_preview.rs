@@ -569,7 +569,7 @@ impl View {
         );
         ui.canvas.label(
             [right - 155., y + footer, right, y + footer + 42.],
-            "F1 – F4   Ekranlar",
+            "F1–F4, F6–F8   Menü",
             14.,
             false,
             style.muted,

@@ -224,7 +224,7 @@ impl Hardware {
             ui.canvas.label(
                 [l, bottom, r, b],
                 format!(
-                    "{}–{} / {} satır   ·   ↑ ↓ kaydır   ·   ← → kategori",
+                    "{}–{} / {} satır",
                     self.first + 1,
                     (self.first + visible).min(lines.len()),
                     lines.len()
@@ -236,7 +236,7 @@ impl Hardware {
         } else {
             ui.canvas.label(
                 [l, bottom, r, b],
-                "← → kategori   ·   Seri numaraları ve cihaz kimlikleri sorgulanmaz.",
+                "Seri numaraları ve cihaz kimlikleri sorgulanmaz.",
                 14.,
                 false,
                 s.muted,

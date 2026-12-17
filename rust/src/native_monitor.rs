@@ -123,6 +123,15 @@ impl Monitor {
         if self.low_power { 3. } else { 1. }
     }
 
+    fn reschedule(&mut self, now: f64) {
+        // Preserve the CPU baseline and in-flight GPU reading across cadence changes.
+        let interval = self.interval();
+        self.due = self.due.min(now + interval);
+        self.sensors_due = self.sensors_due.min(now + 2. * interval);
+        if let Some(expiry) = &mut self.sensor_expiry {
+            *expiry = expiry.min(now + 4. * interval);
+        }
+    }
     pub fn leave(&mut self) {
         // Disconnect both channels. Never wait for a slow driver on the UI thread.
         self.worker = None;
@@ -221,7 +230,7 @@ impl Monitor {
             &mut self.low_power,
         );
         if previous != self.low_power {
-            self.leave();
+            self.reschedule(ui.now);
             ui.canvas.request_repaint_after(1);
         }
         if !self.paused {
@@ -299,6 +308,25 @@ mod tests {
         assert_eq!(m.series[2].0.back(), Some(&None));
         m.update_sensors(12., None);
         assert_eq!(m.series[2].0.len(), 2);
+    }
+    #[test]
+    fn power_toggle_preserves_baseline_without_prolonging_old_samples() {
+        let mut m = Monitor {
+            due: 13.,
+            sensors_due: 16.,
+            sensor_expiry: Some(22.),
+            since: Some(Instant::now()),
+            ..Default::default()
+        };
+        m.reschedule(10.);
+        assert_eq!(
+            (m.due, m.sensors_due, m.sensor_expiry),
+            (11., 12., Some(14.))
+        );
+        m.low_power = true;
+        m.reschedule(10.);
+        assert_eq!(m.sensor_expiry, Some(14.));
+        assert!(m.since.is_some());
     }
     #[test]
     fn low_power_keeps_readings_between_slower_ticks() {
