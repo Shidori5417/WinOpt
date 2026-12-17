@@ -839,8 +839,9 @@ fn dns_suggestion<'a>(id: &str, network: &'a Value) -> Option<&'a str> {
 pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
     let mut a = args.to_vec();
     let t = args.first()?.as_str();
+    let sub = args.get(1).map(String::as_str);
     match t {
-        "games" if a.get(1).is_some_and(|v| v == "--watch-once") => {
+        "games" if sub == Some("--watch-once") => {
             let key = match a.get(3)?.as_str() {
                 "gaming" => "oyun",
                 "competitive" => "rekabetci",
@@ -848,8 +849,8 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
             };
             return Some(vec!["profiles".into(), "preview".into(), key.into()]);
         }
-        "profiles" if a[1] == "apply" || a[1] == "import" => {
-            a[1] = if a[1] == "apply" {
+        "profiles" if matches!(sub, Some("apply" | "import")) => {
+            a[1] = if sub == Some("apply") {
                 "preview"
             } else {
                 "preview-import"
@@ -858,7 +859,7 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
             a.pop();
         }
         "apply" | "revert" | "startup" | "services" | "debloat" | "storage" | "games"
-            if t != "games" || a[1] == "--gpu" =>
+            if t != "games" || sub == Some("--gpu") =>
         {
             let k = a.iter().position(|s| s == "--yes")?;
             a[k] = "--dry-run".into();
@@ -869,25 +870,28 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
                 a.extend(["--snapshot".into(), "new".into()]);
             }
         }
-        "profiles" if a[1] == "restore" => {
+        "profiles" if sub == Some("restore") => {
             a[1] = "diff".into();
             a.pop();
         }
         "apps"
             if matches!(
-                a[1].as_str(),
-                "remove-installed" | "install" | "uninstall" | "upgrade" | "import"
+                sub,
+                Some("remove-installed" | "install" | "uninstall" | "upgrade" | "import")
             ) =>
         {
             let index = a.iter().position(|arg| arg == "--yes")?;
             a[index] = "--dry-run".into();
-            if a[1] != "remove-installed" {
+            if sub != Some("remove-installed") {
                 a.extend(["--snapshot".into(), "new".into()]);
             }
         }
         _ => return None,
     }
-    if t == "profiles" && a[1] == "preview" && a.get(2).is_some_and(|s| s == "--only") {
+    if t == "profiles"
+        && a.get(1).is_some_and(|s| s == "preview")
+        && a.get(2).is_some_and(|s| s == "--only")
+    {
         a[1] = "review".into();
         a.extend(["--snapshot".into(), "new".into()]);
     }
@@ -1230,7 +1234,7 @@ impl App {
                 preview: None,
             };
             if let Some(mut a) = preview(&req.args) {
-                if (2..=7).contains(&i) && a[0] == "apply" {
+                if (2..=7).contains(&i) && a.first().is_some_and(|s| s == "apply") {
                     a.insert(1, "--review".into());
                 }
                 self.after = Some(req);
@@ -1345,7 +1349,7 @@ impl App {
             }
             self.states[i].last = job.args.join(" ");
             if (2..=7).contains(&i)
-                && job.args[0] == "audit"
+                && job.args.first().is_some_and(|s| s == "audit")
                 && job.args.iter().any(|s| s == "--json")
             {
                 if let Some(cat) = &self.cats[i] {
@@ -2614,7 +2618,7 @@ impl App {
                 if let Some(dry) = preview(&args) {
                     self.after = Some(Request {
                         page: i,
-                        label: if args[1] == "install" {
+                        label: if args.get(1).is_some_and(|s| s == "install") {
                             "Yüklemeyi incele"
                         } else {
                             "Kaldırmayı incele"
@@ -3329,7 +3333,7 @@ impl App {
             .add_enabled_ui(self.task.is_none(), |ui| self.frames.session(ui, p))
             .inner
         {
-            let label = if args[1] == "--stop" {
+            let label = if args.get(1).is_some_and(|s| s == "--stop") {
                 "İzlemeyi durdur"
             } else {
                 "Tek oturumluk oyun profili"
@@ -3468,31 +3472,34 @@ impl App {
         };
         let modal=Modal::new(Id::new("review")).show(ctx,|ui|{
         ui.set_width(510.);ui.label(bold(format!("{}  /  {}",PAGES[r.page].name,r.label),21.));
+        let arg1 = r.args.get(1).map(String::as_str);
         ui.colored_label(p.warn,match r.page{
  2..=7 if catalog=>"Değişen değerler geri alma kaydına yazılır. Hedefler değişirse işlem durur.",
  26=>"Yalnızca seçtiğiniz ayarlar uygulanır. Önizlemeden sonra durum değişirse işlem durur.",
  8=>"Kaydedilen tüm DNS ölçümleri kalıcı olarak silinecek.",
             16=>"Dosyalar Geri Dönüşüm Kutusu’na taşınmadan kalıcı olarak silinir. Çökme dökümleri tanı için gerekebilir. DirectX önbelleği yeniden oluşturulurken oyunlar kısa süreli takılabilir.",
             12|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
-            10|11|32 if matches!(r.args[1].as_str(),"install"|"upgrade"|"import")=>"WinGet kaynak ve paket lisansları kabul edilir. Windows yönetici izni isteyebilir.",
-            17 if r.args[1]=="--save"=>"Profil kaydedilecek. İzleme başlatılana kadar sistem ayarları değişmez.",
-            17 if r.args[1]=="--forget"=>"Yalnızca kayıtlı profil silinecek. Oyun dosyaları korunur.",
-            17 if r.args[1]=="--watch"=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
-            18 if r.args[1]=="--watch-once"=>"Oyunu kendiniz açın. İlk eşleşen oturum için ayarlar uygulanır. Oyun kapanınca veya izleme durdurulunca WinOpt geri almayı dener.",
-            18 if r.args[1]=="--stop"=>"Etkin oyun izlemesi durdurulur. WinOpt oturum değişikliklerini geri almayı dener.",
+            10|11|32 if matches!(arg1,Some("install"|"upgrade"|"import"))=>"WinGet kaynak ve paket lisansları kabul edilir. Windows yönetici izni isteyebilir.",
+            17 if arg1==Some("--save")=>"Profil kaydedilecek. İzleme başlatılana kadar sistem ayarları değişmez.",
+            17 if arg1==Some("--forget")=>"Yalnızca kayıtlı profil silinecek. Oyun dosyaları korunur.",
+            17 if arg1==Some("--watch")=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
+            18 if arg1==Some("--watch-once")=>"Oyunu kendiniz açın. İlk eşleşen oturum için ayarlar uygulanır. Oyun kapanınca veya izleme durdurulunca WinOpt geri almayı dener.",
+            18 if arg1==Some("--stop")=>"Etkin oyun izlemesi durdurulur. WinOpt oturum değişikliklerini geri almayı dener.",
             18=>"İlk ölçümde PresentMon GitHub’dan indirilir ve SHA-256 ile doğrulanır. Performans günlüğü veya yönetici izni gerekebilir.",
-            19 if r.args[1]=="--install"=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
+            19 if arg1==Some("--install")=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
             29 if r.args.iter().any(|v|v=="--yes")=>"Windows dosyaları değişebilir. İnternet bağlantısı ve yeniden başlatma gerekebilir.",
-            25 if r.args[1]=="update-open"=>"Doğrulanan sürüm ayrı pencerede açılacak. Komut kaydınız değişmez.",
-            25 if r.args[1]=="update-install"=>"Seçilen Rust sürümü ayrı bir klasörde hazırlanacak.",
+            25 if arg1==Some("update-open")=>"Doğrulanan sürüm ayrı pencerede açılacak. Komut kaydınız değişmez.",
+            25 if arg1==Some("update-install")=>"Seçilen Rust sürümü ayrı bir klasörde hazırlanacak.",
             _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
         });
         if let Some(warning)=r.preview.as_deref().and_then(|s|s.lines().find(|line|line.starts_with(crate::tweak_report::ADAPTER_WARNING))){
             ui.label(bold(warning,15.).color(p.warn));
         }
         ScrollArea::vertical().max_height(290.).show(ui,|ui|{
-            if r.page==18 && r.args[1]=="--watch-once" {
-                ui.label(&r.args[2]);
+            if r.page==18 && arg1==Some("--watch-once")
+                && let Some(exe) = r.args.get(2)
+            {
+                ui.label(exe);
             }
             if catalog {
                 for title in &titles {ui.label(bold(format!("• {title}"),15.));}
@@ -4017,5 +4024,101 @@ mod tests {
         let s = ctx.style();
         assert!(s.animation_time > 0.0);
         assert!(s.scroll_animation.duration.max > 0.0);
+    }
+    #[test]
+    fn preview_handles_short_and_malformed_commands_without_panicking() {
+        for short in [
+            vec![],
+            vec!["profiles".into()],
+            vec!["games".into()],
+            vec!["apps".into()],
+            vec!["apply".into()],
+        ] {
+            assert!(
+                preview(&short).is_none(),
+                "unexpected preview for {short:?}"
+            );
+        }
+    }
+    #[test]
+    fn usage_profile_and_overview_render_without_closing_or_panicking() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        let run_frame = |app: &mut App, time: f64| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                app.poll(ctx);
+                let p = Palette::get(app.settings.light);
+                app.sidebar(ctx, p);
+                let transition_t = app.page_transition_t(ctx);
+                CentralPanel::default().show(ctx, |ui| {
+                    app.header(ui, p);
+                    ScrollArea::vertical()
+                        .id_salt(("screen", app.page))
+                        .show(ui, |ui| {
+                            if transition_t < 1.0 {
+                                ui.set_opacity(0.84 + 0.16 * transition_t);
+                            }
+                            app.page(ui, p);
+                        });
+                });
+                app.confirm(ctx, p);
+            });
+            let commands = &output.viewport_output[&ViewportId::ROOT].commands;
+            assert!(
+                !commands.iter().any(|c| matches!(c, ViewportCommand::Close)),
+                "unexpected ViewportCommand::Close on page {}",
+                app.page
+            );
+        };
+        run_frame(&mut app, 0.0);
+        run_frame(&mut app, 5.5);
+        app.open(1);
+        run_frame(&mut app, 8.0);
+        app.open(22);
+        app.states[22].load_preset("oyun");
+        let report = crate::advice::Advice {
+            purpose: "auto".into(),
+            key: "dengeli".into(),
+            title: "Dengeli".into(),
+            description: "Dengeli güç planı".into(),
+            summary: vec!["RAM 8.0 / 16.0 GiB".into()],
+            pending: vec![crate::advice::Suggestion {
+                id: crate::presets::PRESETS[0].ids[0].into(),
+                title: "Güç planı".into(),
+                description: "Dengeli".into(),
+                caution: String::new(),
+                moderate: false,
+                admin: false,
+            }],
+            ..Default::default()
+        };
+        app.scans[1].receive(
+            &["analysis".into(), "auto".into(), "--json".into()],
+            false,
+            Ok(serde_json::to_string(&report).unwrap()),
+        );
+        run_frame(&mut app, 10.0);
+        app.pending = Some(Request {
+            page: 18,
+            label: "Onayla".into(),
+            args: vec!["games".into(), "--watch-once".into()],
+            preview: Some("Önizleme".into()),
+        });
+        run_frame(&mut app, 12.0);
+        app.pending = Some(Request {
+            page: 10,
+            label: "Kısa komut".into(),
+            args: vec!["apps".into()],
+            preview: None,
+        });
+        run_frame(&mut app, 14.0);
+        app.open(26);
+        run_frame(&mut app, 16.0);
     }
 }
