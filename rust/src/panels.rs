@@ -360,7 +360,7 @@ impl State {
             }
             if i == 16 {
                 for (k, label) in ["Geçici", "Dökümler", "DirectX"].iter().enumerate() {
-                    ui.checkbox(&mut self.groups[k], *label);
+                    p.checkbox(ui, &mut self.groups[k], *label);
                 }
                 if !self.selected.is_empty() {
                     ui.label(format!("{} dosya seçildi", self.selected.len()));
@@ -376,7 +376,7 @@ impl State {
                     &["Tüm türler", "MSI", "Win32", "Store"],
                     &mut self.kind,
                 );
-                ui.checkbox(&mut self.size, "Boyuta göre");
+                p.checkbox(ui, &mut self.size, "Boyuta göre");
             }
             if i == 17 {
                 ui.add(
@@ -576,7 +576,8 @@ impl State {
         let warn_ink = if enabled {
             p.warn
         } else {
-            p.warn.gamma_multiply(0.75)
+            p.panel
+                .lerp_to_gamma(p.warn, if dark { 0.78 } else { 0.94 })
         };
 
         let painter = ui.painter();
@@ -590,7 +591,7 @@ impl State {
                 FontId::new(12.0, FontFamily::Name("bold".into())),
                 warn_ink,
                 fill,
-                p.warn.gamma_multiply(0.42),
+                p.warn.gamma_multiply(if dark { 0.42 } else { 0.48 }),
             )
         });
         let cat_badge = (!cat_label.is_empty()).then(|| {
@@ -732,11 +733,11 @@ impl State {
 
             let selected_fill = p
                 .panel
-                .lerp_to_gamma(p.accent, if dark { 0.13 } else { 0.08 });
+                .lerp_to_gamma(p.accent, if dark { 0.14 } else { 0.09 });
             let selected_hover_fill = p
                 .panel
-                .lerp_to_gamma(p.accent, if dark { 0.18 } else { 0.12 });
-            let hover_fill = p.panel.lerp_to_gamma(p.sub, 0.85);
+                .lerp_to_gamma(p.accent, if dark { 0.20 } else { 0.12 });
+            let hover_fill = if dark { rgb(0x202024) } else { rgb(0xe8e8ec) };
             let mut row_fill = p
                 .panel
                 .lerp_to_gamma(hover_fill, hover_t * (1.0 - select_t))
@@ -785,9 +786,7 @@ impl State {
                 cursor_y + title_first_h * 0.5,
             );
             let box_rect = Rect::from_center_size(check_center, Vec2::splat(check_size));
-            paint_checkbox(
-                painter, box_rect, p, dark, enabled, select_t, hover_t, focus_t,
-            );
+            paint_checkbox_indicator(painter, box_rect, p, enabled, select_t, hover_t, focus_t);
 
             painter.galley(
                 pos2(content_left, cursor_y),
@@ -894,13 +893,12 @@ impl State {
                 self.query.clear();
             }
             if i == 22 {
-                ui.add_enabled(
-                    !self.selected.is_empty(),
-                    Checkbox::new(&mut self.chosen_only, "Yalnızca seçilenler"),
-                );
+                ui.add_enabled_ui(!self.selected.is_empty(), |ui| {
+                    p.checkbox(ui, &mut self.chosen_only, "Yalnızca seçilenler")
+                });
             } else {
                 ui.add_enabled_ui(self.audit.is_some(), |ui| {
-                    ui.checkbox(&mut self.pending_only, "Eksikler");
+                    p.checkbox(ui, &mut self.pending_only, "Eksikler");
                     if p.button(ui, "Varsayılanları seç", false)
                         .on_hover_text("Tüm katalogdaki eksik varsayılanları seç")
                         .clicked()
@@ -1103,7 +1101,7 @@ impl State {
                                 id
                             };
                             let mut selected = self.selected.contains(key);
-                            if ui.checkbox(&mut selected, line).changed() {
+                            if p.checkbox(ui, &mut selected, line).changed() {
                                 if selected {
                                     self.selected.insert(key.into());
                                 } else {
@@ -1114,7 +1112,7 @@ impl State {
                             || (i == 11 && line.starts_with("Paket • ") && !pkg.is_empty())
                         {
                             let mut selected = self.selected.contains(pkg);
-                            if ui.checkbox(&mut selected, line).changed() {
+                            if p.checkbox(ui, &mut selected, line).changed() {
                                 if selected {
                                     self.selected.insert(pkg.into());
                                 } else {
@@ -1126,9 +1124,12 @@ impl State {
                             && id.bytes().all(|b| b.is_ascii_hexdigit())
                         {
                             let mut selected = self.selected.contains(id);
-                            if ui
-                                .checkbox(&mut selected, line.split_once('•').map_or(line, |v| v.1))
-                                .changed()
+                            if p.checkbox(
+                                ui,
+                                &mut selected,
+                                line.split_once('•').map_or(line, |v| v.1),
+                            )
+                            .changed()
                             {
                                 if selected {
                                     self.selected.insert(id.into());
@@ -1232,63 +1233,6 @@ fn paint_badge(painter: &Painter, rect: Rect, badge: TagBadge) {
         .anchor_size(rect.center(), badge.galley.size())
         .min;
     painter.galley(pos, badge.galley, badge.ink);
-}
-
-/// Paints a custom cobalt-accented checkbox indicator aligned with dark and light palettes.
-#[expect(clippy::too_many_arguments)]
-fn paint_checkbox(
-    painter: &Painter,
-    rect: Rect,
-    p: Palette,
-    dark: bool,
-    enabled: bool,
-    select_t: f32,
-    hover_t: f32,
-    focus_t: f32,
-) {
-    let idle_fill = if enabled { p.bg } else { p.panel };
-    let hover_fill = idle_fill.lerp_to_gamma(p.sub, 0.55);
-    let unchecked_fill = idle_fill.lerp_to_gamma(hover_fill, hover_t);
-    let fill = if enabled {
-        unchecked_fill.lerp_to_gamma(p.accent, select_t)
-    } else {
-        idle_fill
-    };
-    let base_border = if enabled {
-        p.border.lerp_to_gamma(p.muted, 0.55)
-    } else {
-        p.border.gamma_multiply(0.75)
-    };
-    let active_t = hover_t.max(focus_t).max(select_t);
-    let border = if enabled {
-        base_border.lerp_to_gamma(p.accent, active_t)
-    } else {
-        base_border
-    };
-
-    painter.rect_filled(rect, 4.5, fill);
-    painter.rect_stroke(rect, 4.5, Stroke::new(1.5_f32, border), StrokeKind::Inside);
-
-    if select_t > 0.05 {
-        let check_ink = if dark { p.bg } else { Color32::WHITE };
-        let ink = if enabled {
-            check_ink.gamma_multiply(select_t)
-        } else {
-            p.muted.gamma_multiply(0.65 * select_t)
-        };
-        let s = rect.width();
-        let p0 = pos2(rect.left() + s * 0.24, rect.top() + s * 0.52);
-        let p1 = pos2(rect.left() + s * 0.43, rect.top() + s * 0.72);
-        let p2 = pos2(rect.left() + s * 0.77, rect.top() + s * 0.30);
-        let stroke = Stroke::new(2.0_f32, ink);
-        let seg1_t = (select_t * 2.0).clamp(0.0, 1.0);
-        let seg2_t = (select_t * 2.0 - 1.0).clamp(0.0, 1.0);
-        let mid = p0.lerp(p1, seg1_t);
-        painter.line_segment([p0, mid], stroke);
-        if seg2_t > 0.0 {
-            painter.line_segment([p1, p1.lerp(p2, seg2_t)], stroke);
-        }
-    }
 }
 
 /// Builds the wrapped audit status and admin permission galley for a setting row.
@@ -1804,13 +1748,16 @@ mod tests {
             let p = Palette::get(light);
             let selected_bg = p
                 .panel
-                .lerp_to_gamma(p.accent, if light { 0.08 } else { 0.13 });
+                .lerp_to_gamma(p.accent, if light { 0.09 } else { 0.14 });
             let selected_hover_bg = p
                 .panel
-                .lerp_to_gamma(p.accent, if light { 0.12 } else { 0.18 });
+                .lerp_to_gamma(p.accent, if light { 0.12 } else { 0.20 });
             let warn_pill_bg = p
                 .panel
                 .lerp_to_gamma(p.warn, if light { 0.12 } else { 0.16 });
+            let disabled_warn_ink = p
+                .panel
+                .lerp_to_gamma(p.warn, if light { 0.94 } else { 0.78 });
             for bg in [p.panel, selected_bg, selected_hover_bg] {
                 for ink in [p.fg, p.muted, p.accent, p.green, p.warn] {
                     assert!(
@@ -1820,6 +1767,8 @@ mod tests {
                 }
             }
             assert!(contrast(warn_pill_bg, p.warn) >= 4.5);
+            assert!(contrast(warn_pill_bg, disabled_warn_ink) >= 4.5);
+            assert!(contrast(p.panel, disabled_warn_ink) >= 4.5);
             let check_ink = if light { Color32::WHITE } else { p.bg };
             assert!(contrast(p.accent, check_ink) >= 4.5);
         }

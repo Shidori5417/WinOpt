@@ -325,7 +325,12 @@ impl Overview {
                 );
             }
             if active {
-                painter.rect_filled(rect.shrink2(vec2(2., 1.)), 5., p.sub.gamma_multiply(0.75));
+                let hover_fill = if p.bg.r() < 128 {
+                    rgb(0x202024)
+                } else {
+                    rgb(0xe8e8ec)
+                };
+                painter.rect_filled(rect.shrink2(vec2(2., 1.)), 5., hover_fill);
                 painter.rect_filled(
                     Rect::from_min_size(
                         pos2(rect.left() + 2., rect.top() + 7.),

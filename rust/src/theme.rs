@@ -293,7 +293,7 @@ impl Palette {
                 muted: rgb(0x56565c),
                 accent: rgb(0x1a56c8),
                 green: rgb(0x0d7453),
-                warn: rgb(0x9a4f06),
+                warn: rgb(0x8f4805),
                 purple: rgb(0x6941c6),
             }
         } else {
@@ -462,6 +462,108 @@ impl Palette {
         }
     }
 
+    pub fn checkbox(
+        self,
+        ui: &mut Ui,
+        checked: &mut bool,
+        label: impl Into<WidgetText>,
+    ) -> Response {
+        let enabled = ui.is_enabled();
+        let text: WidgetText = label.into();
+        let plain_label = text.text().to_owned();
+        let ink = if enabled { self.fg } else { self.muted };
+        let galley = text.into_galley(
+            ui,
+            Some(TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Button,
+        );
+        let box_size = 18.0_f32;
+        let gap = 8.0_f32;
+        let pad_x = 4.0_f32;
+        let desired_w = pad_x + box_size + gap + galley.size().x + pad_x;
+        let desired_h = galley
+            .size()
+            .y
+            .max(box_size)
+            .max(ui.spacing().interact_size.y)
+            .max(32.0);
+        let (rect, mut response) =
+            ui.allocate_exact_size(vec2(desired_w, desired_h), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::Checkbox, enabled, *checked, &plain_label)
+        });
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if enabled && response.clicked() {
+            *checked = !*checked;
+            response.mark_changed();
+        }
+
+        if ui.is_rect_visible(rect) {
+            let ctx = ui.ctx().clone();
+            let motion = sample_motion(
+                &ctx,
+                response.id,
+                enabled,
+                response.hovered(),
+                response.is_pointer_button_down_on(),
+                response.has_focus(),
+            );
+            let select_t = if motion_enabled(&ctx) {
+                ctx.animate_bool_with_time_and_easing(
+                    response.id.with("c"),
+                    *checked,
+                    0.13,
+                    emath::easing::cubic_out,
+                )
+                .clamp(0.0, 1.0)
+            } else if *checked {
+                1.0
+            } else {
+                0.0
+            };
+
+            let painter = ui.painter();
+            let box_rect = Rect::from_center_size(
+                pos2(rect.left() + pad_x + box_size * 0.5, rect.center().y),
+                Vec2::splat(box_size),
+            );
+            paint_checkbox_indicator(
+                painter,
+                box_rect,
+                self,
+                enabled,
+                select_t,
+                motion.hover,
+                motion.focus,
+            );
+            painter.galley(
+                pos2(
+                    box_rect.right() + gap,
+                    rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                ink,
+            );
+            paint_focus_ring(
+                painter,
+                rect,
+                CONTROL_RADIUS,
+                self.accent,
+                None,
+                motion.focus,
+            );
+        }
+
+        if enabled {
+            response.on_hover_cursor(CursorIcon::PointingHand)
+        } else {
+            response
+        }
+    }
+
     pub fn apply(self, ctx: &Context, light: bool) {
         let anim = animations_enabled(ctx);
         let mut v = if light {
@@ -502,18 +604,24 @@ impl Palette {
         v.slider_trailing_fill = true;
         v.handle_shape = style::HandleShape::Circle;
 
-        let hover_fill = if light { rgb(0xe4e4e7) } else { rgb(0x222225) };
+        let hover_fill = if light { rgb(0xe4e4e8) } else { rgb(0x232327) };
         let active_fill = if light { rgb(0xdadadf) } else { rgb(0x2a2a2e) };
         let radius = CornerRadius::same(CONTROL_RADIUS as u8);
+        let noninteractive_stroke = self
+            .border
+            .lerp_to_gamma(self.muted, if light { 0.30 } else { 0.28 });
+        let inactive_stroke = self
+            .border
+            .lerp_to_gamma(self.muted, if light { 0.35 } else { 0.32 });
 
         v.widgets.noninteractive.bg_fill = self.panel;
         v.widgets.noninteractive.weak_bg_fill = self.panel;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, self.border);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, noninteractive_stroke);
         v.widgets.noninteractive.fg_stroke = Stroke::new(1_f32, self.muted);
 
         v.widgets.inactive.bg_fill = self.sub;
         v.widgets.inactive.weak_bg_fill = self.sub;
-        v.widgets.inactive.bg_stroke = Stroke::new(1_f32, self.border);
+        v.widgets.inactive.bg_stroke = Stroke::new(1_f32, inactive_stroke);
         v.widgets.inactive.fg_stroke = Stroke::new(1_f32, self.fg);
 
         v.widgets.hovered.bg_fill = hover_fill;
@@ -643,6 +751,70 @@ pub fn icon(code: char, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
 
+/// Paints a rounded-square cobalt-accented checkbox indicator aligned with dark and light palettes.
+pub(crate) fn paint_checkbox_indicator(
+    painter: &Painter,
+    rect: Rect,
+    p: Palette,
+    enabled: bool,
+    select_t: f32,
+    hover_t: f32,
+    focus_t: f32,
+) {
+    let dark = p.bg.r() < 128;
+    let idle_fill = if enabled {
+        p.bg
+    } else if dark {
+        rgb(0x161618)
+    } else {
+        rgb(0xf0f0f3)
+    };
+    let hover_fill = idle_fill.lerp_to_gamma(p.sub, 0.65);
+    let unchecked_fill = idle_fill.lerp_to_gamma(hover_fill, hover_t);
+    let fill = if enabled {
+        unchecked_fill.lerp_to_gamma(p.accent, select_t)
+    } else {
+        idle_fill.lerp_to_gamma(p.muted, 0.25 * select_t)
+    };
+    let base_border = if enabled {
+        p.border
+            .lerp_to_gamma(p.muted, if dark { 0.60 } else { 0.62 })
+    } else {
+        p.border
+            .lerp_to_gamma(p.muted, if dark { 0.36 } else { 0.42 })
+    };
+    let active_t = hover_t.max(focus_t).max(select_t);
+    let border = if enabled {
+        base_border.lerp_to_gamma(p.accent, active_t)
+    } else {
+        base_border
+    };
+
+    painter.rect_filled(rect, 4.5, fill);
+    painter.rect_stroke(rect, 4.5, Stroke::new(1.5_f32, border), StrokeKind::Inside);
+
+    if select_t > 0.05 {
+        let check_ink = if dark { p.bg } else { Color32::WHITE };
+        let ink = if enabled {
+            check_ink.gamma_multiply(select_t)
+        } else {
+            p.muted.gamma_multiply(0.80 * select_t)
+        };
+        let s = rect.width();
+        let p0 = pos2(rect.left() + s * 0.24, rect.top() + s * 0.52);
+        let p1 = pos2(rect.left() + s * 0.43, rect.top() + s * 0.72);
+        let p2 = pos2(rect.left() + s * 0.77, rect.top() + s * 0.30);
+        let stroke = Stroke::new(2.0_f32, ink);
+        let seg1_t = (select_t * 2.0).clamp(0.0, 1.0);
+        let seg2_t = (select_t * 2.0 - 1.0).clamp(0.0, 1.0);
+        let mid = p0.lerp(p1, seg1_t);
+        painter.line_segment([p0, mid], stroke);
+        if seg2_t > 0.0 {
+            painter.line_segment([p1, p1.lerp(p2, seg2_t)], stroke);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,8 +843,14 @@ mod tests {
             let p = Palette::get(light);
             let nav_selected_bg = p
                 .panel
-                .lerp_to_gamma(p.accent, if light { 0.11 } else { 0.14 });
-            for surface in [p.bg, p.panel, p.sub, nav_selected_bg] {
+                .lerp_to_gamma(p.accent, if light { 0.14 } else { 0.18 });
+            let nav_selected_hover_bg = p
+                .panel
+                .lerp_to_gamma(p.accent, if light { 0.19 } else { 0.24 });
+            let warn_pill_bg = p
+                .panel
+                .lerp_to_gamma(p.warn, if light { 0.12 } else { 0.16 });
+            for surface in [p.bg, p.panel, p.sub] {
                 for color in [p.fg, p.muted, p.accent, p.green, p.purple, p.warn] {
                     assert!(
                         contrast_ratio(surface, color) >= 4.5,
@@ -680,6 +858,19 @@ mod tests {
                     );
                 }
             }
+            for surface in [nav_selected_bg, nav_selected_hover_bg] {
+                for color in [p.fg, p.muted, p.accent, p.warn] {
+                    assert!(
+                        contrast_ratio(surface, color) >= 4.5,
+                        "{surface:?} and {color:?}"
+                    );
+                }
+            }
+            assert!(
+                contrast_ratio(warn_pill_bg, p.warn) >= 4.5,
+                "{warn_pill_bg:?} and {:?}",
+                p.warn
+            );
         }
         for fill in [
             rgb(0x2565d6),
@@ -688,6 +879,87 @@ mod tests {
             PRIMARY_COBALT_PRESS,
         ] {
             assert!(contrast_ratio(Color32::WHITE, fill) >= 4.5, "{fill:?}");
+        }
+    }
+
+    #[test]
+    fn palette_checkbox_keeps_target_height_and_disabled_safety() {
+        for light in [true, false] {
+            let p = Palette::get(light);
+            let ctx = Context::default();
+            fonts(&ctx);
+            p.apply(&ctx, light);
+            ctx.style_mut(|s| {
+                s.animation_time = 0.0;
+                s.scroll_animation = style::ScrollAnimation::none();
+            });
+
+            let mut enabled_val = false;
+            let mut disabled_val = false;
+            let mut enabled_rect = Rect::NOTHING;
+            let mut disabled_rect = Rect::NOTHING;
+
+            let _ = ctx.run(
+                RawInput {
+                    time: Some(0.1),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        disabled_rect = ui
+                            .add_enabled_ui(false, |ui| {
+                                p.checkbox(ui, &mut disabled_val, "Geri yükleme noktası oluştur")
+                            })
+                            .inner
+                            .rect;
+                        enabled_rect = p
+                            .checkbox(ui, &mut enabled_val, "Gerekirse Gezgin’i yeniden başlat")
+                            .rect;
+                    });
+                },
+            );
+            assert!(disabled_rect.height() >= 32.0);
+            assert!(enabled_rect.height() >= 32.0);
+
+            let click_at = |pos: Pos2, time: f64| RawInput {
+                time: Some(time),
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Modifiers::NONE,
+                    },
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            };
+
+            let _ = ctx.run(click_at(disabled_rect.center(), 0.2), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let _ = ui.add_enabled_ui(false, |ui| {
+                        p.checkbox(ui, &mut disabled_val, "Geri yükleme noktası oluştur")
+                    });
+                    let _ = p.checkbox(ui, &mut enabled_val, "Gerekirse Gezgin’i yeniden başlat");
+                });
+            });
+            assert!(!disabled_val);
+
+            let _ = ctx.run(click_at(enabled_rect.center(), 0.3), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let _ = ui.add_enabled_ui(false, |ui| {
+                        p.checkbox(ui, &mut disabled_val, "Geri yükleme noktası oluştur")
+                    });
+                    let _ = p.checkbox(ui, &mut enabled_val, "Gerekirse Gezgin’i yeniden başlat");
+                });
+            });
+            assert!(enabled_val);
         }
     }
 

@@ -468,15 +468,24 @@ fn sidebar_nav_item(
     let active_t = anim_factor(ui.ctx(), id.with("a"), selected, anim_time);
     let painter = ui.painter();
 
+    let light = p.bg.r() > 128;
     let rest_fill = Color32::TRANSPARENT;
-    let hover_fill = p.sub;
-    let active_fill = p.accent.gamma_multiply(0.12);
+    let hover_fill = if light { rgb(0xe4e4e8) } else { rgb(0x232327) };
+    let active_idle_fill = p
+        .panel
+        .lerp_to_gamma(p.accent, if light { 0.14 } else { 0.18 });
+    let active_hover_fill = p
+        .panel
+        .lerp_to_gamma(p.accent, if light { 0.19 } else { 0.24 });
+    let active_fill = blend(active_idle_fill, active_hover_fill, hover_t);
     let bg = blend(blend(rest_fill, hover_fill, hover_t), active_fill, active_t);
     if bg.a() > 0 {
         painter.rect_filled(rect, 6.0, bg);
     }
     if active_t > 0.01 {
-        let stroke_col = p.accent.gamma_multiply(0.28 * active_t);
+        let stroke_col = p
+            .accent
+            .gamma_multiply((if light { 0.36 } else { 0.42 }) * active_t);
         painter.rect_stroke(
             rect,
             6.0,
@@ -487,6 +496,17 @@ fn sidebar_nav_item(
         let rail =
             Rect::from_center_size(pos2(rect.left() + 2.5, rect.center().y), vec2(2.5, bar_h));
         painter.rect_filled(rail, 1.5, p.accent);
+    } else if hover_t > 0.01 {
+        let hover_stroke = p
+            .border
+            .lerp_to_gamma(p.muted, 0.28)
+            .gamma_multiply(hover_t);
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.0_f32, hover_stroke),
+            StrokeKind::Inside,
+        );
     }
     if r.has_focus() {
         painter.rect_stroke(
@@ -574,7 +594,12 @@ fn sidebar_tweak_item(
     let painter = ui.painter();
 
     if hover_t > 0.01 {
-        painter.rect_filled(rect, 6.0, p.sub.gamma_multiply(hover_t));
+        let hover_fill = if p.bg.r() > 128 {
+            rgb(0xe4e4e8)
+        } else {
+            rgb(0x232327)
+        };
+        painter.rect_filled(rect, 6.0, hover_fill.gamma_multiply(hover_t));
         let rail = Rect::from_center_size(
             pos2(rect.left() + 2.5, rect.center().y),
             vec2(2.5, 18.0 * hover_t),
@@ -2112,7 +2137,7 @@ impl App {
                         }
 
                         let q = fold(self.query.trim());
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
 
                         let footer_reserve = 48.0;
                         ui.scope(|ui| {
@@ -2126,6 +2151,7 @@ impl App {
                                     let fav =
                                         self.settings.stars.iter().copied().collect::<Vec<_>>();
                                     let mut first = None;
+                                    let mut any_group_shown = false;
                                     for &(name, group) in
                                         std::iter::once(&("FAVORİLER", fav.as_slice()))
                                             .chain(GROUPS.iter())
@@ -2144,7 +2170,9 @@ impl App {
                                                 continue;
                                             }
                                             if !shown {
-                                                ui.add_space(9.0);
+                                                if any_group_shown {
+                                                    ui.add_space(9.0);
+                                                }
                                                 let (hdr_rect, _) = ui.allocate_exact_size(
                                                     vec2(ui.available_width(), 16.0),
                                                     Sense::hover(),
@@ -2164,6 +2192,7 @@ impl App {
                                                 );
                                                 ui.add_space(2.0);
                                                 shown = true;
+                                                any_group_shown = true;
                                             }
                                             let is_first = first.is_none();
                                             first.get_or_insert((i, None));
@@ -2610,9 +2639,16 @@ impl App {
         ui.add_space(6.0);
 
         if !self.notice.is_empty() {
+            let light = p.bg.r() > 128;
             Frame::new()
-                .fill(p.warn.gamma_multiply(0.09))
-                .stroke(Stroke::new(1.0_f32, p.warn.gamma_multiply(0.35)))
+                .fill(
+                    p.panel
+                        .lerp_to_gamma(p.warn, if light { 0.08 } else { 0.10 }),
+                )
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    p.warn.gamma_multiply(if light { 0.42 } else { 0.38 }),
+                ))
                 .corner_radius(8)
                 .inner_margin(Margin::symmetric(12, 7))
                 .show(ui, |ui| {
@@ -3482,8 +3518,9 @@ impl App {
                     self.settings.light =
                         mode == 1 || (mode == 0 && ui.ctx().system_theme() == Some(Theme::Light));
                 }
-                let b = ui
+                let b = p
                     .checkbox(
+                        ui,
                         &mut self.settings.slow,
                         "Düşük güç modu · ölçüm sıklığını azalt",
                     )
@@ -3495,16 +3532,18 @@ impl App {
                     );
                 }
                 let c = ui
-                    .add_enabled(
-                        !self.admin && cfg!(target_arch = "x86_64"),
-                        Checkbox::new(
+                    .add_enabled_ui(!self.admin && cfg!(target_arch = "x86_64"), |ui| {
+                        p.checkbox(
+                            ui,
                             &mut self.settings.auto_update,
                             "Açılışta yeni Rust sürümünü denetle ve ayrı klasöre indir",
-                        ),
-                    )
+                        )
+                    })
+                    .inner
                     .changed();
-                let d = ui
+                let d = p
                     .checkbox(
+                        ui,
                         &mut self.settings.auto_drivers,
                         "Sürücüler ekranını açınca Windows Update tekliflerini ara",
                     )
@@ -3564,10 +3603,10 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let mut point = self.admin && !self.states[i].skip_point;
                 if ui
-                    .add_enabled(
-                        self.admin,
-                        Checkbox::new(&mut point, "Geri yükleme noktası oluştur"),
-                    )
+                    .add_enabled_ui(self.admin, |ui| {
+                        p.checkbox(ui, &mut point, "Geri yükleme noktası oluştur")
+                    })
+                    .inner
                     .on_disabled_hover_text("Geri yükleme noktası için yönetici izni gerekir.")
                     .changed()
                 {
@@ -3576,7 +3615,8 @@ impl App {
                 if !self.admin {
                     ui.colored_label(p.warn, "Yönetici izni gerekir");
                 }
-                ui.checkbox(
+                p.checkbox(
+                    ui,
                     &mut self.states[i].restart,
                     "Gerekirse Gezgin’i yeniden başlat",
                 );
