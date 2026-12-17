@@ -97,6 +97,10 @@ enum SessionEvent {
     CloseBlocked,
     ElevateClose,
     OnExit,
+    AnalysisStart(u64),
+    AnalysisCancel(u64),
+    AnalysisReceived(u64),
+    AnalysisFailed(u64),
 }
 
 impl SessionEvent {
@@ -110,6 +114,10 @@ impl SessionEvent {
             Self::CloseBlocked => "close_blocked",
             Self::ElevateClose => "elevate_close",
             Self::OnExit => "on_exit",
+            Self::AnalysisStart(_) => "analysis_start",
+            Self::AnalysisCancel(_) => "analysis_cancel",
+            Self::AnalysisReceived(_) => "analysis_received",
+            Self::AnalysisFailed(_) => "analysis_failed",
         }
     }
 }
@@ -154,8 +162,15 @@ fn ensure_safe_session_dir(path: &Path) -> std::io::Result<()> {
 }
 
 fn format_session_line(page: usize, event: SessionEvent) -> String {
+    let suffix = match event {
+        SessionEvent::AnalysisStart(id)
+        | SessionEvent::AnalysisCancel(id)
+        | SessionEvent::AnalysisReceived(id)
+        | SessionEvent::AnalysisFailed(id) => format!(" run={id}"),
+        _ => String::new(),
+    };
     format!(
-        "time={} pid={} page={page} event={}\n",
+        "time={} pid={} page={page} event={}{suffix}\n",
         chrono::Local::now().to_rfc3339(),
         std::process::id(),
         event.as_str(),
@@ -264,6 +279,30 @@ impl SessionLog {
         let _ = write_session_line_to(base, &line);
     }
 }
+// The classic UI owns a single foreground task. Retain only its source page
+// and a process-local sequence number, never the purpose, arguments or report.
+#[derive(Default)]
+struct AnalysisTrace {
+    sequence: u64,
+    page: Option<usize>,
+}
+
+impl AnalysisTrace {
+    fn start(&mut self, log: &SessionLog, page: usize, args: &[String]) {
+        if matches!(page, 22 | 26) && args.first().is_some_and(|arg| arg == "analysis") {
+            self.sequence = self.sequence.saturating_add(1);
+            self.page = Some(page);
+            log.record(page, SessionEvent::AnalysisStart(self.sequence));
+        }
+    }
+
+    fn finish(&mut self, log: &SessionLog, event: fn(u64) -> SessionEvent) {
+        if let Some(page) = self.page.take() {
+            log.record(page, event(self.sequence));
+        }
+    }
+}
+
 fn initial_theme(legacy: &str) -> Settings {
     let value = legacy.trim().trim_start_matches('\u{feff}');
     Settings {
@@ -1069,6 +1108,7 @@ struct App {
     motion: MotionPolicy,
     page_changed_at: Instant,
     session_log: SessionLog,
+    analysis_trace: AnalysisTrace,
     elevating: bool,
 }
 struct TweakLink {
@@ -1307,6 +1347,7 @@ impl App {
             motion,
             page_changed_at: now,
             session_log: SessionLog::disabled(),
+            analysis_trace: AnalysisTrace::default(),
             elevating: false,
         };
         if let Some(token) = resume {
@@ -1413,6 +1454,8 @@ impl App {
                 .is_some_and(|(page, job)| *page == self.page && !job.write)
         {
             // Dropping a read-only Job cancels its worker and disconnects late results.
+            self.analysis_trace
+                .finish(&self.session_log, SessionEvent::AnalysisCancel);
             self.task = None;
             self.after = None;
         }
@@ -1490,6 +1533,7 @@ impl App {
         }
         self.states[i].result = None;
         self.states[i].only.clear();
+        self.analysis_trace.start(&self.session_log, i, &args);
         self.task = Some((i, Job::new(ctx, args, write)));
     }
     fn action(&mut self, ctx: &Context, label: &str, t: &str) {
@@ -1689,7 +1733,17 @@ impl App {
                 self.states[i].result = Some(r);
                 ctx.request_repaint()
             } else if i == 26 || (i == 22 && job.args.first().is_some_and(|s| s == "analysis")) {
+                // Receipt only describes worker delivery. The scan validates the report separately.
+                let received = r.is_ok();
                 self.scans[usize::from(i == 22)].receive(&job.args, job.write, r);
+                self.analysis_trace.finish(
+                    &self.session_log,
+                    if received {
+                        SessionEvent::AnalysisReceived
+                    } else {
+                        SessionEvent::AnalysisFailed
+                    },
+                );
             } else if i == 33 {
                 self.hardware.receive(r);
             } else if i == 17 {
@@ -2754,6 +2808,8 @@ impl App {
                             ui.colored_label(p.muted, "İşlem bitene kadar bekleyin.");
                         } else if ui.button("Durdur").clicked() {
                             j.stop();
+                            self.analysis_trace
+                                .finish(&self.session_log, SessionEvent::AnalysisCancel);
                         }
                     });
                 });
@@ -4096,6 +4152,8 @@ impl App {
 }
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.analysis_trace
+            .finish(&self.session_log, SessionEvent::AnalysisCancel);
         self.session_log.record(self.page, SessionEvent::OnExit);
     }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
@@ -5267,6 +5325,48 @@ mod tests {
 
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn analysis_log_pairs_only_anonymous_runs_and_ignores_late_results() {
+        let root = std::env::temp_dir().join(format!(
+            "winopt-analysis-log-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let log = SessionLog::for_base(root.clone());
+        let mut trace = AnalysisTrace::default();
+        let args = [
+            "analysis".into(),
+            "sensitive-purpose".into(),
+            "--json".into(),
+        ];
+        trace.start(&log, 22, &[]);
+        trace.start(&log, 26, &["measure".into()]);
+        trace.start(&log, 0, &args);
+        trace.start(&log, 22, &args);
+        trace.finish(&log, SessionEvent::AnalysisCancel);
+        trace.finish(&log, SessionEvent::AnalysisFailed);
+        trace.start(&log, 26, &args);
+        trace.finish(&log, SessionEvent::AnalysisReceived);
+        trace.start(&log, 22, &args);
+        trace.finish(&log, SessionEvent::AnalysisFailed);
+        let text = std::fs::read_to_string(root.join(r"WinOpt\Rust\session.log")).unwrap();
+        assert!(!text.contains("sensitive-purpose") && !text.contains("--json"));
+        assert_eq!(
+            text.lines()
+                .map(|line| line.split_once("page=").unwrap().1)
+                .collect::<Vec<_>>(),
+            [
+                "22 event=analysis_start run=1",
+                "22 event=analysis_cancel run=1",
+                "26 event=analysis_start run=2",
+                "26 event=analysis_received run=2",
+                "22 event=analysis_start run=3",
+                "22 event=analysis_failed run=3",
+            ]
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn session_log_distinguishes_lifecycle_events_without_per_frame_writes() {
