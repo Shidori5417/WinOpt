@@ -125,18 +125,176 @@ impl Drop for ExportCleanup {
         }
     }
 }
+fn timeout_seconds(command: &str) -> u64 {
+    match command {
+        "sensor-data" => 20,
+        "overview" => 90,
+        _ => 900,
+    }
+}
+struct ChildSpec {
+    write: bool,
+    queue: bool,
+    dns: bool,
+    scan: bool,
+    input: Option<String>,
+    limit: Duration,
+    nonce: Option<u128>,
+}
+fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now();
+    while !done() && deadline.elapsed() < limit {
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+fn join_if_finished<T>(handle: thread::JoinHandle<T>) {
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+fn run_child(
+    mut cmd: Command,
+    cancel: &AtomicBool,
+    progress: &Arc<AtomicU8>,
+    spec: ChildSpec,
+) -> Report {
+    let mut child = cmd
+        .creation_flags(0x08000000)
+        .stdin(if spec.queue || spec.input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("WinOpt motoru açılamadı. {e}"))?;
+    let _export = spec
+        .nonce
+        .map(|n| ExportCleanup(crate::overview::export_dir(child.id(), n)));
+    let group = if spec.write {
+        None
+    } else {
+        ProcessGroup::attach(&child)
+    };
+    let Some(stdout) = child.stdout.take() else {
+        if !spec.write {
+            drop(group);
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        return Err("Çıktı kanalı yok".into());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        if !spec.write {
+            drop(group);
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        return Err("Hata kanalı yok".into());
+    };
+    let scan = spec.scan;
+    let out = thread::spawn(move || {
+        if scan {
+            drain_limit(stdout, 64)
+        } else {
+            drain(stdout)
+        }
+    });
+    let progress = Arc::clone(progress);
+    let queue_or_dns = spec.queue || spec.dns;
+    let err = thread::spawn(move || {
+        if queue_or_dns {
+            queue_log(stderr, &progress)
+        } else {
+            drain(stderr)
+        }
+    });
+    let input_writer = spec.input.and_then(|input| {
+        child.stdin.take().map(|mut pipe| {
+            thread::spawn(move || {
+                use std::io::Write;
+                let _ = pipe.write_all(input.as_bytes());
+            })
+        })
+    });
+    let start = Instant::now();
+    let status = loop {
+        if spec.queue
+            && cancel.load(Ordering::Relaxed)
+            && let Some(mut pipe) = child.stdin.take()
+        {
+            use std::io::Write;
+            let _ = pipe.write_all(&[1]);
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        let cancelled = cancel.load(Ordering::Relaxed);
+        if !spec.write && (cancelled || start.elapsed() >= spec.limit) {
+            drop(child.stdin.take());
+            let _ = child.kill();
+            drop(group);
+            let _ = child.wait();
+            wait_for(Duration::from_millis(250), || {
+                out.is_finished()
+                    && err.is_finished()
+                    && input_writer
+                        .as_ref()
+                        .is_none_or(thread::JoinHandle::is_finished)
+            });
+            join_if_finished(out);
+            join_if_finished(err);
+            if let Some(writer) = input_writer {
+                join_if_finished(writer);
+            }
+            return Err(if cancelled {
+                "Tarama durduruldu."
+            } else {
+                "Süre doldu. Yeniden deneyin."
+            }
+            .into());
+        }
+        thread::sleep(Duration::from_millis(50))
+    };
+    drop(group);
+    if let Some(writer) = input_writer {
+        wait_for(Duration::from_millis(250), || writer.is_finished());
+        join_if_finished(writer);
+    }
+    let mut s = out.join().map_err(|_| "Çıktı okunamadı")?;
+    let e = err.join().map_err(|_| "Hata iletisi okunamadı")?;
+    if !e.is_empty() {
+        if !s.is_empty() {
+            s.push('\n');
+        }
+        s.push_str(&e);
+    }
+    if status.success() {
+        Ok(s)
+    } else if s.trim().is_empty() {
+        Err(format!("İşlem başarısız. {status}"))
+    } else {
+        Err(s)
+    }
+}
 fn execute(
     mut args: Vec<String>,
     cancel: &AtomicBool,
     write: bool,
     progress: Arc<AtomicU8>,
 ) -> Report {
+    let Some(cmd_name) = args.first().map(String::as_str) else {
+        return Err("Komut eksik.".into());
+    };
     let exe = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("winopt-cli.exe");
     let queue = write && queue_job(&args);
-    let storage = args[0] == "storage";
+    let storage = cmd_name == "storage";
     let scan = storage && args.iter().any(|s| s == "--json");
+    let dns = cmd_name == "bench" && args.iter().any(|s| s == "--json");
+    let limit = Duration::from_secs(timeout_seconds(cmd_name));
     let input = if storage
         && let Some(i) = args.iter().position(|s| s == "--only")
         && let Some(ids) = args.get_mut(i + 1)
@@ -147,7 +305,6 @@ fn execute(
         None
     };
     let mut cmd = Command::new(exe);
-    let dns = args[0] == "bench" && args.iter().any(|s| s == "--json");
     if dns {
         cmd.env("WINOPT_DNS_PROGRESS", "1");
     }
@@ -167,90 +324,21 @@ fn execute(
     if !write && cancel.load(Ordering::Relaxed) {
         return Err("Tarama durduruldu.".into());
     }
-    let mut child = cmd
-        .args(&args)
-        .creation_flags(0x08000000)
-        .stdin(if queue || input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("WinOpt motoru açılamadı. {e}"))?;
-    let _export = token.map(|n| ExportCleanup(crate::overview::export_dir(child.id(), n)));
-    let group = if write {
-        None
-    } else {
-        ProcessGroup::attach(&child)
-    };
-    let stdout = child.stdout.take().ok_or("Çıktı kanalı yok")?;
-    let stderr = child.stderr.take().ok_or("Hata kanalı yok")?;
-    let out = thread::spawn(move || {
-        if scan {
-            drain_limit(stdout, 64)
-        } else {
-            drain(stdout)
-        }
-    });
-    if let Some(input) = input
-        && let Some(mut pipe) = child.stdin.take()
-    {
-        use std::io::Write;
-        let _ = pipe.write_all(input.as_bytes());
-    }
-    let err = thread::spawn(move || {
-        if queue || dns {
-            queue_log(stderr, &progress)
-        } else {
-            drain(stderr)
-        }
-    });
-    let start = Instant::now();
-    let limit = match args[0].as_str() {
-        "sensor-data" => 20,
-        "overview" => 90,
-        _ => 900,
-    };
-    let status = loop {
-        if queue
-            && cancel.load(Ordering::Relaxed)
-            && let Some(mut pipe) = child.stdin.take()
-        {
-            use std::io::Write;
-            let _ = pipe.write_all(&[1]);
-        }
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
-        }
-        if !write && (cancel.load(Ordering::Relaxed) || start.elapsed().as_secs() >= limit) {
-            drop(group);
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(if cancel.load(Ordering::Relaxed) {
-                "Tarama durduruldu."
-            } else {
-                "Süre doldu. Yeniden deneyin."
-            }
-            .into());
-        }
-        thread::sleep(Duration::from_millis(100))
-    };
-    drop(group);
-    let mut s = out.join().map_err(|_| "Çıktı okunamadı")?;
-    let e = err.join().map_err(|_| "Hata iletisi okunamadı")?;
-    if !e.is_empty() {
-        s.push('\n');
-        s.push_str(&e);
-    }
-    if status.success() {
-        Ok(s)
-    } else if s.trim().is_empty() {
-        Err(format!("İşlem başarısız. {status}"))
-    } else {
-        Err(s)
-    }
+    cmd.args(&args);
+    run_child(
+        cmd,
+        cancel,
+        &progress,
+        ChildSpec {
+            write,
+            queue,
+            dns,
+            scan,
+            input,
+            limit,
+            nonce: token,
+        },
+    )
 }
 static OVERVIEW_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 struct OverviewGuard;
@@ -458,5 +546,187 @@ mod tests {
     fn long_output_does_not_grow_indefinitely() {
         let out = drain(std::io::repeat(b'A').take(5_000_000));
         assert!(out.len() < 4_200_000 && out.contains("sınırlandı"));
+    }
+    #[test]
+    fn empty_args_and_timeouts_fail_cleanly_without_panicking() {
+        let cancel = AtomicBool::new(false);
+        let progress = Arc::new(AtomicU8::new(255));
+        assert_eq!(
+            execute(vec![], &cancel, false, progress.clone()),
+            Err("Komut eksik.".into())
+        );
+        assert_eq!(timeout_seconds("sensor-data"), 20);
+        assert_eq!(timeout_seconds("overview"), 90);
+        assert_eq!(timeout_seconds("analysis"), 900);
+        assert_eq!(timeout_seconds("profiles"), 900);
+
+        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let ping = std::path::PathBuf::from(system).join(r"System32\PING.EXE");
+        let mut cmd = Command::new(&ping);
+        cmd.args(["127.0.0.1", "-n", "10"]);
+        let timeout_err = run_child(
+            cmd,
+            &cancel,
+            &progress,
+            ChildSpec {
+                write: false,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: None,
+                limit: Duration::from_millis(120),
+                nonce: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(timeout_err, "Süre doldu. Yeniden deneyin.");
+
+        let cancelled = AtomicBool::new(true);
+        let mut cmd = Command::new(&ping);
+        cmd.args(["127.0.0.1", "-n", "10"]);
+        let cancel_err = run_child(
+            cmd,
+            &cancelled,
+            &progress,
+            ChildSpec {
+                write: false,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: None,
+                limit: Duration::from_secs(5),
+                nonce: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(cancel_err, "Tarama durduruldu.");
+    }
+    #[test]
+    fn non_zero_exit_and_write_protection_behave_correctly() {
+        let cancel = AtomicBool::new(true);
+        let progress = Arc::new(AtomicU8::new(255));
+        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let cmd_exe = std::path::PathBuf::from(&system).join(r"System32\cmd.exe");
+
+        let mut fail_empty = Command::new(&cmd_exe);
+        fail_empty.args(["/d", "/c", "exit", "7"]);
+        let err = run_child(
+            fail_empty,
+            &AtomicBool::new(false),
+            &progress,
+            ChildSpec {
+                write: false,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: None,
+                limit: Duration::from_secs(5),
+                nonce: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.starts_with("İşlem başarısız.") && err.contains('7'),
+            "{err}"
+        );
+
+        let mut fail_msg = Command::new(&cmd_exe);
+        fail_msg.args(["/d", "/c", "echo hata-mesaji 1>&2 & exit 5"]);
+        let err_msg = run_child(
+            fail_msg,
+            &AtomicBool::new(false),
+            &progress,
+            ChildSpec {
+                write: false,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: None,
+                limit: Duration::from_secs(5),
+                nonce: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            !err_msg.starts_with('\n') && err_msg.contains("hata-mesaji"),
+            "{err_msg:?}"
+        );
+
+        let mut write_cmd = Command::new(&cmd_exe);
+        write_cmd.args(["/d", "/c", "ping 127.0.0.1 -n 2 >nul & echo tamam"]);
+        let out = run_child(
+            write_cmd,
+            &cancel,
+            &progress,
+            ChildSpec {
+                write: true,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: None,
+                limit: Duration::from_millis(20),
+                nonce: None,
+            },
+        )
+        .unwrap();
+        assert!(out.contains("tamam"), "{out:?}");
+    }
+    #[test]
+    fn large_stdin_with_stderr_and_bounded_join_do_not_deadlock() {
+        let cancel = AtomicBool::new(false);
+        let progress = Arc::new(AtomicU8::new(255));
+        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let cmd_exe = std::path::PathBuf::from(&system).join(r"System32\cmd.exe");
+
+        let mut cmd = Command::new(&cmd_exe);
+        cmd.args([
+            "/d",
+            "/c",
+            "for /l %i in (1,1,600) do @echo stderr-line-%i 1>&2",
+        ]);
+        let start = Instant::now();
+        let out = run_child(
+            cmd,
+            &cancel,
+            &progress,
+            ChildSpec {
+                write: false,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: Some("x,".repeat(12_000)),
+                limit: Duration::from_secs(5),
+                nonce: None,
+            },
+        )
+        .unwrap();
+        assert!(out.contains("stderr-line-600") && start.elapsed() < Duration::from_secs(4));
+
+        let mut slow_grandchild = Command::new(&cmd_exe);
+        slow_grandchild.args(["/d", "/c", "ping 127.0.0.1 -n 10"]);
+        let kill_start = Instant::now();
+        let timeout_err = run_child(
+            slow_grandchild,
+            &cancel,
+            &progress,
+            ChildSpec {
+                write: false,
+                queue: false,
+                dns: false,
+                scan: false,
+                input: None,
+                limit: Duration::from_millis(120),
+                nonce: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(timeout_err, "Süre doldu. Yeniden deneyin.");
+        assert!(kill_start.elapsed() < Duration::from_secs(3));
+
+        let wait_start = Instant::now();
+        let sleeper = thread::spawn(|| thread::sleep(Duration::from_millis(400)));
+        wait_for(Duration::from_millis(40), || sleeper.is_finished());
+        assert!(wait_start.elapsed() < Duration::from_millis(250));
+        let _ = sleeper.join();
     }
 }
