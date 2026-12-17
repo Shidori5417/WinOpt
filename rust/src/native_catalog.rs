@@ -10,16 +10,20 @@ const CATEGORIES: std::ops::Range<usize> = 2..8;
 #[derive(Default)]
 pub(super) struct Catalog {
     index: usize,
-    controls: [Control; 4],
+    controls: [Control; 7],
     source: Option<serde_json::Value>,
     job: Option<Job>,
     status: panels::State,
     first: usize,
     wheel: f32,
+    filter: usize,
+    groups: [Vec<usize>; 3],
+    done: usize,
+    review_opened: bool,
 }
 
 fn state(row: &Row) -> &'static str {
-    if row.error.is_some() {
+    if row.error.is_some() || row.applied > row.total {
         "Okunamadı"
     } else if row.total == 0 {
         "Desteklenmiyor"
@@ -34,17 +38,62 @@ fn state(row: &Row) -> &'static str {
 
 impl Catalog {
     pub fn ids(&self) -> Vec<usize> {
-        (10..=13).collect()
+        vec![10, 11, 14, 15, 16, 12, 13]
+    }
+
+    fn reset_results(&mut self) {
+        self.job = None;
+        self.status = panels::State::default();
+        self.first = 0;
+        self.wheel = 0.;
+        self.done = 0;
+        for indices in &mut self.groups {
+            indices.clear();
+        }
+    }
+
+    // Rebuild on a completed audit only. Scrolling and hover never rescan the catalog.
+    fn index_results(&mut self) {
+        let Some(items) = self.source.as_ref().and_then(|v| v["tweaks"].as_array()) else {
+            return;
+        };
+        let Some(rows) = &self.status.audit else {
+            return;
+        };
+        for indices in &mut self.groups {
+            indices.clear();
+        }
+        self.done = 0;
+        for (idx, item) in items.iter().enumerate() {
+            self.groups[0].push(idx);
+            match item["id"].as_str().and_then(|id| rows.get(id)) {
+                Some(row) if row.pending() => self.groups[1].push(idx),
+                Some(row) if row.available() && row.applied == row.total => self.done += 1,
+                Some(row) if row.error.is_none() && row.applied <= row.total => {}
+                _ => self.groups[2].push(idx),
+            }
+        }
+    }
+
+    fn select(&mut self, filter: usize) {
+        if self.filter != filter && filter < self.groups.len() {
+            self.filter = filter;
+            self.first = 0;
+            self.wheel = 0.;
+        }
     }
 
     fn start(&mut self, page: usize) {
         // Dropping a Job cancels its read-only process and disconnects late replies.
-        self.job = None;
-        self.first = 0;
-        self.wheel = 0.;
-        self.status = panels::State::default();
+        self.reset_results();
+        self.review_opened = false;
         self.source = panels::catalog(page);
-        if self.source.is_none() {
+        if self
+            .source
+            .as_ref()
+            .and_then(|v| v["tweaks"].as_array())
+            .is_none_or(Vec::is_empty)
+        {
             self.status.audit_error = Some("Katalog açılamadı.".into());
             return;
         }
@@ -107,10 +156,13 @@ impl Catalog {
             self.index = (old + 1) % n;
         }
         let page = CATEGORIES.start + self.index;
-        if old != self.index
+        if manage {
+            self.reset_results();
+            self.review_opened = true;
+        } else if old != self.index
             || refresh
             || (ui.input.key == Some(0x74) && self.job.is_none())
-            || (self.source.is_none() && self.status.audit_error.is_none())
+            || (!self.review_opened && self.source.is_none() && self.status.audit_error.is_none())
         {
             self.start(page);
         }
@@ -125,37 +177,62 @@ impl Catalog {
             self.job = None;
             if let Some(source) = self.source.as_ref() {
                 self.status.receive_audit(source, result);
+                self.index_results();
             }
         }
         if self.job.is_some() {
             ui.canvas.request_repaint_after(80);
         }
-        let top = t + 89.;
+        let width = (r - l + 10.) / 3.;
+        for (idx, label) in ["Tümü", "Eksikler", "Okunamadı"].into_iter().enumerate() {
+            let x = l + width * idx as f32;
+            let title = if self.status.audit.is_some() {
+                format!("{label}  ({})", self.groups[idx].len())
+            } else {
+                label.into()
+            };
+            if ui.menu_item(
+                &mut self.controls[idx + 4],
+                idx + 14,
+                [x, t + 84., x + width - 10., t + 122.],
+                &title,
+                self.filter == idx,
+            ) {
+                self.select(idx);
+                ui.canvas.request_repaint_after(1);
+            }
+        }
+        let top = t + 135.;
         let height = b - 56. - top;
         let visible = ((height / 44.).floor() as usize).max(1);
-        let count = self
-            .source
-            .as_ref()
-            .and_then(|v| v["tweaks"].as_array())
-            .map_or(0, Vec::len);
+        let count = self.groups[self.filter].len();
         self.scroll(ui.input.key, ui.input.wheel, count, visible);
-        let summary = if let Some(rows) = &self.status.audit {
-            let done = rows
-                .values()
-                .filter(|row| row.available() && !row.pending())
-                .count();
-            let pending = rows.values().filter(|row| row.pending()).count();
+        let summary = if self.review_opened {
+            "Değişikliklerden sonra Yenile ile tekrar denetleyin.".into()
+        } else if self.status.audit.is_some() {
+            let done = self.done;
+            let pending = self.groups[1].len();
+            let failed = self.groups[2].len();
             format!(
-                "{done} uygulanmış   ·   {pending} eksik veya kısmi   ·   {} diğer",
-                count.saturating_sub(done + pending)
+                "{done} uygulanmış   ·   {pending} eksik veya kısmi   ·   {} desteklenmiyor",
+                self.groups[0].len().saturating_sub(done + pending + failed)
             )
         } else if self.status.audit_error.is_some() {
             "Denetim başarısız. Yeniden taramak için Yenile’yi seçin.".into()
         } else {
             "Windows ayarları denetleniyor…".into()
         };
-        ui.canvas
-            .label([l, t + 46., r - 67., t + 79.], summary, 14., false, s.muted);
+        ui.canvas.label(
+            [l, t + 46., r - 67., t + 79.],
+            if self.status.audit.is_some() {
+                summary.as_str()
+            } else {
+                "Denetim durumu"
+            },
+            14.,
+            false,
+            s.muted,
+        );
         ui.canvas.label(
             [r - 59., t + 46., r, t + 79.],
             format!("{} / {n}", self.index + 1),
@@ -164,9 +241,28 @@ impl Catalog {
             s.accent,
         );
         ui.canvas.rounded_rect([l, top, r, b - 56.], 11., s.surface);
-        if let Some(items) = self.source.as_ref().and_then(|v| v["tweaks"].as_array()) {
+        if count == 0 {
+            let message = if self.status.audit.is_none() {
+                summary.as_str()
+            } else {
+                "Bu filtreye uyan ayar yok."
+            };
+            ui.canvas.label(
+                [l + 15., top, r - 15., b - 56.],
+                message,
+                15.,
+                true,
+                s.muted,
+            );
+        } else if let Some(items) = self.source.as_ref().and_then(|v| v["tweaks"].as_array()) {
             let step = height / visible as f32;
-            for (idx, item) in items.iter().skip(self.first).take(visible).enumerate() {
+            for (idx, &index) in self.groups[self.filter]
+                .iter()
+                .skip(self.first)
+                .take(visible)
+                .enumerate()
+            {
+                let item = &items[index];
                 let y = top + idx as f32 * step;
                 if idx != 0 {
                     ui.canvas.line([l + 14., y], [r - 16., y], 1., s.edge);
@@ -176,7 +272,7 @@ impl Catalog {
                     .audit
                     .as_ref()
                     .and_then(|a| a.get(item["id"].as_str()?));
-                let color = if row.is_some_and(|v| v.available() && !v.pending()) {
+                let color = if row.is_some_and(|v| v.available() && v.applied == v.total) {
                     s.accent
                 } else {
                     s.muted
@@ -191,7 +287,7 @@ impl Catalog {
                 ui.canvas.circle([r - 132., y + step * 0.5], 3., color);
                 ui.canvas.label(
                     [r - 121., y, r - 9., y + step],
-                    row.map_or("—", state),
+                    row.map_or("Okunamadı", state),
                     13.,
                     true,
                     color,
@@ -204,8 +300,10 @@ impl Catalog {
                     .rounded_rect([r - 6., y, r - 2., y + visible as f32 * unit], 2., s.muted);
             }
         }
-        let range = if count == 0 {
-            "Ayar bulunamadı".into()
+        let range = if self.status.audit.is_none() {
+            String::new()
+        } else if count == 0 {
+            "0 ayar".into()
         } else {
             format!(
                 "{}–{} / {count} ayar",
@@ -227,6 +325,52 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filter_index_handles_missing_failed_pending_and_unsupported() {
+        let mut c = Catalog {
+            source: Some(
+                serde_json::json!({"tweaks":[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"},{"id":"e"},{"id":"f"}]}),
+            ),
+            ..Default::default()
+        };
+        let row = |total, applied, error| Row {
+            total,
+            applied,
+            error,
+            admin: false,
+        };
+        c.status.audit = Some(
+            [
+                ("a".into(), row(1, 1, None)),
+                ("b".into(), row(2, 1, None)),
+                ("c".into(), row(1, 1, Some("failed".into()))),
+                ("d".into(), row(0, 0, None)),
+                ("f".into(), row(1, 2, None)),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        c.index_results();
+        assert_eq!(c.done, 1);
+        assert_eq!(c.groups, [vec![0, 1, 2, 3, 4, 5], vec![1], vec![2, 4, 5]]);
+        c.first = 5;
+        c.wheel = 0.5;
+        c.select(2);
+        assert_eq!((c.first, c.wheel), (0, 0.));
+        c.reset_results();
+        assert!(c.status.audit.is_none() && c.groups.iter().all(Vec::is_empty));
+        assert_eq!(c.done, 0);
+    }
+    #[test]
+    fn incomplete_audit_has_no_successful_empty_filter() {
+        let source = serde_json::json!({"tweaks":[{"id":"absent"}]});
+        let mut c = Catalog::default();
+        c.status.receive_audit(&source, Ok("{}".into()));
+        c.source = Some(source);
+        c.index_results();
+        assert!(c.status.audit.is_none() && c.status.audit_error.is_some());
+        assert_eq!(c.done, 0);
+    }
     #[test]
     fn audit_actions_are_read_only() {
         for page in CATEGORIES {

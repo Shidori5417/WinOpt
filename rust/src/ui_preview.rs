@@ -133,6 +133,9 @@ impl Shell {
             if self.page == 1 {
                 self.monitor.leave();
             }
+            if self.page == 2 {
+                self.catalog = Default::default();
+            }
             *ui.focus = Focus::default();
             self.page = target;
             self.failed = false;
