@@ -1,4 +1,30 @@
 //! WinOpt UI uses device-independent pixels and straight RGBA colors.
+mod gpu;
+mod host;
+mod text;
+pub use host::run;
+use windows::{Win32::Foundation::HWND, core::Result};
+
+struct Renderer {
+    text: text::TextRenderer,
+    gpu: gpu::Gpu,
+    canvas: Canvas,
+}
+impl Renderer {
+    fn new(hwnd: HWND, w: u32, h: u32, dpi: f32, force_warp: bool) -> Result<Self> {
+        let gpu = gpu::Gpu::new(hwnd, w, h, force_warp)?;
+        let text = text::TextRenderer::new(&gpu.surface()?, dpi)?;
+        let canvas = Canvas::new(w as f32 * 96. / dpi, h as f32 * 96. / dpi, gpu.is_warp());
+        Ok(Self { text, gpu, canvas })
+    }
+    fn frame(&mut self, input: Input, app: &mut dyn FnMut(&mut Canvas, Input)) -> Result<()> {
+        self.canvas.reset();
+        app(&mut self.canvas, input);
+        self.gpu.draw(self.canvas.clear, &self.canvas.vertices)?;
+        self.text.draw(&self.canvas.labels)?;
+        self.gpu.present()
+    }
+}
 pub type Color = [f32; 4];
 pub type Rect = [f32; 4];
 
