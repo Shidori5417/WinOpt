@@ -12,10 +12,13 @@ if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
 $oldFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
     $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$root=/winopt" + [char]31 + "--remap-path-prefix=$HOME=/build"
+    if ($env:USERPROFILE -and $env:USERPROFILE -ne $HOME) {
+        $env:CARGO_ENCODED_RUSTFLAGS += [char]31 + "--remap-path-prefix=$($env:USERPROFILE)=/userprofile"
+    }
     if ($TargetDir) {
         $env:CARGO_ENCODED_RUSTFLAGS += [char]31 + "--remap-path-prefix=$target=/target"
     }
-    cargo build --manifest-path $manifest --target-dir $target --bins --locked --release
+    cargo build --manifest-path $manifest --target-dir $target --no-default-features --bins --locked --release
     if ($LASTEXITCODE) { throw 'Rust build failed' }
 } finally {
     $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
@@ -54,7 +57,13 @@ foreach ($exe in Get-ChildItem "$folder\*.exe") {
         throw "Expected a native x64 executable: $exe"
     }
     foreach ($enc in [Text.Encoding]::UTF8,[Text.Encoding]::Unicode) {
-        if ($enc.GetString($bytes).Contains($env:USERPROFILE)) {throw "Local profile path found in $exe"}
+        $text = $enc.GetString($bytes)
+        if ($env:USERPROFILE -and $text.IndexOf($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "Local profile path found in $exe"
+        }
+        foreach ($marker in 'WINOPT_VISUAL_TEST','WINOPT_TEST_') {
+            if ($text.Contains($marker)) {throw "Visual test harness marker $marker found in production $exe"}
+        }
     }
 }
 # Keep the explicit winopt.cmd compatibility launcher. Neither binary calls it.

@@ -36,6 +36,43 @@ fn native_executables_have_windows_icons() {
 }
 
 #[test]
+fn production_binaries_exclude_visual_test_harness() {
+    let contains_ascii_or_utf16 = |bytes: &[u8], marker: &str| {
+        let utf8 = marker.as_bytes();
+        let utf16: Vec<u8> = marker.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes.windows(utf8.len()).any(|w| w == utf8)
+            || bytes.windows(utf16.len()).any(|w| w == utf16.as_slice())
+    };
+    let assert_no_visual_test = |path: &Path| {
+        let bytes = fs::read(path).unwrap();
+        for marker in ["WINOPT_VISUAL_TEST", "WINOPT_TEST_"] {
+            assert!(
+                !contains_ascii_or_utf16(&bytes, marker),
+                "Visual test harness marker {marker} found in {}",
+                path.display()
+            );
+        }
+    };
+    #[cfg(not(feature = "image"))]
+    assert_no_visual_test(Path::new(env!("CARGO_BIN_EXE_winopt")));
+    #[cfg(feature = "image")]
+    {
+        let bytes = fs::read(env!("CARGO_BIN_EXE_winopt")).unwrap();
+        assert!(
+            contains_ascii_or_utf16(&bytes, "WINOPT_VISUAL_TEST"),
+            "Expected visual test harness marker when image/visual_test feature is enabled"
+        );
+    }
+    assert_no_visual_test(Path::new(env!("CARGO_BIN_EXE_winopt-cli")));
+    if let Some(zip) = std::env::var_os("WINOPT_VERIFY_PACKAGE") {
+        let folder = Path::new(&zip).parent().unwrap().join("WinOpt");
+        for name in ["winopt.exe", "winopt-cli.exe"] {
+            assert_no_visual_test(&folder.join(name));
+        }
+    }
+}
+
+#[test]
 fn missing_portable_catalogs_never_use_the_parent_or_current_directory() {
     let root = std::env::temp_dir().join(format!("WinOpt-İzole-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
