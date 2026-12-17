@@ -54,14 +54,14 @@ fn rgb(n: u32) -> Color {
     let c = |s: u32| ((n >> s) & 255) as f32 / 255.;
     [c(16), c(8), c(0), 1.]
 }
-const NAV: [&str; 7] = [
-    "Genel bakış",
-    "Canlı izleme",
-    "Ayar denetimi",
-    "Profiller",
-    "Tüm araçlar",
-    "Sistem sağlığı",
-    "Donanım",
+const NAV: [(&str, u32, &str); 7] = [
+    ("Genel bakış", 112, "F1"),
+    ("Canlı izleme", 113, "F2"),
+    ("Ayar denetimi", 114, "F3"),
+    ("Profiller", 115, "F4"),
+    ("Tüm araçlar", 117, "F6"),
+    ("Sistem sağlığı", 118, "F7"),
+    ("Donanım", 119, "F8"),
 ];
 
 #[derive(Default)]
@@ -132,7 +132,7 @@ impl Shell {
             .label([62., 16., 178., 62.], "WinOpt", 22., true, s.text);
         ui.canvas.line([22., 70.], [162., 70.], 1., s.edge);
         let mut target = self.page;
-        for (j, title) in NAV.iter().enumerate() {
+        for (j, &(title, key, hint)) in NAV.iter().enumerate() {
             let t = 86. + j as f32 * 43.;
             if ui.menu_item(
                 &mut self.nav[j],
@@ -140,10 +140,12 @@ impl Shell {
                 [13., t, 171., t + 36.],
                 title,
                 j == self.page,
-            ) || ui.input.key == Some(0x70 + j as u32 + u32::from(j >= 4))
+            ) || ui.input.key == Some(key)
             {
                 target = j;
             }
+            ui.canvas
+                .label([143., t, 169., t + 36.], hint, 12., false, s.muted);
         }
         if self.page != target {
             if self.page == 1 {
@@ -592,6 +594,15 @@ pub fn run(warp: bool) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_hints_are_unique_and_leave_f5_for_refresh() {
+        for (index, &(_, key, hint)) in NAV.iter().enumerate() {
+            assert_eq!(hint, format!("F{}", key - 111));
+            assert_ne!(key, 116);
+            assert!(NAV[..index].iter().all(|entry| entry.1 != key));
+            assert!(86. + index as f32 * 43. + 36. < 500. - 98.);
+        }
+    }
     #[test]
     fn resizing_keeps_the_focused_tool_visible() {
         let mut view = View::default();

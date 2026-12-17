@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "winopt"
-version = "1.5.8"
+version = "1.5.9"
 dependencies = [
  "base64",
  "chrono",
@@ -2825,7 +2825,7 @@ dependencies = [
 
 [[package]]
 name = "winopt-ui"
-version = "1.5.8"
+version = "1.5.9"
 dependencies = [
  "windows",
  "windows-numerics",

@@ -5,21 +5,23 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.4.0
+## WinOpt UI · 1.5.9
 
 Bu dalı derledikten sonra **Genel bakış → WinOpt UI** ile yeni arayüzü açın. Aynı düğme **Ayarlar ve sürüm** ekranında da bulunur. Doğrudan açmak için `winopt.exe --ui` kullanabilirsiniz. Eski `--ui-preview` komutu da çalışır.
 
 | Ekran | İşlev |
 | --- | --- |
 | **F1** Genel bakış | Bellek ve sistem diskinde kullanılan veya boş kapasiteyi gösterir. |
-| **F2** Canlı izleme | CPU, RAM ve GPU yükünün son 60 ölçümünü ve erişilebilen sıcaklıkları gösterir. |
-| **F3** Ayar denetimi | Altı kategorideki ayarları okur. Sağ ve sol oklarla kategori değiştirebilirsiniz. |
-| **F4** Profiller | Kullanım amacınıza göre analiz yapar ve bir profil önerir. |
-| Tüm araçlar | Klasik arayüzün 34 ekranını ayrı pencerede açar. |
+| **F2** Canlı izleme | CPU, RAM ve GPU yükünün son 60 ölçümünü ve erişilebilen sıcaklıkları gösterir. Düşük güç modunda işlemci ve bellek 3, GPU 6 saniyede bir ölçülür. |
+| **F3** Ayar denetimi | Altı kategoriyi tarar. Eksik ve okunamayan ayarları ayrı listeleyebilirsiniz. Sağ ve sol oklarla kategori değiştirebilirsiniz. |
+| **F4** Profiller | Kullanım amacınıza göre analiz yapar ve bir profil önerir. Oklarla önerilerin risk ve izin ayrıntılarını inceleyin. |
+| **F6** Tüm araçlar | Klasik arayüzün 34 ekranına erişim sağlar. Sayfa değiştirmek için Page Up ve Page Down kullanın. |
+| **F7** Sistem sağlığı | Son 7 günün olaylarını özetler. Kısmi raporlarda puan göstermez. |
+| **F8** Donanım | Sekiz bileşen kategorisini listeler. Oklarla kategori ve satır değiştirin. |
 
 **Ayarları yönet** ve **Profili incele** sizi klasik arayüzde ilgili ekrana götürür. Bu geçiş ayarları otomatik uygulamaz. Değişiklikleri önizleyip onaylamanız gerekir. Normal başlatmada klasik arayüz açılır.
 
-**T** temayı değiştirir. **F5** genel bakışı veya ayar denetimini yeniler. **Tab** ve **Shift + Tab** ile odağı taşıyın, **Enter** veya **Boşluk** ile seçin.
+Başlangıçta klasik arayüzün tema ve düşük güç tercihleri kullanılır. **T** açık pencerenin temasını değiştirir. **F5** genel bakış, ayar denetimi, sistem sağlığı ve donanım ekranlarını yeniler. **Tab** ve **Shift + Tab** ile odağı taşıyın, **Enter** veya **Boşluk** ile seçin.
 
 [WinOpt UI](rust/winopt-ui) çizim için Direct3D 11, metinler için DirectWrite ve Direct2D kullanır. Windows animasyonları kapalıyken de canlı veriler yenilenir. Aşağıdaki indirme bağlantıları son kararlı sürüme gider.
 
