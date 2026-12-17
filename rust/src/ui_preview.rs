@@ -73,6 +73,7 @@ struct Shell {
     prev: Control,
     next: Control,
     group: usize,
+    capacity: usize,
     failed: bool,
 }
 fn launch(page: usize, key: Option<&str>) -> std::io::Result<()> {
@@ -92,13 +93,23 @@ impl Shell {
         let per = (rows * cols).min(12);
         let count = crate::pages::PAGES.len();
         let groups = count.div_ceil(per);
+        if self.capacity != per {
+            let anchor = ui
+                .focus
+                .current()
+                .and_then(|id| id.checked_sub(200))
+                .filter(|index| *index < count)
+                .unwrap_or(self.group * self.capacity);
+            self.group = anchor / per;
+            self.capacity = per;
+        }
         self.group = self.group.min(groups - 1);
         let mut ids = match self.page {
             0 => vec![1, 2, 3],
             1 => vec![10, 11],
             2 => self.catalog.ids(),
             3 => self.profiles.ids(),
-            _ => (20..20 + (count - self.group * per).min(per))
+            _ => (200 + self.group * per..200 + count.min((self.group + 1) * per))
                 .chain([40, 41])
                 .collect(),
         };
@@ -124,7 +135,7 @@ impl Shell {
                 [13., t, 171., t + 41.],
                 title,
                 j == self.page,
-            ) || ui.input.key == Some(0x70 + j as u32) && j < 4
+            ) || ui.input.key == Some(0x70 + j as u32 + u32::from(j >= 4))
             {
                 target = j;
             }
@@ -135,6 +146,9 @@ impl Shell {
             }
             if self.page == 2 {
                 self.catalog = Default::default();
+            }
+            if self.page == 3 {
+                self.profiles = Default::default();
             }
             *ui.focus = Focus::default();
             self.page = target;
@@ -192,10 +206,18 @@ impl Shell {
                     [right - 110., h - 100., right, h - 58.],
                     "Sonraki",
                 );
-                if back || ui.input.key == Some(37) {
+                let old_group = self.group;
+                if back || matches!(ui.input.key, Some(37 | 33)) {
                     self.group = (self.group + groups - 1) % groups;
-                } else if next || ui.input.key == Some(39) {
+                } else if next || matches!(ui.input.key, Some(39 | 34)) {
                     self.group = (self.group + 1) % groups;
+                } else if ui.input.key == Some(36) {
+                    self.group = 0;
+                } else if ui.input.key == Some(35) {
+                    self.group = groups - 1;
+                }
+                if self.group != old_group && ui.focus.current().is_some_and(|id| id >= 200) {
+                    *ui.focus = Focus::default();
                 }
                 ui.canvas.label(
                     [(left + right) * 0.5 - 20., h - 100., right - 122., h - 58.],
@@ -218,7 +240,7 @@ impl Shell {
                     let y = 120. + (k / cols) as f32 * dy;
                     if ui.menu_item(
                         &mut self.tools[k],
-                        20 + k,
+                        200 + j,
                         [x, y, x + dx - 12., y + dy - 11.],
                         item.name,
                         false,
@@ -547,6 +569,36 @@ pub fn run(warp: bool) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resizing_keeps_the_focused_tool_visible() {
+        let mut view = View::default();
+        let mut snapshot = Snapshot {
+            ram: None,
+            disk: None,
+            time: String::new(),
+        };
+        for (width, key, expected) in [
+            (1100., 117, None),
+            (1100., 34, None),
+            (1100., 9, Some(212)),
+            (760., 0, Some(212)),
+            (760., 36, None),
+            (760., 9, Some(200)),
+        ] {
+            let mut c = Canvas::new(width, 550., false);
+            view.draw(
+                &mut c,
+                Input {
+                    key: Some(key),
+                    ..Default::default()
+                },
+                &mut snapshot,
+                0.,
+            );
+            assert_eq!(view.shell.page, 4);
+            assert_eq!(view.focus.current(), expected);
+        }
+    }
     #[test]
     fn navigation_consumes_activation_and_resets_page_focus() {
         let mut view = View::default();
