@@ -93,17 +93,21 @@ impl Backups {
     pub fn receive(&mut self, args: &[String], r: Result<String, String>) {
         self.diff = None;
         self.error = None;
-        match args[1].as_str() {
-            "backups" => {
+        match args.get(1).map(String::as_str) {
+            Some("backups") => {
                 match r.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
                     Ok(list) => self.list = list,
                     Err(e) => self.error = Some(e),
                 }
             }
-            "diff" => match r.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
-                Ok(diff) => self.diff = Some((args[2].clone(), diff)),
-                Err(e) => self.error = Some(e),
-            },
+            Some("diff") => {
+                match r.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+                    Ok(diff) => {
+                        self.diff = Some((args.get(2).cloned().unwrap_or_default(), diff));
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
             _ => {
                 self.result = Some(r);
                 self.refresh = true

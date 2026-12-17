@@ -262,13 +262,14 @@ impl Explorer {
         };
         match args.get(1).map(String::as_str) {
             Some("--large" | "--duplicates") => {
-                self.root = args[2].clone();
-                self.dupes = args[1] == "--duplicates";
+                self.root = args.get(2).cloned().unwrap_or_default();
+                self.dupes = args.get(1).is_some_and(|s| s == "--duplicates");
                 self.worker = Some(Worker::new(ctx.clone(), raw, self.dupes));
                 self.update_query();
             }
             Some("--map") => {
-                self.map = Map::parse(&args[2], &raw);
+                let root = args.get(2).map(String::as_str).unwrap_or_default();
+                self.map = Map::parse(root, &raw);
                 if self.map.is_none() {
                     self.message = Some(Err("Alan haritası okunamadı.".into()));
                 }

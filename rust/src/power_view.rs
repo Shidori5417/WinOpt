@@ -23,7 +23,7 @@ impl PowerView {
         }
     }
     pub fn receive(&mut self, args: &[String], r: Result<String, String>) {
-        if args[0] == "battery" {
+        if args.first().is_some_and(|s| s == "battery") {
             self.overview =
                 Some(r.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())));
         } else {

@@ -31,9 +31,9 @@ impl Updates {
         );
     }
     pub fn receive(&mut self, args: &[String], write: bool, r: Report) {
-        if args[0] == "updates" {
+        if args.first().is_some_and(|s| s == "updates") {
             self.windows = Some(r);
-        } else if args[1] == "history" {
+        } else if args.get(1).is_some_and(|s| s == "history") {
             self.history =
                 Some(r.and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())));
             self.filter.page = 0;

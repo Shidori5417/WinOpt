@@ -280,7 +280,7 @@ fn resource_report(seconds: u32, quick: bool) -> Result<String> {
         let (ram, usage) = ranks
             .iter()
             .max_by(|a, b| a.1.private.total_cmp(&b.1.private))
-            .unwrap();
+            .ok_or("Süreç bilgileri alınamadı.")?;
         return Ok(format!(
             "En yüksek CPU  ·  {cpu} %{:.1}     Özel bellek  ·  {ram} {:.0} MiB",
             load.cpu, usage.private

@@ -28,11 +28,8 @@ impl Scan {
     }
     fn analyze(&mut self) -> Action {
         self.reset();
-        Action::Read(vec![
-            "analysis".into(),
-            PURPOSES[self.purpose].0.into(),
-            "--json".into(),
-        ])
+        let purpose = PURPOSES.get(self.purpose).map_or("auto", |p| p.0);
+        Action::Read(vec!["analysis".into(), purpose.into(), "--json".into()])
     }
     pub fn receive(&mut self, args: &[String], write: bool, result: Result<String, String>) {
         if write {
@@ -44,9 +41,10 @@ impl Scan {
                 serde_json::from_str::<Advice>(&s)
                     .map_err(|e| format!("Analiz sonucu okunamadı • {e}"))
             });
+            let expected = PURPOSES.get(self.purpose).map(|p| p.0);
             match value {
                 Ok(report)
-                    if report.purpose == PURPOSES[self.purpose].0
+                    if Some(report.purpose.as_str()) == expected
                         && crate::presets::PRESETS.iter().any(|p| {
                             p.key == report.key
                                 && report
@@ -279,5 +277,67 @@ mod tests {
         scan.purpose = 2;
         scan.receive(&args, false, Ok(fixture()));
         assert!(scan.report.is_none());
+    }
+    #[test]
+    fn out_of_range_purpose_and_all_modes_draw_without_panicking() {
+        let ctx = Context::default();
+        crate::theme::fonts(&ctx);
+        let palette = Palette::get(false);
+        for (idx, &(purpose_key, _)) in PURPOSES.iter().enumerate() {
+            let mut scan = Scan {
+                purpose: idx,
+                ..Default::default()
+            };
+            let preset = crate::presets::PRESETS
+                .iter()
+                .find(|p| {
+                    p.key
+                        == if purpose_key == "auto" {
+                            "dengeli"
+                        } else {
+                            purpose_key
+                        }
+                })
+                .unwrap();
+            let report = Advice {
+                purpose: purpose_key.into(),
+                key: preset.key.into(),
+                title: preset.title.into(),
+                description: preset.description.into(),
+                summary: vec!["RAM 8.0 / 16.0 GiB".into()],
+                pending: vec![crate::advice::Suggestion {
+                    id: preset.ids[0].into(),
+                    title: "Test".into(),
+                    description: "Açıklama".into(),
+                    caution: String::new(),
+                    moderate: false,
+                    admin: false,
+                }],
+                ..Default::default()
+            };
+            scan.receive(
+                &["analysis".into(), purpose_key.into(), "--json".into()],
+                false,
+                Ok(serde_json::to_string(&report).unwrap()),
+            );
+            assert!(scan.report.is_some());
+            for manual in [true, false] {
+                let _ = ctx.run(RawInput::default(), |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let _ = scan.draw(ui, palette, false, manual);
+                    });
+                });
+            }
+        }
+        let mut invalid = Scan {
+            purpose: 99,
+            ..Default::default()
+        };
+        let Action::Read(args) = invalid.analyze() else {
+            panic!()
+        };
+        assert_eq!(args, ["analysis", "auto", "--json"]);
+        invalid.receive(&args, false, Ok(fixture()));
+        assert!(invalid.report.is_none() && invalid.message.as_ref().is_some_and(Result::is_err));
     }
 }
