@@ -1,4 +1,5 @@
 //! WinOpt UI uses device-independent pixels and straight RGBA colors.
+pub mod controls;
 mod gpu;
 mod host;
 pub mod motion;
