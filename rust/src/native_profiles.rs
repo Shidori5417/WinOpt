@@ -19,6 +19,9 @@ pub(super) struct Profiles {
     hover: [Tween; 4],
     analyze: Control,
     inspect: Control,
+    previous: Control,
+    next: Control,
+    detail: usize,
     job: Option<Job>,
     report: Option<Result<Advice, &'static str>>,
 }
@@ -30,10 +33,19 @@ fn validate(raw: &str, purpose: &str) -> Result<Advice, &'static str> {
         .find(|p| p.key == report.key)
         .filter(|p| {
             report.purpose == purpose
-                && report
-                    .pending
-                    .iter()
-                    .all(|entry| p.ids.contains(&entry.id.as_str()))
+                && report.pending.len() <= p.ids.len()
+                && [
+                    report.active,
+                    report.unsupported,
+                    report.failed,
+                    report.skipped,
+                ]
+                .into_iter()
+                .all(|count| count <= p.ids.len())
+                && report.pending.iter().enumerate().all(|(i, entry)| {
+                    p.ids.contains(&entry.id.as_str())
+                        && !report.pending[..i].iter().any(|prior| prior.id == entry.id)
+                })
         })
         .ok_or("Sonuç seçilen amaç veya katalog ile eşleşmiyor.")?;
     report.title = preset.title.into();
@@ -41,11 +53,34 @@ fn validate(raw: &str, purpose: &str) -> Result<Advice, &'static str> {
     Ok(report)
 }
 
+// DirectWrite clips unwrapped text. Reserve a full em for wide glyphs and
+// mark shortened excerpts explicitly. The review opens the complete profile.
+fn excerpt(text: &str, width: f32, size: f32) -> String {
+    let mut left = width / size - 1.2;
+    let mut result = String::new();
+    for c in text.chars() {
+        left -= match c {
+            ' ' | '.' | ',' | 'i' | 'ı' | 'l' | 't' => 0.4,
+            'a'..='z' | 'ç' | 'ğ' | 'ö' | 'ş' | 'ü' if !matches!(c, 'm' | 'w') => 0.68,
+            _ => 1.1,
+        };
+        if left < 0. {
+            result.push('…');
+            break;
+        }
+        result.push(if c.is_control() { ' ' } else { c });
+    }
+    result
+}
+
 impl Profiles {
     pub fn ids(&self) -> Vec<usize> {
         let mut ids = vec![10, 11, 12, 13, 14];
-        if matches!(self.report, Some(Ok(_))) {
+        if let Some(Ok(report)) = &self.report {
             ids.push(15);
+            if !report.pending.is_empty() {
+                ids.extend([16, 17]);
+            }
         }
         ids
     }
@@ -54,6 +89,7 @@ impl Profiles {
         // Job::drop cancels read-only work, disconnecting any late result.
         self.job = None;
         self.report = None;
+        self.detail = 0;
     }
 
     fn select(&mut self, n: usize) {
@@ -109,18 +145,18 @@ impl Profiles {
         ui.canvas
             .label([l, t, r, t + 44.], "Profiller", 30., true, s.text);
         ui.canvas.label(
-            [l, t + 45., r, t + 77.],
+            [l, t + 42., r, t + 69.],
             "Bilgisayarınızı nasıl kullandığınıza göre bir profil bulun.",
             15.,
             false,
             s.muted,
         );
-        self.chooser(ui, [l, t + 88., r, t + 140.]);
+        self.chooser(ui, [l, t + 75., r, t + 121.]);
         let busy = self.job.is_some();
         if ui.button(
             &mut self.analyze,
             14,
-            [l, t + 158., l + 115., t + 200.],
+            [l, t + 131., l + 115., t + 169.],
             if busy { "Durdur" } else { "Analiz et" },
         ) {
             self.clear();
@@ -135,7 +171,7 @@ impl Profiles {
             }
         }
         ui.canvas.label(
-            [l + 131., t + 158., r, t + 200.],
+            [l + 131., t + 131., r, t + 169.],
             "Analiz sistem ayarlarını değiştirmez.",
             14.,
             false,
@@ -155,38 +191,126 @@ impl Profiles {
             ui.canvas.request_repaint_after(16);
         }
         ui.canvas
-            .rounded_rect([l, t + 221., r, t + 390.], 14., s.surface);
+            .rounded_rect([l, t + 181., r, t + 390.], 14., s.surface);
         let status = match &self.report {
             Some(Ok(report)) => {
+                let count = report.pending.len();
+                if count > 0 && !just_received {
+                    let back = ui.button(
+                        &mut self.previous,
+                        16,
+                        [r - 211., t + 338., r - 109., t + 377.],
+                        "Önceki",
+                    );
+                    let next = ui.button(
+                        &mut self.next,
+                        17,
+                        [r - 99., t + 338., r - 16., t + 377.],
+                        "İleri",
+                    );
+                    if back || ui.input.key == Some(0x25) {
+                        self.detail = self.detail.checked_sub(1).unwrap_or(count);
+                    } else if next || ui.input.key == Some(0x27) {
+                        self.detail = (self.detail + 1) % (count + 1);
+                    }
+                }
+                let x = l + 18.;
+                let end = r - 16.;
                 ui.canvas.label(
-                    [l + 18., t + 233., r - 16., t + 270.],
+                    [x, t + 189., end, t + 219.],
                     format!("Önerilen profil   /   {}", report.title),
-                    19.,
+                    18.,
                     true,
                     s.accent,
                 );
-                ui.canvas.label(
-                    [l + 18., t + 270., r - 16., t + 302.],
-                    &report.description,
-                    14.,
-                    false,
-                    s.text,
-                );
-                let counts = format!(
-                    "{} öneri  ·  {} etkin  ·  {} uyumsuz  ·  {} okunamadı  ·  {} atlandı",
-                    report.pending.len(),
-                    report.active,
-                    report.unsupported,
-                    report.failed,
-                    report.skipped
-                );
-                ui.canvas.label(
-                    [l + 18., t + 302., r - 16., t + 330.],
-                    counts,
-                    14.,
-                    false,
-                    s.muted,
-                );
+                if let Some(item) = self
+                    .detail
+                    .checked_sub(1)
+                    .and_then(|i| report.pending.get(i))
+                {
+                    let risk = if item.moderate {
+                        "Orta risk"
+                    } else {
+                        "Düşük risk"
+                    };
+                    let access = if item.admin {
+                        "Yönetici izni gerekir"
+                    } else {
+                        "Standart kullanıcı"
+                    };
+                    ui.canvas.label(
+                        [x, t + 222., end, t + 247.],
+                        format!(
+                            "Öneri {} / {count}   ·   {risk}   ·   {access}",
+                            self.detail
+                        ),
+                        14.,
+                        true,
+                        s.accent,
+                    );
+                    ui.canvas.label(
+                        [x, t + 248., end, t + 275.],
+                        excerpt(&item.title, end - x, 15.),
+                        15.,
+                        true,
+                        s.text,
+                    );
+                    ui.canvas.label(
+                        [x, t + 275., end, t + 300.],
+                        excerpt(&item.description, end - x, 14.),
+                        14.,
+                        false,
+                        s.muted,
+                    );
+                    if !item.caution.trim().is_empty() {
+                        ui.canvas.label(
+                            [x, t + 300., end, t + 325.],
+                            excerpt(&format!("Dikkat · {}", item.caution), end - x, 14.),
+                            14.,
+                            true,
+                            s.text,
+                        );
+                    }
+                } else {
+                    ui.canvas.label(
+                        [x, t + 222., end, t + 249.],
+                        excerpt(&report.description, end - x, 14.),
+                        14.,
+                        false,
+                        s.text,
+                    );
+                    ui.canvas.label(
+                        [x, t + 251., end, t + 276.],
+                        format!(
+                            "{count} öneri   ·   {} etkin   ·   {} uyumsuz",
+                            report.active, report.unsupported
+                        ),
+                        14.,
+                        true,
+                        s.text,
+                    );
+                    ui.canvas.label(
+                        [x, t + 276., end, t + 301.],
+                        format!(
+                            "{} okunamadı   ·   {} atlandı",
+                            report.failed, report.skipped
+                        ),
+                        14.,
+                        false,
+                        s.muted,
+                    );
+                    ui.canvas.label(
+                        [x, t + 301., end, t + 326.],
+                        if count == 0 {
+                            "Uygulanabilir öneri bulunamadı."
+                        } else {
+                            "Önerileri görmek için İleri düğmesini kullanın."
+                        },
+                        14.,
+                        false,
+                        s.muted,
+                    );
+                }
                 return ui
                     .button(
                         &mut self.inspect,
@@ -241,6 +365,68 @@ mod tests {
             admin: false,
         });
         assert!(validate(&encode(&a), "oyun").is_err());
+    }
+
+    #[test]
+    fn compact_review_paging_is_read_only_and_resets_on_selection() {
+        use winopt_ui::{
+            Canvas, Input,
+            controls::{Focus, Style},
+        };
+        let mut page = Profiles::default();
+        let mut result = Advice {
+            key: "oyun".into(),
+            purpose: "oyun".into(),
+            ..Default::default()
+        };
+        for id in ["gaming.mode.on", "gaming.gamedvr.off"] {
+            result.pending.push(crate::advice::Suggestion {
+                id: id.into(),
+                title: "Öneri".into(),
+                description: "Açıklama".into(),
+                caution: "Kayıt kullanılamayabilir.".into(),
+                moderate: true,
+                admin: true,
+            });
+        }
+        let validated = validate(&serde_json::to_string(&result).unwrap(), "oyun").unwrap();
+        result.pending[1].id = "gaming.mode.on".into();
+        assert!(validate(&serde_json::to_string(&result).unwrap(), "oyun").is_err());
+        page.report = Some(Ok(validated));
+        assert!(page.ids().ends_with(&[15, 16, 17]));
+        let mut canvas = Canvas::new(520., 395., false);
+        let mut focus = Focus::default();
+        for (key, expected) in [(0x27, 1), (0x27, 2), (0x27, 0), (0x25, 2)] {
+            canvas.reset();
+            let mut ui = Ui {
+                canvas: &mut canvas,
+                focus: &mut focus,
+                now: 0.,
+                input: Input {
+                    key: Some(key),
+                    ..Default::default()
+                },
+                style: Style {
+                    surface: [0.; 4],
+                    text: [1.; 4],
+                    muted: [0.5; 4],
+                    accent: [1.; 4],
+                    edge: [0.; 4],
+                },
+            };
+            assert!(page.draw(&mut ui, [0., 0., 520., 395.]).is_none());
+            assert_eq!(page.detail, expected);
+        }
+        page.select(2);
+        assert_eq!(page.detail, 0);
+        assert_eq!(page.ids(), vec![10, 11, 12, 13, 14]);
+    }
+
+    #[test]
+    fn long_turkish_labels_have_explicit_truncation() {
+        assert_eq!(excerpt("İşlemci", 486., 15.), "İşlemci");
+        assert!(excerpt(&"ŞĞİ".repeat(60), 486., 15.).ends_with('…'));
+        assert_eq!(excerpt("a\nb", 486., 14.), "a b");
     }
 
     #[test]
