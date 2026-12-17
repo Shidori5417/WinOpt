@@ -33,7 +33,6 @@ struct MotionState {
     hover: f32,
     press: f32,
     focus: f32,
-    select: f32,
 }
 
 /// Queries the Windows client-area animation preference (`SPI_GETCLIENTAREAANIMATION`).
@@ -86,7 +85,6 @@ fn sample_motion(
     hovered: bool,
     pressed: bool,
     focused: bool,
-    selected: bool,
 ) -> MotionState {
     let h = enabled && hovered;
     let p = enabled && pressed;
@@ -97,7 +95,6 @@ fn sample_motion(
             hover: if h { 1.0 } else { 0.0 },
             press: if p { 1.0 } else { 0.0 },
             focus: if f { 1.0 } else { 0.0 },
-            select: if selected { 1.0 } else { 0.0 },
         };
     }
     MotionState {
@@ -109,14 +106,6 @@ fn sample_motion(
             .clamp(0.0, 1.0),
         focus: ctx
             .animate_bool_with_time_and_easing(id.with("f"), f, 0.13, emath::easing::cubic_out)
-            .clamp(0.0, 1.0),
-        select: ctx
-            .animate_bool_with_time_and_easing(
-                id.with("s"),
-                selected,
-                0.15,
-                emath::easing::cubic_out,
-            )
             .clamp(0.0, 1.0),
     }
 }
@@ -354,7 +343,6 @@ impl Palette {
                 response.hovered(),
                 response.is_pointer_button_down_on(),
                 response.has_focus(),
-                false,
             );
             let (idle_fill, hover_fill, press_fill, idle_stroke, hover_stroke) = if primary {
                 (
@@ -622,121 +610,6 @@ pub fn icon(code: char, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
 
-#[allow(dead_code)]
-pub fn symbol(code: char, size: f32) -> RichText {
-    RichText::new(code.to_string()).font(icon(code, size))
-}
-
-pub fn nav(ui: &mut Ui, p: Palette, code: char, text: &str, selected: bool) -> Response {
-    let enabled = ui.is_enabled();
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
-    r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, text));
-
-    if ui.is_rect_visible(rect) {
-        let ctx = ui.ctx().clone();
-        let motion = sample_motion(
-            &ctx,
-            r.id,
-            enabled,
-            r.hovered(),
-            r.is_pointer_button_down_on(),
-            r.has_focus(),
-            selected,
-        );
-
-        let dark = p.bg.r() < 128;
-        let selected_bg = p
-            .panel
-            .lerp_to_gamma(p.accent, if dark { 0.14 } else { 0.11 });
-        let selected_hover_bg = p
-            .panel
-            .lerp_to_gamma(p.accent, if dark { 0.19 } else { 0.15 });
-        let press_bg = p.sub.lerp_to_gamma(p.border, 0.45);
-
-        let base_bg = Color32::TRANSPARENT
-            .lerp_to_gamma(p.sub, motion.hover * (1.0 - motion.select))
-            .lerp_to_gamma(
-                selected_bg.lerp_to_gamma(selected_hover_bg, motion.hover),
-                motion.select,
-            )
-            .lerp_to_gamma(press_bg, motion.press * 0.65);
-
-        let painter = ui.painter();
-        if base_bg.a() > 0 {
-            painter.rect_filled(rect, CONTROL_RADIUS, base_bg);
-        }
-
-        if enabled {
-            let ptr = pointer_pos_for_transition(&ctx, r.id, rect, &r, motion.hover);
-            paint_pointer_sheen(
-                painter,
-                rect,
-                ptr,
-                CONTROL_RADIUS,
-                p.accent.gamma_multiply(0.06),
-                p.accent.gamma_multiply(0.26),
-                motion.hover * (1.0 - 0.5 * motion.press),
-            );
-        }
-
-        let border_alpha = (motion.hover * 0.65).max(motion.select * 0.28);
-        if border_alpha > 0.01 {
-            let border_color = p.border.lerp_to_gamma(p.accent, motion.select);
-            painter.rect_stroke(
-                rect,
-                CONTROL_RADIUS,
-                Stroke::new(1_f32, border_color.gamma_multiply(border_alpha)),
-                StrokeKind::Inside,
-            );
-        }
-        paint_focus_ring(painter, rect, CONTROL_RADIUS, p.accent, None, motion.focus);
-
-        if motion.select > 0.01 {
-            let bar_h = 16.0 * motion.select;
-            painter.rect_filled(
-                Rect::from_center_size(rect.left_center() + vec2(1.5, 0.), vec2(3., bar_h)),
-                1.5,
-                p.accent.gamma_multiply(motion.select),
-            );
-        }
-
-        let ink = if enabled {
-            p.muted
-                .lerp_to_gamma(p.fg, motion.hover)
-                .lerp_to_gamma(p.accent, motion.select)
-        } else {
-            ui.visuals().disable(p.muted)
-        };
-        let y_shift = 0.5 * motion.press;
-        painter.text(
-            rect.left_center() + vec2(20., y_shift),
-            Align2::CENTER_CENTER,
-            code,
-            icon(code, 16.),
-            ink,
-        );
-        let label_font = if selected {
-            FontId::new(14., FontFamily::Name("bold".into()))
-        } else {
-            FontId::proportional(14.)
-        };
-        let text_clip = rect.shrink2(vec2(8., 0.));
-        painter.with_clip_rect(text_clip).text(
-            rect.left_center() + vec2(40., -0.5 + y_shift),
-            Align2::LEFT_CENTER,
-            text,
-            label_font,
-            ink,
-        );
-    }
-
-    if enabled {
-        r.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        r
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,8 +686,6 @@ mod tests {
                 };
                 let out = ctx.run(input, |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        let _ = nav(ui, p, '\u{e80f}', "Genel bakış", true);
-                        let _ = nav(ui, p, '\u{e713}', "Ayarlar", false);
                         button_rect = p.button(ui, "Sistem analizi", true).rect;
                         let _ = p.button(ui, "Vazgeç", false);
                     });
@@ -844,8 +715,6 @@ mod tests {
                     }
                     let out = ctx.run(hover_input, |ctx| {
                         CentralPanel::default().show(ctx, |ui| {
-                            let _ = nav(ui, p, '\u{e80f}', "Genel bakış", true);
-                            let _ = nav(ui, p, '\u{e713}', "Ayarlar", false);
                             let _ = p.button(ui, "Sistem analizi", true);
                             let _ = p.button(ui, "Vazgeç", false);
                         });
@@ -861,7 +730,7 @@ mod tests {
                 }
             }
 
-            // With reduced motion (animation_time == 0), selection/hover state changes
+            // With reduced motion (animation_time == 0), state changes
             // settle in a single pass with zero animation repaints.
             let snap_ctx = Context::default();
             fonts(&snap_ctx);
@@ -870,28 +739,43 @@ mod tests {
                 s.animation_time = 0.0;
                 s.scroll_animation = style::ScrollAnimation::none();
             });
-            for (frame, selected) in [(0, false), (1, true)] {
+            for (frame, enabled) in [(0, false), (1, true), (2, false)] {
                 let input = RawInput {
                     time: Some(0.1 * f64::from(frame + 1)),
                     ..Default::default()
                 };
                 let out = snap_ctx.run(input, |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        let _ = nav(ui, p, '\u{e80f}', "Genel bakış", selected);
-                        let _ = nav(ui, p, '\u{e713}', "Ayarlar", !selected);
-                        let _ = p.button(ui, "Sistem analizi", true);
+                        ui.add_enabled_ui(enabled, |ui| {
+                            let _ = p.button(ui, "Sistem analizi", true);
+                        });
                         let _ = p.button(ui, "Vazgeç", false);
                     });
                 });
-                if frame == 1 {
+                if frame > 0 {
                     assert_eq!(
                         out.viewport_output[&ViewportId::ROOT].repaint_delay,
                         std::time::Duration::MAX,
-                        "reduced-motion toggle should not repaint: {:?}",
+                        "reduced-motion state change should not repaint at frame {frame}: {:?}",
                         snap_ctx.repaint_causes()
                     );
                 }
             }
+            let snapped = sample_motion(&snap_ctx, Id::new("snap"), true, true, true, true);
+            assert_eq!(
+                (snapped.hover, snapped.press, snapped.focus),
+                (1.0, 1.0, 1.0)
+            );
+            let snapped_disabled =
+                sample_motion(&snap_ctx, Id::new("snap"), false, true, true, true);
+            assert_eq!(
+                (
+                    snapped_disabled.hover,
+                    snapped_disabled.press,
+                    snapped_disabled.focus
+                ),
+                (0.0, 0.0, 0.0)
+            );
         }
     }
 }

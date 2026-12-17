@@ -11,10 +11,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
+    hash::Hash,
     path::PathBuf,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
+use windows_sys::Win32::{
+    System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+    UI::{
+        Shell::{IsUserAnAdmin, ShellExecuteW},
+        WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW},
+    },
+};
 const GROUPS: &[(&str, &[usize])] = &[
     ("SİSTEM", &[0, 1, 33, 26, 28, 27, 21]),
     ("OPTİMİZASYON", &[22, 3, 4, 5, 2, 6, 7]),
@@ -106,6 +113,619 @@ struct Request {
     args: Vec<String>,
     preview: Option<String>,
 }
+/// Linearly interpolates two premultiplied RGBA colors by `t` in `0.0..=1.0`.
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let mix =
+        |x: u8, y: u8| -> u8 { (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8 };
+    Color32::from_rgba_premultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+/// Cached Windows accessibility reduced-motion and battery-saver state.
+struct MotionPolicy {
+    reduced_motion: bool,
+    battery_saver: bool,
+    checked_at: Instant,
+    applied_reduced: Option<bool>,
+}
+impl MotionPolicy {
+    fn query_reduced_motion() -> bool {
+        let mut enabled: i32 = 1;
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                (&mut enabled as *mut i32).cast(),
+                0,
+            )
+        };
+        ok != 0 && enabled == 0
+    }
+    fn query_battery_saver() -> bool {
+        let mut status = SYSTEM_POWER_STATUS {
+            ACLineStatus: 255,
+            BatteryFlag: 255,
+            BatteryLifePercent: 255,
+            SystemStatusFlag: 0,
+            BatteryLifeTime: u32::MAX,
+            BatteryFullLifeTime: u32::MAX,
+        };
+        unsafe { GetSystemPowerStatus(&mut status) != 0 && status.SystemStatusFlag != 0 }
+    }
+    fn sample() -> Self {
+        Self {
+            reduced_motion: Self::query_reduced_motion(),
+            battery_saver: Self::query_battery_saver(),
+            checked_at: Instant::now(),
+            applied_reduced: None,
+        }
+    }
+    fn refresh_if_needed(&mut self, ctx: &Context) {
+        let focused = ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, Event::WindowFocused(true)))
+        });
+        if focused || self.checked_at.elapsed() >= Duration::from_secs(5) {
+            self.reduced_motion = Self::query_reduced_motion();
+            self.battery_saver = Self::query_battery_saver();
+            self.checked_at = Instant::now();
+        }
+    }
+}
+/// Applies scroll and animation timing without adding a second smoothing pass on top of egui.
+fn sync_motion_and_scroll(ctx: &Context, reduced_motion: bool) {
+    ctx.style_mut(|s| {
+        s.animation_time = if reduced_motion { 0.0 } else { 0.14 };
+        s.scroll_animation = if reduced_motion {
+            style::ScrollAnimation::none()
+        } else {
+            style::ScrollAnimation::new(1400.0, Rangef::new(0.08, 0.22))
+        };
+    });
+}
+fn anim_factor(ctx: &Context, id: Id, active: bool, duration: f32) -> f32 {
+    if duration <= 0.0 {
+        if active { 1.0 } else { 0.0 }
+    } else {
+        ctx.animate_bool_with_time_and_easing(id, active, duration, emath::easing::cubic_out)
+    }
+}
+fn ellipsized_galley(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<Galley> {
+    let mut job = text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = text::TextWrapping::truncate_at_width(max_width.max(12.0));
+    painter.layout_job(job)
+}
+fn paint_brand_emblem(painter: &Painter, rect: Rect, p: Palette, hover_t: f32) {
+    let fill = blend(p.sub, p.bg, 0.35);
+    let border = blend(p.border, p.accent, 0.25 + 0.60 * hover_t);
+    painter.rect_filled(rect, 7.0, fill);
+    painter.rect_stroke(rect, 7.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+
+    let c = rect.center();
+    let baseline = c.y + 7.5;
+    let bars = [
+        (-7.0_f32, 7.0_f32, p.muted),
+        (0.0_f32, 11.5_f32, p.fg),
+        (7.0_f32, 16.0_f32, p.accent),
+    ];
+    for (dx, h, color) in bars {
+        let bar = Rect::from_min_max(
+            pos2(c.x + dx - 2.0, baseline - h),
+            pos2(c.x + dx + 2.0, baseline),
+        );
+        painter.rect_filled(bar, 1.5, color);
+    }
+}
+fn paint_chevron(painter: &Painter, center: Pos2, dir: f32, half: f32, color: Color32) {
+    let stroke = Stroke::new(1.6_f32, color);
+    let tip = pos2(center.x + dir * half * 0.55, center.y);
+    let top = pos2(center.x - dir * half * 0.45, center.y - half);
+    let bot = pos2(center.x - dir * half * 0.45, center.y + half);
+    painter.line_segment([top, tip], stroke);
+    painter.line_segment([tip, bot], stroke);
+}
+#[expect(clippy::too_many_arguments)]
+fn sidebar_nav_item(
+    ui: &mut Ui,
+    p: Palette,
+    id_salt: impl Hash,
+    code: char,
+    label: &str,
+    selected: bool,
+    starred: bool,
+    busy: bool,
+    enter_hint: bool,
+    anim_time: f32,
+) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    let id = ui.make_persistent_id(id_salt);
+    let hover_t = anim_factor(
+        ui.ctx(),
+        id.with("h"),
+        r.hovered() || r.has_focus(),
+        anim_time,
+    );
+    let active_t = anim_factor(ui.ctx(), id.with("a"), selected, anim_time);
+    let painter = ui.painter();
+
+    let rest_fill = Color32::TRANSPARENT;
+    let hover_fill = p.sub;
+    let active_fill = p.accent.gamma_multiply(0.12);
+    let bg = blend(blend(rest_fill, hover_fill, hover_t), active_fill, active_t);
+    if bg.a() > 0 {
+        painter.rect_filled(rect, 6.0, bg);
+    }
+    if active_t > 0.01 {
+        let stroke_col = p.accent.gamma_multiply(0.28 * active_t);
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.0_f32, stroke_col),
+            StrokeKind::Inside,
+        );
+        let bar_h = (16.0 * active_t).max(4.0);
+        let rail =
+            Rect::from_center_size(pos2(rect.left() + 2.5, rect.center().y), vec2(2.5, bar_h));
+        painter.rect_filled(rail, 1.5, p.accent);
+    }
+    if r.has_focus() {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    }
+
+    let icon_color = blend(blend(p.muted, p.fg, hover_t), p.accent, active_t);
+    let text_color = blend(p.muted, p.fg, hover_t.max(active_t));
+
+    painter.text(
+        pos2(rect.left() + 20.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        code,
+        icon(code, 15.0),
+        icon_color,
+    );
+
+    let right_reserve = if enter_hint {
+        26.0
+    } else if busy || starred {
+        18.0
+    } else {
+        8.0
+    };
+    let text_x = rect.left() + 38.0;
+    let max_w = (rect.right() - right_reserve - text_x).max(20.0);
+    let font = if selected {
+        FontId::new(13.8, FontFamily::Name("bold".into()))
+    } else {
+        FontId::proportional(13.8)
+    };
+    let galley = ellipsized_galley(painter, label, font, text_color, max_w);
+    painter.galley(
+        pos2(text_x, rect.center().y - galley.size().y * 0.5),
+        galley,
+        text_color,
+    );
+
+    if enter_hint {
+        let cap =
+            Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(18.0, 16.0));
+        painter.rect_filled(cap, 4.0, p.bg);
+        painter.rect_stroke(cap, 4.0, Stroke::new(1.0_f32, p.border), StrokeKind::Inside);
+        painter.text(
+            cap.center(),
+            Align2::CENTER_CENTER,
+            "↵",
+            FontId::monospace(10.5),
+            p.muted,
+        );
+    } else if busy {
+        painter.circle_filled(pos2(rect.right() - 11.0, rect.center().y), 3.0, p.accent);
+    } else if starred {
+        painter.circle_filled(
+            pos2(rect.right() - 11.0, rect.center().y),
+            2.2,
+            p.warn.gamma_multiply(0.85),
+        );
+    }
+
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+fn sidebar_tweak_item(
+    ui: &mut Ui,
+    p: Palette,
+    id_str: &str,
+    title: &str,
+    page_name: &str,
+    enter_hint: bool,
+    anim_time: f32,
+) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    r.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, true, format!("{title} ({page_name})"))
+    });
+    let id = ui.make_persistent_id(("tweak", id_str));
+    let hover_t = anim_factor(ui.ctx(), id, r.hovered() || r.has_focus(), anim_time);
+    let painter = ui.painter();
+
+    if hover_t > 0.01 {
+        painter.rect_filled(rect, 6.0, p.sub.gamma_multiply(hover_t));
+        let rail = Rect::from_center_size(
+            pos2(rect.left() + 2.5, rect.center().y),
+            vec2(2.5, 18.0 * hover_t),
+        );
+        painter.rect_filled(rail, 1.5, p.accent);
+    }
+    if r.has_focus() {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    }
+
+    let right_reserve = if enter_hint { 28.0 } else { 10.0 };
+    let text_x = rect.left() + 10.0;
+    let max_w = (rect.right() - right_reserve - text_x).max(20.0);
+    let title_color = blend(p.fg, p.accent, hover_t * 0.25);
+    let title_galley = ellipsized_galley(
+        painter,
+        title,
+        FontId::proportional(13.0),
+        title_color,
+        max_w,
+    );
+    let sub_galley = ellipsized_galley(
+        painter,
+        page_name,
+        FontId::proportional(11.0),
+        blend(p.muted, p.accent, hover_t * 0.5),
+        max_w,
+    );
+    painter.galley(pos2(text_x, rect.top() + 4.5), title_galley, title_color);
+    painter.galley(pos2(text_x, rect.top() + 22.0), sub_galley, p.muted);
+
+    if enter_hint {
+        let cap =
+            Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(18.0, 16.0));
+        painter.rect_filled(cap, 4.0, p.bg);
+        painter.rect_stroke(cap, 4.0, Stroke::new(1.0_f32, p.border), StrokeKind::Inside);
+        painter.text(
+            cap.center(),
+            Align2::CENTER_CENTER,
+            "↵",
+            FontId::monospace(10.5),
+            p.muted,
+        );
+    }
+
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+#[expect(clippy::too_many_arguments)]
+fn icon_pill_button(
+    ui: &mut Ui,
+    p: Palette,
+    id_salt: impl Hash,
+    label: &str,
+    size: Vec2,
+    enabled: bool,
+    active: bool,
+    active_color: Color32,
+    anim_time: f32,
+    draw_icon: impl FnOnce(&Painter, Rect, Color32),
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(size, sense);
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    let id = ui.make_persistent_id(id_salt);
+    let hover_t = anim_factor(
+        ui.ctx(),
+        id,
+        enabled && (r.hovered() || r.has_focus()),
+        anim_time,
+    );
+    let painter = ui.painter();
+
+    let fill = if !enabled {
+        p.panel
+    } else if active {
+        blend(
+            active_color.gamma_multiply(0.12),
+            active_color.gamma_multiply(0.20),
+            hover_t,
+        )
+    } else {
+        blend(p.panel, p.sub, hover_t)
+    };
+    let border = if !enabled {
+        p.border.gamma_multiply(0.6)
+    } else if active {
+        active_color.gamma_multiply(0.45 + 0.35 * hover_t)
+    } else {
+        blend(p.border, p.accent, hover_t * 0.75)
+    };
+    let ink = if !enabled {
+        p.muted.gamma_multiply(0.45)
+    } else if active {
+        active_color
+    } else {
+        blend(p.muted, p.fg, 0.35 + 0.65 * hover_t)
+    };
+
+    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    if enabled && r.has_focus() {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    }
+    draw_icon(painter, rect, ink);
+    if enabled {
+        r.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        r
+    }
+}
+#[expect(clippy::too_many_arguments)]
+fn status_pill(
+    ui: &mut Ui,
+    p: Palette,
+    id_salt: impl Hash,
+    dot_color: Color32,
+    text: &str,
+    clickable: bool,
+    enabled: bool,
+    anim_time: f32,
+) -> Response {
+    let font = FontId::proportional(12.5);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.fg);
+    let width = galley.size().x + 28.0;
+    let sense = if clickable && enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), sense);
+    r.widget_info(|| {
+        WidgetInfo::labeled(
+            if clickable {
+                WidgetType::Button
+            } else {
+                WidgetType::Label
+            },
+            enabled,
+            text,
+        )
+    });
+    let id = ui.make_persistent_id(id_salt);
+    let hover_t = anim_factor(
+        ui.ctx(),
+        id,
+        clickable && enabled && (r.hovered() || r.has_focus()),
+        anim_time,
+    );
+    let painter = ui.painter();
+
+    let fill = if clickable {
+        blend(p.sub, p.panel, hover_t * 0.4)
+    } else {
+        dot_color.gamma_multiply(0.10)
+    };
+    let border = if clickable {
+        blend(p.border, p.accent, hover_t)
+    } else {
+        dot_color.gamma_multiply(0.32)
+    };
+    let ink = if !enabled {
+        p.muted.gamma_multiply(0.6)
+    } else if clickable {
+        blend(p.fg, p.accent, hover_t * 0.35)
+    } else {
+        dot_color
+    };
+
+    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    if clickable && enabled && r.has_focus() {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    }
+    painter.circle_filled(
+        pos2(rect.left() + 11.0, rect.center().y),
+        3.0,
+        if enabled { dot_color } else { p.muted },
+    );
+    painter.galley(
+        pos2(rect.left() + 19.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        ink,
+    );
+    if clickable && enabled {
+        r.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        r
+    }
+}
+fn quick_chip(
+    ui: &mut Ui,
+    p: Palette,
+    id_salt: impl Hash,
+    code: Option<char>,
+    label: &str,
+    enabled: bool,
+    anim_time: f32,
+) -> Response {
+    let font = FontId::proportional(12.5);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, p.fg);
+    let icon_space = if code.is_some() { 18.0 } else { 0.0 };
+    let width = galley.size().x + 20.0 + icon_space;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), sense);
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    let id = ui.make_persistent_id(id_salt);
+    let hover_t = anim_factor(
+        ui.ctx(),
+        id,
+        enabled && (r.hovered() || r.has_focus()),
+        anim_time,
+    );
+    let painter = ui.painter();
+
+    let fill = blend(p.panel, p.sub, hover_t);
+    let border = blend(p.border, p.accent, hover_t);
+    let ink = if enabled {
+        blend(p.fg, p.accent, hover_t * 0.3)
+    } else {
+        p.muted.gamma_multiply(0.55)
+    };
+
+    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    if enabled && r.has_focus() {
+        painter.rect_stroke(
+            rect,
+            6.0,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    }
+
+    let mut text_x = rect.left() + 10.0;
+    if let Some(ch) = code {
+        painter.text(
+            pos2(rect.left() + 14.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            ch,
+            icon(ch, 13.0),
+            blend(p.muted, p.accent, hover_t),
+        );
+        text_x += icon_space;
+    }
+    painter.galley(
+        pos2(text_x, rect.center().y - galley.size().y * 0.5),
+        galley,
+        ink,
+    );
+    if enabled {
+        r.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        r
+    }
+}
+fn quick_card(
+    ui: &mut Ui,
+    p: Palette,
+    page_idx: usize,
+    sub: &str,
+    accent: Color32,
+    anim_time: f32,
+) -> Response {
+    let name = PAGES[page_idx].name;
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
+    r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name} — {sub}")));
+    let id = ui.make_persistent_id(("quick-card", page_idx));
+    let hover_t = anim_factor(ui.ctx(), id, r.hovered() || r.has_focus(), anim_time);
+    let painter = ui.painter();
+
+    let fill = blend(p.panel, p.sub, hover_t);
+    let border = blend(p.border, p.accent, hover_t);
+    painter.rect_filled(rect, 8.0, fill);
+    painter.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+    if r.has_focus() {
+        painter.rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(1.5_f32, p.accent),
+            StrokeKind::Inside,
+        );
+    }
+
+    let origin = rect.left_center() + vec2(32.0, 0.0);
+    let well = Rect::from_center_size(origin, vec2(38.0, 38.0));
+    painter.rect_filled(
+        well,
+        7.0,
+        blend(p.sub, accent.gamma_multiply(0.14), 0.35 + 0.65 * hover_t),
+    );
+    painter.rect_stroke(
+        well,
+        7.0,
+        Stroke::new(
+            1.0_f32,
+            blend(p.border, accent.gamma_multiply(0.45), hover_t),
+        ),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        origin,
+        Align2::CENTER_CENTER,
+        ICONS[page_idx],
+        icon(ICONS[page_idx], 18.5),
+        blend(p.fg, accent, 0.45 + 0.55 * hover_t),
+    );
+
+    let text_x = origin.x + 31.0;
+    let max_w = (rect.right() - 32.0 - text_x).max(32.0);
+    let title_galley = ellipsized_galley(
+        painter,
+        name,
+        FontId::new(15.0, FontFamily::Name("bold".into())),
+        p.fg,
+        max_w,
+    );
+    let sub_galley = ellipsized_galley(painter, sub, FontId::proportional(12.5), p.muted, max_w);
+    painter.galley(pos2(text_x, rect.center().y - 18.5), title_galley, p.fg);
+    painter.galley(pos2(text_x, rect.center().y + 3.0), sub_galley, p.muted);
+
+    let chevron_shift = if anim_time > 0.0 { 2.5 * hover_t } else { 0.0 };
+    paint_chevron(
+        painter,
+        pos2(rect.right() - 18.0 + chevron_shift, rect.center().y),
+        1.0,
+        4.5,
+        blend(p.muted, p.accent, hover_t),
+    );
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+fn quick_access_columns(available_width: f32) -> usize {
+    if available_width >= 820.0 { 3 } else { 2 }
+}
 struct App {
     programs: crate::installed_view::Programs,
     transfer: crate::transfer_view::Transfer,
@@ -158,6 +778,8 @@ struct App {
     notice: String,
     system: (String, String),
     monitor_error: String,
+    motion: MotionPolicy,
+    page_changed_at: Instant,
 }
 struct TweakLink {
     page: usize,
@@ -299,9 +921,16 @@ impl App {
             && cfg!(target_arch = "x86_64")
             && settings.auto_update
             && !cfg!(feature = "image");
+        let motion = MotionPolicy::sample();
+        let initial_reduced = motion.reduced_motion || motion.battery_saver || settings.slow;
         Palette::get(settings.light).apply(ctx, settings.light);
+        ctx.options_mut(|opt| {
+            opt.input_options.line_scroll_speed = 42.0;
+        });
+        sync_motion_and_scroll(ctx, initial_reduced);
         let mut metrics = Metrics::default();
         metrics.sample();
+        let now = Instant::now();
         let mut app = Self {
             overview: Default::default(),
             health: Default::default(),
@@ -368,6 +997,8 @@ impl App {
             notice: String::new(),
             system: facts(),
             monitor_error: String::new(),
+            motion,
+            page_changed_at: now,
         };
         if let Some(token) = resume {
             if let Some(page) = catalog_session::restore(&token, &mut app.cats, &mut app.states) {
@@ -402,8 +1033,37 @@ impl App {
             self.notice = "Yönetici oturumu açılmadı. Seçimleriniz korundu.".into();
         }
     }
+    fn effective_low_power(&self) -> bool {
+        self.settings.slow || self.motion.battery_saver
+    }
+    fn effective_reduced_motion(&self) -> bool {
+        self.motion.reduced_motion || self.effective_low_power()
+    }
+    fn anim_time(&self) -> f32 {
+        if self.effective_reduced_motion() {
+            0.0
+        } else {
+            0.14
+        }
+    }
+    fn page_transition_t(&self, ctx: &Context) -> f32 {
+        if self.effective_reduced_motion()
+            || (cfg!(feature = "image") && std::env::var_os("WINOPT_VISUAL_TEST").is_some())
+        {
+            return 1.0;
+        }
+        let elapsed = self.page_changed_at.elapsed().as_secs_f32();
+        let raw = (elapsed / 0.14).clamp(0.0, 1.0);
+        if raw < 1.0 {
+            ctx.request_repaint();
+        }
+        emath::easing::cubic_out(raw)
+    }
     fn save_ui(&mut self, ctx: &Context) {
         Palette::get(self.settings.light).apply(ctx, self.settings.light);
+        let reduced = self.effective_reduced_motion();
+        sync_motion_and_scroll(ctx, reduced);
+        self.motion.applied_reduced = Some(reduced);
         if let Some(path) = prefs()
             && let Some(parent) = path.parent()
             && let Ok(bytes) = serde_json::to_vec(&self.settings)
@@ -480,6 +1140,7 @@ impl App {
             }
         }
         self.page = i;
+        self.page_changed_at = Instant::now();
         self.query.clear();
         self.paused = false;
         self.net.suspend();
@@ -788,7 +1449,8 @@ impl App {
                 self.fallback_due = self.clock;
                 self.fallback = [None; 3];
             }
-            let interval = Duration::from_secs(if self.settings.slow { 3 } else { 1 });
+            let low_power = self.effective_low_power();
+            let interval = Duration::from_secs(if low_power { 3 } else { 1 });
             if self.clock.elapsed() >= interval {
                 self.clock = Instant::now();
                 self.metrics.sample();
@@ -866,167 +1528,479 @@ impl App {
             }
             if Instant::now() >= self.sensor_due {
                 self.gpu.request();
-                self.sensor_due =
-                    Instant::now() + Duration::from_secs(if self.settings.slow { 6 } else { 2 });
+                let sensor_secs = if self.effective_low_power() { 6 } else { 2 };
+                self.sensor_due = Instant::now() + Duration::from_secs(sensor_secs);
             }
         }
         if self.page == 9 {
             self.net.poll(
                 ctx,
                 &self.states[9].input,
-                self.settings.slow,
+                self.effective_low_power(),
                 &mut self.metrics.traffic,
                 &mut self.monitor_error,
             );
         }
     }
     fn sidebar(&mut self, ctx: &Context, p: Palette) {
+        let anim_time = self.anim_time();
+        let reduced_motion = self.effective_reduced_motion();
+        let active_task_page = self.task.as_ref().map(|(page, _)| *page);
         SidePanel::left("left")
-            .exact_width(226.)
+            .exact_width(234.0)
             .resizable(false)
-            .frame(Frame::new().inner_margin(14).fill(p.panel))
+            .frame(Frame::new().inner_margin(Margin::ZERO).fill(p.panel))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(42., 46.), Sense::hover());
-                    let a = r.center();
-                    ui.painter().rect_filled(
-                        Rect::from_center_size(a, vec2(36., 36.)),
-                        10,
-                        rgb(0x2264df),
-                    );
-                    for (x, h) in [(-7., 9.), (0., 16.), (7., 23.)] {
-                        ui.painter().rect_filled(
-                            Rect::from_min_size(a + vec2(x - 2., 10. - h), vec2(4., h)),
-                            2,
-                            Color32::WHITE,
-                        );
-                    }
-                    ui.label(bold("WinOpt", 23.));
-                    ui.label(RichText::new("RUST").size(11.).color(p.accent));
-                });
-                ui.add_space(3.);
-                let response = ui
-                    .horizontal(|ui| {
-                        let search = ui.add_sized(
-                            [ui.available_width() - 65., 34.],
-                            TextEdit::singleline(&mut self.query)
-                                .margin(7)
-                                .hint_text("Ekran veya ayar"),
-                        );
-                        if ui
-                            .add(
-                                Button::new(bold("Ctrl+K", 12.).color(p.muted))
-                                    .min_size(vec2(46., 32.)),
+                let panel_rect = ui.max_rect();
+                ui.painter().vline(
+                    panel_rect.right() - 0.5,
+                    panel_rect.y_range(),
+                    Stroke::new(1.0_f32, p.border),
+                );
+                let mut target: Option<(usize, Option<&str>)> = None;
+                Frame::new()
+                    .inner_margin(Margin::symmetric(14, 14))
+                    .show(ui, |ui| {
+                        // Brand header
+                        let (brand_rect, brand_resp) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                        brand_resp.widget_info(|| {
+                            WidgetInfo::labeled(
+                                WidgetType::Button,
+                                true,
+                                "WinOpt Rust — Genel bakış",
                             )
+                        });
+                        let brand_hover = anim_factor(
+                            ctx,
+                            Id::new("brand-hover"),
+                            brand_resp.hovered() || brand_resp.has_focus(),
+                            anim_time,
+                        );
+                        let emblem_rect = Rect::from_min_size(
+                            pos2(brand_rect.left(), brand_rect.center().y - 16.0),
+                            vec2(32.0, 32.0),
+                        );
+                        paint_brand_emblem(ui.painter(), emblem_rect, p, brand_hover);
+
+                        let title_x = emblem_rect.right() + 10.0;
+                        let title_galley = ui.painter().layout_no_wrap(
+                            "WinOpt".into(),
+                            FontId::new(17.5, FontFamily::Name("bold".into())),
+                            p.fg,
+                        );
+                        let title_pos = pos2(title_x, brand_rect.top() + 3.0);
+                        ui.painter().galley(title_pos, title_galley.clone(), p.fg);
+
+                        let tag_rect = Rect::from_min_size(
+                            pos2(
+                                title_x + title_galley.size().x + 7.0,
+                                brand_rect.top() + 5.5,
+                            ),
+                            vec2(40.0, 16.0),
+                        );
+                        ui.painter()
+                            .rect_filled(tag_rect, 4.0, p.accent.gamma_multiply(0.11));
+                        ui.painter().rect_stroke(
+                            tag_rect,
+                            4.0,
+                            Stroke::new(1.0_f32, p.accent.gamma_multiply(0.35)),
+                            StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            tag_rect.center(),
+                            Align2::CENTER_CENTER,
+                            "RUST",
+                            FontId::new(9.5, FontFamily::Name("bold".into())),
+                            p.accent,
+                        );
+
+                        let ver_dot = if self.admin { p.green } else { p.muted };
+                        ui.painter().circle_filled(
+                            pos2(title_x + 3.0, brand_rect.bottom() - 7.5),
+                            2.5,
+                            ver_dot,
+                        );
+                        ui.painter().text(
+                            pos2(title_x + 9.5, brand_rect.bottom() - 7.5),
+                            Align2::LEFT_CENTER,
+                            concat!("v", env!("CARGO_PKG_VERSION")),
+                            FontId::monospace(10.5),
+                            p.muted,
+                        );
+                        if brand_resp.has_focus() {
+                            ui.painter().rect_stroke(
+                                brand_rect.expand(2.0),
+                                8.0,
+                                Stroke::new(1.5_f32, p.accent),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        if brand_resp
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Genel bakışa dön")
                             .clicked()
                         {
-                            search.request_focus();
+                            target = Some((0, None));
                         }
-                        search
-                    })
-                    .inner;
-                let reveal = ctx.data_mut(|d| {
-                    let last = d.get_temp::<usize>(Id::new("active-navigation"));
-                    d.insert_temp(Id::new("active-navigation"), self.page);
-                    last != Some(self.page)
-                });
-                if self.pending.is_none()
-                    && self.access.is_none()
-                    && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K))
-                {
-                    response.request_focus()
-                }
-                if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                    self.query.clear();
-                }
-                let q = fold(self.query.trim());
-                ui.add_space(4.);
-                let mut target = None;
-                ui.scope(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.;
-                    ScrollArea::vertical()
-                        .id_salt(("navigation", &q))
-                        .auto_shrink([false, false])
-                        .max_height((ui.available_height() - 57.).max(160.))
-                        .show(ui, |ui| {
-                            let fav = self.settings.stars.iter().copied().collect::<Vec<_>>();
-                            let mut first = None;
-                            for &(name, group) in
-                                std::iter::once(&("FAVORİLER", fav.as_slice())).chain(GROUPS.iter())
+
+                        ui.add_space(10.0);
+
+                        // Unified search bar + Ctrl+K badge
+                        let search_bg_idx = ui.painter().add(Shape::Noop);
+                        let search_w = ui.available_width();
+                        let search_outer = ui.allocate_ui_with_layout(
+                            vec2(search_w, 34.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_min_size(vec2(search_w, 34.0));
+                                ui.add_space(28.0);
+                                let right_reserve = if self.query.is_empty() { 54.0 } else { 28.0 };
+                                let edit_w = (ui.available_width() - right_reserve).max(40.0);
+                                ui.add_sized(
+                                    [edit_w, 24.0],
+                                    TextEdit::singleline(&mut self.query)
+                                        .frame(false)
+                                        .font(FontId::proportional(13.5))
+                                        .hint_text(
+                                            RichText::new("Ekran veya ayar")
+                                                .size(13.0)
+                                                .color(p.muted),
+                                        ),
+                                )
+                            },
+                        );
+                        let search_rect = search_outer.response.rect;
+                        let search_resp = search_outer.inner;
+                        if ui
+                            .interact(
+                                search_rect.with_max_x(search_rect.left() + 28.0),
+                                Id::new("search-icon-hit"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(CursorIcon::Text)
+                            .clicked()
+                        {
+                            search_resp.request_focus();
+                        }
+                        let search_focused = search_resp.has_focus();
+                        let search_hovered = ui.rect_contains_pointer(search_rect);
+                        let search_focus_t =
+                            anim_factor(ctx, Id::new("search-focus"), search_focused, anim_time);
+                        let search_hover_t =
+                            anim_factor(ctx, Id::new("search-hover"), search_hovered, anim_time);
+
+                        let s_fill =
+                            blend(p.bg, p.accent.gamma_multiply(0.05), search_focus_t * 0.85);
+                        let s_stroke = blend(
+                            blend(p.border, p.muted, search_hover_t * 0.65),
+                            p.accent,
+                            search_focus_t,
+                        );
+                        let stroke_w = if search_focused { 1.5_f32 } else { 1.0_f32 };
+                        let mut bg_shapes = vec![
+                            Shape::rect_filled(search_rect, 6.0, s_fill),
+                            Shape::rect_stroke(
+                                search_rect,
+                                6.0,
+                                Stroke::new(stroke_w, s_stroke),
+                                StrokeKind::Inside,
+                            ),
+                        ];
+                        let icon_col = blend(p.muted, p.accent, search_focus_t);
+                        let icon_center = pos2(search_rect.left() + 14.0, search_rect.center().y);
+                        let ring = icon_center + vec2(-1.2, -1.2);
+                        bg_shapes.push(Shape::circle_stroke(
+                            ring,
+                            4.2,
+                            Stroke::new(1.4_f32, icon_col),
+                        ));
+                        bg_shapes.push(Shape::line_segment(
+                            [ring + vec2(3.0, 3.0), ring + vec2(6.0, 6.0)],
+                            Stroke::new(1.5_f32, icon_col),
+                        ));
+                        ui.painter().set(search_bg_idx, Shape::Vec(bg_shapes));
+
+                        if self.query.is_empty() {
+                            let cap_rect = Rect::from_center_size(
+                                pos2(search_rect.right() - 27.0, search_rect.center().y),
+                                vec2(44.0, 20.0),
+                            );
+                            let cap_resp =
+                                ui.interact(cap_rect, Id::new("search-hotkey"), Sense::click());
+                            cap_resp.widget_info(|| {
+                                WidgetInfo::labeled(
+                                    WidgetType::Button,
+                                    true,
+                                    "Aramaya odaklan (Ctrl+K)",
+                                )
+                            });
+                            let cap_hover = anim_factor(
+                                ctx,
+                                Id::new("cap-hover"),
+                                cap_resp.hovered(),
+                                anim_time,
+                            );
+                            ui.painter().rect_filled(
+                                cap_rect,
+                                5.0,
+                                blend(p.panel, p.sub, cap_hover),
+                            );
+                            ui.painter().rect_stroke(
+                                cap_rect,
+                                5.0,
+                                Stroke::new(1.0_f32, blend(p.border, p.accent, cap_hover * 0.7)),
+                                StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                cap_rect.center(),
+                                Align2::CENTER_CENTER,
+                                "Ctrl+K",
+                                FontId::monospace(10.0),
+                                blend(p.muted, p.fg, cap_hover),
+                            );
+                            if cap_resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Arama kutusuna odaklan (Ctrl+K)")
+                                .clicked()
                             {
-                                let mut shown = false;
-                                for &i in group {
-                                    let page = &PAGES[i];
-                                    if !q.is_empty()
-                                        && (name == "FAVORİLER"
-                                            || !(fold(page.name).contains(&q)
-                                                || page
-                                                    .actions
-                                                    .iter()
-                                                    .any(|a| fold(a.0).contains(&q))))
-                                    {
-                                        continue;
-                                    }
-                                    if !shown {
-                                        ui.add_space(9.);
-                                        ui.label(bold(format!("   {name}"), 11.).color(p.muted));
-                                        ui.add_space(2.);
-                                        shown = true;
-                                    }
-                                    first.get_or_insert((i, None));
-                                    let row = nav(ui, p, ICONS[i], page.name, i == self.page);
-                                    if reveal
-                                        && i == self.page
-                                        && name != "FAVORİLER"
-                                        && q.is_empty()
-                                    {
-                                        row.scroll_to_me(Some(Align::Center));
-                                    }
-                                    if row.clicked() {
-                                        target = Some((i, None));
-                                    }
-                                }
+                                search_resp.request_focus();
                             }
-                            if !q.is_empty() {
-                                for (index, link) in self
-                                    .finder
-                                    .iter()
-                                    .filter(|link| link.key.contains(&q))
-                                    .enumerate()
-                                {
-                                    if index == 0 {
-                                        ui.add_space(9.);
-                                        ui.label(bold("   AYARLAR", 11.).color(p.muted));
-                                    }
-                                    let dest = (link.page, Some(link.id.as_str()));
-                                    first.get_or_insert(dest);
-                                    if ui
-                                        .add_sized(
-                                            [ui.available_width(), 32.],
-                                            Button::new(&link.title).truncate().frame(false),
-                                        )
-                                        .on_hover_text(format!(
-                                            "{}\n{} · {}",
-                                            link.title, PAGES[link.page].name, link.id
-                                        ))
-                                        .clicked()
-                                    {
-                                        target = Some(dest);
-                                    }
-                                }
+                        } else {
+                            let clear_rect = Rect::from_center_size(
+                                pos2(search_rect.right() - 15.0, search_rect.center().y),
+                                vec2(20.0, 20.0),
+                            );
+                            let clear_resp =
+                                ui.interact(clear_rect, Id::new("search-clear"), Sense::click());
+                            clear_resp.widget_info(|| {
+                                WidgetInfo::labeled(WidgetType::Button, true, "Aramayı temizle")
+                            });
+                            let clear_hover = anim_factor(
+                                ctx,
+                                Id::new("clear-hover"),
+                                clear_resp.hovered(),
+                                anim_time,
+                            );
+                            if clear_hover > 0.01 {
+                                ui.painter().rect_filled(
+                                    clear_rect,
+                                    5.0,
+                                    p.sub.gamma_multiply(clear_hover),
+                                );
                             }
-                            if first.is_none() {
-                                ui.label("Ekran veya ayar bulunamadı.");
+                            ui.painter().text(
+                                clear_rect.center() + vec2(0.0, -0.5),
+                                Align2::CENTER_CENTER,
+                                "×",
+                                FontId::proportional(14.5),
+                                blend(p.muted, p.fg, clear_hover),
+                            );
+                            if clear_resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Aramayı temizle (Esc)")
+                                .clicked()
+                            {
+                                self.query.clear();
+                                search_resp.request_focus();
                             }
-                            if response.lost_focus() && ctx.input(|i| i.key_pressed(Key::Enter)) {
-                                target = first
-                            }
+                        }
+
+                        let reveal = ctx.data_mut(|d| {
+                            let last = d.get_temp::<usize>(Id::new("active-navigation"));
+                            d.insert_temp(Id::new("active-navigation"), self.page);
+                            last != Some(self.page)
                         });
-                });
-                ui.separator();
-                if nav(ui, p, '', "Ayarlar ve sürüm", self.page == 25).clicked() {
-                    target = Some((25, None))
-                }
+                        if self.pending.is_none()
+                            && self.access.is_none()
+                            && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K))
+                        {
+                            search_resp.request_focus();
+                        }
+                        if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.query.is_empty() {
+                            self.query.clear();
+                        }
+
+                        let q = fold(self.query.trim());
+                        ui.add_space(6.0);
+
+                        let footer_reserve = 48.0;
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.5;
+                            ScrollArea::vertical()
+                                .id_salt(("navigation", &q))
+                                .auto_shrink([false, false])
+                                .animated(!reduced_motion)
+                                .max_height((ui.available_height() - footer_reserve).max(140.0))
+                                .show(ui, |ui| {
+                                    let fav =
+                                        self.settings.stars.iter().copied().collect::<Vec<_>>();
+                                    let mut first = None;
+                                    for &(name, group) in
+                                        std::iter::once(&("FAVORİLER", fav.as_slice()))
+                                            .chain(GROUPS.iter())
+                                    {
+                                        let mut shown = false;
+                                        for &i in group {
+                                            let page = &PAGES[i];
+                                            if !q.is_empty()
+                                                && (name == "FAVORİLER"
+                                                    || !(fold(page.name).contains(&q)
+                                                        || page
+                                                            .actions
+                                                            .iter()
+                                                            .any(|a| fold(a.0).contains(&q))))
+                                            {
+                                                continue;
+                                            }
+                                            if !shown {
+                                                ui.add_space(9.0);
+                                                let (hdr_rect, _) = ui.allocate_exact_size(
+                                                    vec2(ui.available_width(), 16.0),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().text(
+                                                    pos2(
+                                                        hdr_rect.left() + 8.0,
+                                                        hdr_rect.center().y,
+                                                    ),
+                                                    Align2::LEFT_CENTER,
+                                                    name,
+                                                    FontId::new(
+                                                        10.5,
+                                                        FontFamily::Name("bold".into()),
+                                                    ),
+                                                    p.muted,
+                                                );
+                                                ui.add_space(2.0);
+                                                shown = true;
+                                            }
+                                            let is_first = first.is_none();
+                                            first.get_or_insert((i, None));
+                                            let row = sidebar_nav_item(
+                                                ui,
+                                                p,
+                                                ("nav-item", name, i),
+                                                ICONS[i],
+                                                page.name,
+                                                i == self.page,
+                                                name != "FAVORİLER"
+                                                    && self.settings.stars.contains(&i),
+                                                active_task_page == Some(i),
+                                                !q.is_empty() && search_focused && is_first,
+                                                anim_time,
+                                            );
+                                            if reveal
+                                                && i == self.page
+                                                && name != "FAVORİLER"
+                                                && q.is_empty()
+                                            {
+                                                row.scroll_to_me(Some(Align::Center));
+                                            }
+                                            if row.clicked() {
+                                                target = Some((i, None));
+                                            }
+                                        }
+                                    }
+                                    if !q.is_empty() {
+                                        for (index, link) in self
+                                            .finder
+                                            .iter()
+                                            .filter(|link| link.key.contains(&q))
+                                            .enumerate()
+                                        {
+                                            if index == 0 {
+                                                ui.add_space(9.0);
+                                                let (hdr_rect, _) = ui.allocate_exact_size(
+                                                    vec2(ui.available_width(), 16.0),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().text(
+                                                    pos2(
+                                                        hdr_rect.left() + 8.0,
+                                                        hdr_rect.center().y,
+                                                    ),
+                                                    Align2::LEFT_CENTER,
+                                                    "AYARLAR",
+                                                    FontId::new(
+                                                        10.5,
+                                                        FontFamily::Name("bold".into()),
+                                                    ),
+                                                    p.muted,
+                                                );
+                                                ui.add_space(2.0);
+                                            }
+                                            let dest = (link.page, Some(link.id.as_str()));
+                                            let is_first = first.is_none();
+                                            first.get_or_insert(dest);
+                                            let item = sidebar_tweak_item(
+                                                ui,
+                                                p,
+                                                &link.id,
+                                                &link.title,
+                                                PAGES[link.page].name,
+                                                search_focused && is_first,
+                                                anim_time,
+                                            )
+                                            .on_hover_text(format!(
+                                                "{}\n{} · {}",
+                                                link.title, PAGES[link.page].name, link.id
+                                            ));
+                                            if item.clicked() {
+                                                target = Some(dest);
+                                            }
+                                        }
+                                    }
+                                    if first.is_none() {
+                                        ui.add_space(14.0);
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(
+                                                RichText::new("Ekran veya ayar bulunamadı.")
+                                                    .size(13.0)
+                                                    .color(p.muted),
+                                            );
+                                            ui.add_space(2.0);
+                                            ui.label(
+                                                RichText::new("Esc ile temizle")
+                                                    .size(11.5)
+                                                    .color(p.muted.gamma_multiply(0.8)),
+                                            );
+                                        });
+                                    }
+                                    if search_resp.lost_focus()
+                                        && ctx.input(|i| i.key_pressed(Key::Enter))
+                                    {
+                                        target = first;
+                                    }
+                                });
+                        });
+
+                        ui.add_space(4.0);
+                        let sep_rect = ui.available_rect_before_wrap();
+                        ui.painter().hline(
+                            sep_rect.x_range(),
+                            sep_rect.top(),
+                            Stroke::new(1.0_f32, p.border),
+                        );
+                        ui.add_space(6.0);
+                        if sidebar_nav_item(
+                            ui,
+                            p,
+                            ("nav-item", "footer", 25usize),
+                            '',
+                            "Ayarlar ve sürüm",
+                            self.page == 25,
+                            false,
+                            active_task_page == Some(25),
+                            false,
+                            anim_time,
+                        )
+                        .clicked()
+                        {
+                            target = Some((25, None));
+                        }
+                    });
+
                 if let Some((i, id)) = target {
                     if let Some(id) = id {
                         self.states[i].chosen_only = false;
@@ -1034,125 +2008,298 @@ impl App {
                         self.states[i].query = id.to_owned();
                     }
                     self.query.clear();
-                    self.open(i)
+                    self.open(i);
                 }
             });
     }
     fn header(&mut self, ui: &mut Ui, p: Palette) {
         let ctx = ui.ctx().clone();
+        let anim_time = self.anim_time();
+        let transition_t = self.page_transition_t(&ctx);
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!self.prev.is_empty(), Button::new(symbol('', 14.)))
-                .on_hover_text("Geri")
-                .clicked()
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let back = icon_pill_button(
+                ui,
+                p,
+                "nav-back",
+                "Geri",
+                vec2(28.0, 28.0),
+                !self.prev.is_empty(),
+                false,
+                p.accent,
+                anim_time,
+                |painter, rect, ink| paint_chevron(painter, rect.center(), -1.0, 4.5, ink),
+            )
+            .on_hover_text("Geri");
+            if back.clicked()
                 && let Some(i) = self.prev.pop()
             {
                 self.next.push(self.page);
-                self.change(i)
+                self.change(i);
             }
-            if ui
-                .add_enabled(!self.next.is_empty(), Button::new(symbol('', 14.)))
-                .on_hover_text("İleri")
-                .clicked()
+
+            let fwd = icon_pill_button(
+                ui,
+                p,
+                "nav-fwd",
+                "İleri",
+                vec2(28.0, 28.0),
+                !self.next.is_empty(),
+                false,
+                p.accent,
+                anim_time,
+                |painter, rect, ink| paint_chevron(painter, rect.center(), 1.0, 4.5, ink),
+            )
+            .on_hover_text("İleri");
+            if fwd.clicked()
                 && let Some(i) = self.next.pop()
             {
                 self.prev.push(self.page);
-                self.change(i)
+                self.change(i);
             }
+
+            ui.add_space(4.0);
             let group = GROUPS
                 .iter()
                 .find(|g| g.1.contains(&self.page))
                 .map_or("", |g| g.0);
-            ui.label(bold(format!("  {group}    /"), 12.).color(p.muted));
-            ui.label(bold(PAGES[self.page].name, 13.));
+            if !group.is_empty() {
+                ui.label(bold(group, 11.5).color(p.muted));
+                ui.label(
+                    RichText::new("/")
+                        .size(13.0)
+                        .color(p.muted.gamma_multiply(0.6)),
+                );
+            }
+            ui.label(bold(PAGES[self.page].name, 13.5).color(p.fg));
+
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 let starred = self.settings.stars.contains(&self.page);
-                if ui
-                    .button(
-                        symbol(if starred { '' } else { '' }, 15.).color(if starred {
-                            p.warn
-                        } else {
-                            p.fg
-                        }),
-                    )
-                    .on_hover_text("Favorilere ekle veya çıkar")
-                    .clicked()
-                {
+                let star_resp = icon_pill_button(
+                    ui,
+                    p,
+                    "header-star",
+                    if starred {
+                        "Favorilerden çıkar"
+                    } else {
+                        "Favorilere ekle"
+                    },
+                    vec2(28.0, 28.0),
+                    true,
+                    starred,
+                    p.warn,
+                    anim_time,
+                    |painter, rect, ink| {
+                        painter.text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            if starred { '' } else { '' },
+                            icon('', 14.0),
+                            ink,
+                        );
+                    },
+                )
+                .on_hover_text("Favorilere ekle veya çıkar");
+                if star_resp.clicked() {
                     if !self.settings.stars.remove(&self.page) {
                         self.settings.stars.insert(self.page);
                     }
                     self.save_ui(&ctx);
                 }
-                if ui
-                    .button(symbol(if self.settings.light { '' } else { '' }, 15.))
-                    .on_hover_text("Temayı değiştir")
-                    .clicked()
-                {
+
+                let theme_resp = icon_pill_button(
+                    ui,
+                    p,
+                    "header-theme",
+                    "Temayı değiştir",
+                    vec2(28.0, 28.0),
+                    true,
+                    false,
+                    p.accent,
+                    anim_time,
+                    |painter, rect, ink| {
+                        let ch = if self.settings.light { '' } else { '' };
+                        painter.text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            ch,
+                            icon(ch, 14.0),
+                            ink,
+                        );
+                    },
+                )
+                .on_hover_text(if self.settings.light {
+                    "Koyu temaya geç"
+                } else {
+                    "Açık temaya geç"
+                });
+                if theme_resp.clicked() {
                     self.settings.system_theme = false;
                     self.settings.light = !self.settings.light;
-                    self.save_ui(&ctx)
+                    self.save_ui(&ctx);
                 }
+
                 if self.admin {
-                    ui.colored_label(p.green, "Yönetici");
-                } else if ui
-                    .add_enabled(self.task.is_none(), Button::new("Yönetici olarak aç"))
-                    .clicked()
+                    status_pill(
+                        ui,
+                        p,
+                        "header-admin-badge",
+                        p.green,
+                        "Yönetici",
+                        false,
+                        true,
+                        anim_time,
+                    );
+                } else if status_pill(
+                    ui,
+                    p,
+                    "header-admin-btn",
+                    p.accent,
+                    "Yönetici olarak aç",
+                    true,
+                    self.task.is_none(),
+                    anim_time,
+                )
+                .on_hover_text("Yönetici ayrıcalıklarıyla yeniden aç")
+                .clicked()
                 {
                     self.reopen_admin(&ctx);
                 }
+
+                if self.effective_low_power()
+                    && status_pill(
+                        ui,
+                        p,
+                        "header-low-power",
+                        p.muted,
+                        "Düşük güç",
+                        true,
+                        true,
+                        anim_time,
+                    )
+                    .on_hover_text("Ölçüm sıklığı ve animasyonlar düşük güç moduna göre azaltıldı.")
+                    .clicked()
+                {
+                    self.open(25);
+                }
             });
         });
-        ui.add_space(5.);
-        ui.separator();
-        ui.add_space(5.);
+
+        ui.add_space(7.0);
+        let (line_rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 2.0), Sense::hover());
+        ui.painter().hline(
+            line_rect.x_range(),
+            line_rect.top() + 0.5,
+            Stroke::new(1.0_f32, p.border),
+        );
+        if transition_t < 1.0 {
+            let sweep_w = line_rect.width() * transition_t;
+            let alpha = 1.0 - transition_t * 0.65;
+            ui.painter().hline(
+                line_rect.left()..=(line_rect.left() + sweep_w),
+                line_rect.top() + 0.5,
+                Stroke::new(2.0_f32, p.accent.gamma_multiply(alpha)),
+            );
+        }
+        ui.add_space(6.0);
+
         if !self.notice.is_empty() {
-            ui.horizontal(|ui| {
-                ui.colored_label(p.warn, &self.notice);
-                if ui.small_button("Kapat").clicked() {
-                    self.notice.clear();
-                }
-            });
+            Frame::new()
+                .fill(p.warn.gamma_multiply(0.09))
+                .stroke(Stroke::new(1.0_f32, p.warn.gamma_multiply(0.35)))
+                .corner_radius(8)
+                .inner_margin(Margin::symmetric(12, 7))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (dot_rect, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            Rect::from_center_size(dot_rect.center(), vec2(3.0, 14.0)),
+                            1.5,
+                            p.warn,
+                        );
+                        ui.colored_label(p.warn, &self.notice);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Kapat").clicked() {
+                                self.notice.clear();
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
         }
         if let Some((i, j)) = &self.task {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(format!(
-                    "{}   •   {} sn",
-                    PAGES[*i].name,
-                    j.start.elapsed().as_secs()
-                ));
-                if j.queue() {
-                    if let Some(n) = j.progress() {
-                        ui.add(
-                            ProgressBar::new(n as f32 / 100.)
-                                .desired_width(80.)
-                                .show_percentage(),
+            Frame::new()
+                .fill(p.panel)
+                .stroke(Stroke::new(1.0_f32, p.accent.gamma_multiply(0.40)))
+                .corner_radius(8)
+                .inner_margin(Margin::symmetric(12, 7))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (bar_rect, _) = ui.allocate_exact_size(vec2(6.0, 18.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            Rect::from_center_size(bar_rect.center(), vec2(3.0, 14.0)),
+                            1.5,
+                            p.accent,
                         );
-                    }
-                    if j.stopping() {
-                        ui.label("Geçerli paket bekleniyor…");
-                    } else if ui.button("Kuyruğu durdur").clicked() {
-                        j.stop();
-                    }
-                } else if j.write {
-                    ui.label("İşlem bitene kadar bekleyin.");
-                } else if ui.button("Durdur").clicked() {
-                    j.stop();
-                }
-            });
+                        ui.spinner();
+                        ui.label(bold(PAGES[*i].name, 13.5));
+                        ui.label(
+                            RichText::new(format!("{} sn", j.start.elapsed().as_secs()))
+                                .size(12.5)
+                                .monospace()
+                                .color(p.muted),
+                        );
+                        if j.queue() {
+                            if let Some(n) = j.progress() {
+                                ui.add(
+                                    ProgressBar::new(n as f32 / 100.0)
+                                        .desired_width(90.0)
+                                        .show_percentage(),
+                                );
+                            }
+                            if j.stopping() {
+                                ui.colored_label(p.muted, "Geçerli paket bekleniyor…");
+                            } else if ui.button("Kuyruğu durdur").clicked() {
+                                j.stop();
+                            }
+                        } else if j.write {
+                            ui.colored_label(p.muted, "İşlem bitene kadar bekleyin.");
+                        } else if ui.button("Durdur").clicked() {
+                            j.stop();
+                        }
+                    });
+                });
+            ui.add_space(6.0);
         }
     }
 
     fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
-        let compact = ui.ctx().content_rect().height() < 700.;
+        let compact = ui.ctx().content_rect().height() < 700.0;
+        let anim_time = self.anim_time();
         ui.horizontal(|ui| {
-            ui.label(bold("Genel bakış", 24.));
+            ui.label(bold("Genel bakış", 23.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if p.button(ui, "Sistem analizi", true).clicked() {
-                    self.open(26)
+                    self.open(26);
                 }
-                if compact && ui.link("Canlı izleme").clicked() {
-                    self.open(1)
+                if compact
+                    && quick_chip(
+                        ui,
+                        p,
+                        "overview-live-compact",
+                        Some(ICONS[1]),
+                        "Canlı izleme",
+                        true,
+                        anim_time,
+                    )
+                    .clicked()
+                {
+                    self.open(1);
                 }
             });
         });
@@ -1163,19 +2310,31 @@ impl App {
                 self.system.1,
                 self.overview.cpu_detail()
             ))
+            .size(13.5)
             .color(p.muted),
         );
+        ui.add_space(4.0);
         self.metrics.draw(ui, p);
         if !compact {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Son 60 ölçüm   /   İşlemci, bellek ve GPU kullanımı")
-                        .size(13.)
+                        .size(12.5)
                         .color(p.muted),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.link("Canlı izlemeyi aç  →").clicked() {
-                        self.open(1)
+                    if quick_chip(
+                        ui,
+                        p,
+                        "overview-live-open",
+                        Some(ICONS[1]),
+                        "Canlı izlemeyi aç",
+                        true,
+                        anim_time,
+                    )
+                    .clicked()
+                    {
+                        self.open(1);
                     }
                 });
             });
@@ -1186,91 +2345,71 @@ impl App {
         {
             self.open(i);
         }
-        ui.add_space(6.);
-        ui.label(bold("Hızlı erişim", 19.));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(bold("Hızlı erişim", 18.0));
+            ui.label(
+                RichText::new("·  Sık kullanılan araçlar")
+                    .size(12.5)
+                    .color(p.muted),
+            );
+        });
+        ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for i in [30, 17, 18, 15] {
-                if ui.link(PAGES[i].name).clicked() {
+                if quick_chip(
+                    ui,
+                    p,
+                    ("quick-link", i),
+                    Some(ICONS[i]),
+                    PAGES[i].name,
+                    true,
+                    anim_time,
+                )
+                .clicked()
+                {
                     self.open(i);
                 }
             }
-            if ui
-                .add_enabled(self.task.is_none(), Link::new("Bağlantı kalitesi"))
-                .clicked()
+            if quick_chip(
+                ui,
+                p,
+                "quick-link-quality",
+                Some(ICONS[27]),
+                "Bağlantı kalitesi",
+                self.task.is_none(),
+                anim_time,
+            )
+            .clicked()
             {
                 self.lab.select_quality();
                 self.open(27);
             }
         });
-        ui.add_space(3.);
-        for pair in [
-            [
-                (22, "Hazır ayarları incele ve uygula", p.accent),
-                (13, "Oturum açılışını düzenle", p.green),
-            ],
-            [
-                (16, "Geçici dosyaları önizle", p.purple),
-                (24, "Değişiklik geçmişini incele", p.warn),
-            ],
-            [
-                (27, "Performans ve gecikmeyi ölç", p.green),
-                (11, "WinGet ve Windows geçmişini gör", p.accent),
-            ],
-        ] {
-            ui.columns(2, |cols| {
-                for (col, (i, sub, c)) in cols.iter_mut().zip(pair) {
-                    let (r, resp) =
-                        col.allocate_exact_size(vec2(col.available_width(), 78.), Sense::click());
-                    let paint = col.painter();
-                    paint.rect_filled(r, 12, if resp.hovered() { p.sub } else { p.panel });
-                    paint.rect_stroke(
-                        r,
-                        12,
-                        Stroke::new(1_f32, if resp.hovered() { c } else { p.border }),
-                        StrokeKind::Inside,
-                    );
-                    let origin = r.left_center() + vec2(36., 0.);
-                    paint.rect_filled(
-                        Rect::from_center_size(origin, vec2(40., 40.)),
-                        11,
-                        c.gamma_multiply(0.13),
-                    );
-                    paint.text(
-                        origin,
-                        Align2::CENTER_CENTER,
-                        ICONS[i],
-                        icon(ICONS[i], 20.),
-                        c,
-                    );
-                    paint.text(
-                        origin + vec2(34., -11.),
-                        Align2::LEFT_CENTER,
-                        PAGES[i].name,
-                        FontId::new(16., FontFamily::Name("bold".into())),
-                        p.fg,
-                    );
-                    paint.text(
-                        origin + vec2(34., 12.),
-                        Align2::LEFT_CENTER,
-                        sub,
-                        FontId::proportional(13.),
-                        p.muted,
-                    );
-                    paint.text(
-                        r.right_center() - vec2(21., 0.),
-                        Align2::CENTER_CENTER,
-                        "›",
-                        FontId::proportional(22.),
-                        p.muted,
-                    );
-                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        self.open(i)
+        ui.add_space(6.0);
+        let cards = [
+            (22, "Hazır ayarları incele ve uygula", p.accent),
+            (13, "Oturum açılışını düzenle", p.green),
+            (16, "Geçici dosyaları önizle", p.purple),
+            (24, "Değişiklik geçmişini incele", p.warn),
+            (27, "Performans ve gecikmeyi ölç", p.green),
+            (11, "WinGet ve Windows geçmişini gör", p.accent),
+        ];
+        let cols_count = quick_access_columns(ui.available_width());
+        for row in cards.chunks(cols_count) {
+            ui.columns(cols_count, |cols| {
+                for (col, &(i, sub, c)) in cols.iter_mut().zip(row) {
+                    if quick_card(col, p, i, sub, c, anim_time).clicked() {
+                        self.open(i);
                     }
                 }
             });
+            ui.add_space(4.0);
         }
-        ui.add_space(7.);
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             for &(label, cmd) in PAGES[0].actions {
                 if ui
                     .add_enabled(self.task.is_none(), Button::new(label))
@@ -1281,17 +2420,29 @@ impl App {
                     } else if cmd == "health" {
                         self.open(28);
                     } else {
-                        self.action(ui.ctx(), label, cmd)
+                        self.action(ui.ctx(), label, cmd);
                     }
                 }
             }
         });
         if !self.settings.recent.is_empty() {
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(p.muted, "Son kullanılanlar");
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.label(RichText::new("Son kullanılanlar").size(12.5).color(p.muted));
                 for i in self.settings.recent.clone() {
-                    if ui.link(PAGES[i].name).clicked() {
-                        self.open(i)
+                    if quick_chip(
+                        ui,
+                        p,
+                        ("recent-chip", i),
+                        Some(ICONS[i]),
+                        PAGES[i].name,
+                        true,
+                        anim_time,
+                    )
+                    .clicked()
+                    {
+                        self.open(i);
                     }
                 }
             });
@@ -1822,7 +2973,7 @@ impl App {
                 ui,
                 p,
                 self.paused,
-                self.settings.slow,
+                self.effective_low_power(),
                 self.sensor.is_some(),
             );
         }
@@ -1884,6 +3035,12 @@ impl App {
                         "Düşük güç modu · ölçüm sıklığını azalt",
                     )
                     .changed();
+                if self.motion.battery_saver && !self.settings.slow {
+                    ui.colored_label(
+                        p.muted,
+                        "Windows Pil Tasarrufu etkin; düşük güç davranışı otomatik uygulanıyor.",
+                    );
+                }
                 let c = ui
                     .add_enabled(
                         !self.admin && cfg!(target_arch = "x86_64"),
@@ -2375,6 +3532,7 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.motion.refresh_if_needed(ctx);
         if self.settings.system_theme
             && !cfg!(feature = "image")
             && let Some(theme) = ctx.system_theme()
@@ -2382,6 +3540,7 @@ impl eframe::App for App {
         {
             self.settings.light = theme == Theme::Light;
             Palette::get(self.settings.light).apply(ctx, self.settings.light);
+            self.motion.applied_reduced = None;
         }
         if ctx.input(|i| i.viewport().close_requested())
             && self.task.as_ref().is_some_and(|(_, j)| j.write)
@@ -2492,7 +3651,13 @@ impl eframe::App for App {
             if light != self.settings.light {
                 self.settings.light = light;
                 Palette::get(light).apply(ctx, light);
+                self.motion.applied_reduced = None;
             }
+        }
+        let reduced_motion = self.effective_reduced_motion();
+        if self.motion.applied_reduced != Some(reduced_motion) {
+            sync_motion_and_scroll(ctx, reduced_motion);
+            self.motion.applied_reduced = Some(reduced_motion);
         }
         self.poll(ctx);
         let p = Palette::get(self.settings.light);
@@ -2563,6 +3728,13 @@ impl eframe::App for App {
                 .map(str::to_owned)
         {
             let clicked = TopBottomPanel::bottom("undo-link")
+                .resizable(false)
+                .frame(
+                    Frame::new()
+                        .fill(p.panel)
+                        .inner_margin(Margin::symmetric(20, 10))
+                        .stroke(Stroke::new(1_f32, p.border)),
+                )
                 .show(ctx, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(p.green, "Ayarlar uygulandı");
@@ -2577,20 +3749,27 @@ impl eframe::App for App {
                 self.open(24);
             }
         }
+        let compact_h = ctx.content_rect().height() < 700.0;
+        let transition_t = self.page_transition_t(ctx);
         CentralPanel::default()
             .frame(
                 Frame::new()
                     .fill(p.bg)
-                    .inner_margin(Margin::symmetric(20, 14)),
+                    .inner_margin(Margin::symmetric(22, if compact_h { 12 } else { 15 })),
             )
             .show(ctx, |ui| {
                 self.header(ui, p);
                 ScrollArea::vertical()
                     .id_salt(("screen", self.page))
                     .auto_shrink([false, false])
+                    .animated(!reduced_motion)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        self.page(ui, p)
+                        if transition_t < 1.0 {
+                            ui.set_opacity(0.84 + 0.16 * transition_t);
+                            ui.add_space(4.0 * (1.0 - transition_t));
+                        }
+                        self.page(ui, p);
                     });
             });
         self.confirm(ctx, p);
@@ -2806,5 +3985,37 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn color_blend_clamps_and_interpolates() {
+        let a = Color32::from_rgba_premultiplied(10, 20, 30, 100);
+        let b = Color32::from_rgba_premultiplied(110, 220, 230, 200);
+        assert_eq!(blend(a, b, -0.5), a);
+        assert_eq!(blend(a, b, 1.5), b);
+        assert_eq!(
+            blend(a, b, 0.5),
+            Color32::from_rgba_premultiplied(60, 120, 130, 150)
+        );
+    }
+    #[test]
+    fn quick_access_grid_adapts_to_minimum_and_default_widths() {
+        // 960px min window minus 234px sidebar and central margins leaves ~682px -> 2 columns.
+        assert_eq!(quick_access_columns(682.0), 2);
+        // 1180px default window minus 234px sidebar and central margins leaves ~902px -> 3 columns.
+        assert_eq!(quick_access_columns(902.0), 3);
+    }
+    #[test]
+    fn motion_and_scroll_respects_reduced_motion_without_zeroing_wheel_speed() {
+        let ctx = Context::default();
+        ctx.options_mut(|opt| opt.input_options.line_scroll_speed = 42.0);
+        sync_motion_and_scroll(&ctx, true);
+        let s = ctx.style();
+        assert_eq!(s.animation_time, 0.0);
+        assert_eq!(s.scroll_animation.duration, Rangef::new(0.0, 0.0));
+        assert_eq!(ctx.options(|o| o.input_options.line_scroll_speed), 42.0);
+        sync_motion_and_scroll(&ctx, false);
+        let s = ctx.style();
+        assert!(s.animation_time > 0.0);
+        assert!(s.scroll_animation.duration.max > 0.0);
     }
 }
