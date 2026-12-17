@@ -23,11 +23,51 @@ struct Line {
     heading: bool,
 }
 
+struct Row {
+    source: usize,
+    bytes: std::ops::Range<usize>,
+}
+
+// Native labels are single-line. Allow extra room for bold and fallback glyphs.
+fn wrap(source: usize, line: &Line, width: usize, rows: &mut Vec<Row>) {
+    let em = if line.heading { 16. } else { 14. };
+    let mut start = 0;
+    while start < line.text.len() {
+        let mut remaining = width as f32 / em;
+        let mut end = start;
+        let mut word_break = None;
+        for c in line.text[start..].chars() {
+            remaining -= match c {
+                ' ' | '.' | ',' | ':' | 'i' | 'l' => 0.42,
+                'M' | 'W' | 'm' | 'w' | '@' => 1.2,
+                _ if c.is_ascii_digit() || c.is_ascii_lowercase() => 0.7,
+                _ if c.is_ascii() => 0.95,
+                _ => 1.25,
+            };
+            if remaining < 0. && end > start {
+                end = word_break.unwrap_or(end);
+                break;
+            }
+            end += c.len_utf8();
+            if c.is_whitespace() {
+                word_break = Some(end);
+            }
+        }
+        rows.push(Row {
+            source,
+            bytes: start..end,
+        });
+        start = end;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Hardware {
     job: Option<Job>,
     controls: [Control; 9],
     lines: [Vec<Line>; 8],
+    rows: Vec<Row>,
+    width: Option<usize>,
     selected: usize,
     first: usize,
     wheel: f32,
@@ -40,6 +80,8 @@ impl Hardware {
     }
 
     fn reset_scroll(&mut self) {
+        self.rows.clear();
+        self.width = None;
         self.first = 0;
         self.wheel = 0.;
     }
@@ -87,12 +129,12 @@ impl Hardware {
             }
             readable[i] = true;
             self.lines[i].push(Line {
-                text: title.into(),
+                text: title.replace(char::is_control, " "),
                 heading: true,
             });
             for field in fields.filter(|s| !s.is_empty()) {
                 self.lines[i].push(Line {
-                    text: field.into(),
+                    text: field.replace(char::is_control, " "),
                     heading: false,
                 });
             }
@@ -116,8 +158,30 @@ impl Hardware {
         }
     }
 
+    fn reflow(&mut self, width: usize) {
+        if self.width == Some(width) {
+            return;
+        }
+        let anchor = self
+            .rows
+            .get(self.first)
+            .map(|row| (row.source, row.bytes.start));
+        self.rows.clear();
+        for (index, line) in self.lines[self.selected].iter().enumerate() {
+            wrap(index, line, width, &mut self.rows);
+        }
+        self.width = Some(width);
+        if let Some((index, byte)) = anchor {
+            self.first = self
+                .rows
+                .iter()
+                .position(|row| row.source == index && row.bytes.contains(&byte))
+                .unwrap_or(0);
+        }
+    }
+
     fn scroll(&mut self, key: Option<u32>, wheel: f32, visible: usize) {
-        let end = self.lines[self.selected].len().saturating_sub(visible);
+        let end = self.rows.len().saturating_sub(visible);
         self.wheel += wheel;
         let delta = self.wheel.trunc() as isize;
         self.wheel -= delta as f32;
@@ -187,8 +251,9 @@ impl Hardware {
         ui.canvas.rounded_rect([l, top, r, bottom], 11., s.surface);
         let height = bottom - top - 12.;
         let visible = ((height / 32.).floor() as usize).max(1);
+        self.reflow((r - l - 36.) as usize);
         self.scroll(key, ui.input.wheel, visible);
-        let lines = &self.lines[self.selected];
+        let lines = &self.rows;
         if lines.is_empty() {
             let message = if self.job.is_some() {
                 "Taranıyor…"
@@ -203,14 +268,15 @@ impl Hardware {
                 s.muted,
             );
         }
-        for (i, line) in lines.iter().skip(self.first).take(visible).enumerate() {
+        for (i, row) in lines.iter().skip(self.first).take(visible).enumerate() {
+            let line = &self.lines[self.selected][row.source];
             let y = top + 6. + 32. * i as f32;
-            if line.heading && i > 0 {
+            if line.heading && row.bytes.start == 0 && i > 0 {
                 ui.canvas.line([l + 16., y], [r - 16., y], 1., s.edge);
             }
             ui.canvas.label(
                 [l + 16., y, r - 16., y + 32.],
-                &line.text,
+                &line.text[row.bytes.clone()],
                 if line.heading { 16. } else { 14. },
                 line.heading,
                 if line.heading { s.text } else { s.muted },
@@ -270,6 +336,7 @@ mod tests {
     fn category_change_and_resize_clamp_keyboard_and_wheel_scroll() {
         let mut h = Hardware::default();
         h.receive(Ok(r#"[["Windows",["1","2","3","4","5","6"],true]]"#.into()));
+        h.reflow(490);
         h.scroll(Some(0x23), 0., 2);
         assert_eq!(h.first, 4);
         h.scroll(Some(0x21), 0., 2);
@@ -284,5 +351,48 @@ mod tests {
         h.select(8);
         assert_eq!(h.selected, 7);
         assert_eq!(h.ids().len(), 9);
+    }
+
+    #[test]
+    fn wrapping_preserves_utf8_and_unbroken_model_names() {
+        let line = Line {
+            text: format!("İşlemci üreticisi {}", "ÇĞşW".repeat(50)),
+            heading: true,
+        };
+        for width in [0, 490, 740] {
+            let mut rows = Vec::new();
+            wrap(1, &line, width, &mut rows);
+            assert!(rows.len() > 1);
+            assert!(rows.iter().all(|r| !r.bytes.is_empty()));
+            assert_eq!(
+                rows.iter()
+                    .map(|r| &line.text[r.bytes.clone()])
+                    .collect::<String>(),
+                line.text
+            );
+        }
+    }
+
+    #[test]
+    fn resize_retains_top_field_and_category_changes_clear_layout() {
+        let mut h = Hardware::default();
+        h.lines[0].push(Line {
+            text: "Geniş model ".repeat(24),
+            heading: true,
+        });
+        h.lines[0].push(Line {
+            text: "Windows".into(),
+            heading: false,
+        });
+        h.reflow(490);
+        h.scroll(Some(0x23), 0., 1);
+        let narrow = h.first;
+        h.reflow(950);
+        assert!(h.first < narrow);
+        assert_eq!(h.rows[h.first].source, 1);
+        h.select(1);
+        h.reflow(950);
+        assert!(h.rows.is_empty());
+        assert_eq!(h.first, 0);
     }
 }
