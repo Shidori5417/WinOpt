@@ -5,9 +5,13 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.2.0 önizlemesi
+## WinOpt UI · 1.3.0 önizlemesi
 
 Bu dalda **Ayarlar ve sürüm → WinOpt UI önizlemesini aç** ile yeni çizim motorunu ayrı bir pencerede deneyebilirsiniz. Bellek ve sistem diski değerlerini yenilemek için **F5**, açık ve koyu tema arasında geçiş için **T** tuşuna basın.
+
+**Boş kapasiteyi göster** anahtarı iki göstergenin de boş kapasiteyi göstermesini sağlar. **Ölçüm ayrıntıları** her iki değeri GiB cinsinden gösterir. Bu seçimler yalnızca önizleme penceresinde geçerlidir.
+
+**Tab** ve **Shift + Tab** ile odağı taşıyın. **Enter** veya **Boşluk** ile seçin. Küçük pencerelerde fare tekerleği, ok tuşları, **Home** ve **End** ile kaydırın. WinOpt UI, Windows animasyonları kapatıldığında geçişleri anında tamamlar.
 
 [WinOpt UI](rust/winopt-ui) şekilleri üçgenlere dönüştürür ve Direct3D 11 ile çizer. Metinleri DirectWrite ve Direct2D işler. Win32 penceresi boşta sürekli kare üretmez. Önizleme sistem ayarlarını değiştirmez. Ana uygulamanın diğer ekranları egui kullanmaya devam eder.
 
