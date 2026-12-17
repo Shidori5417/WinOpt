@@ -12,6 +12,7 @@ use windows::{
     },
     core::{Result, w},
 };
+use windows_numerics::Vector2;
 
 /// Tied to one swap-chain surface. Recreate with the surface or monitor DPI.
 pub struct TextRenderer {
@@ -19,7 +20,34 @@ pub struct TextRenderer {
     brush: ID2D1SolidColorBrush,
     factory: IDWriteFactory,
     formats: HashMap<(u32, bool), IDWriteTextFormat>,
-    utf16: Vec<u16>,
+    layouts: Vec<Option<CachedLayout>>,
+}
+
+// Keep at most one layout per visible label slot. Moving or recoloring text
+// does not affect its shaping. Replacing a counter discards the old value.
+const MAX_SLOTS: usize = 128;
+const MAX_TEXT_BYTES: usize = 512;
+struct CachedLayout {
+    text: String,
+    size: f32,
+    bold: bool,
+    width: f32,
+    height: f32,
+    layout: IDWriteTextLayout,
+}
+
+impl CachedLayout {
+    fn matches(&self, label: &Label, width: f32, height: f32) -> bool {
+        self.width == width
+            && self.height == height
+            && self.size == label.size
+            && self.bold == label.bold
+            && self.text == label.text
+    }
+}
+
+fn cacheable(index: usize, text: &str) -> bool {
+    index < MAX_SLOTS && text.len() <= MAX_TEXT_BYTES
 }
 
 impl TextRenderer {
@@ -49,12 +77,12 @@ impl TextRenderer {
                 brush,
                 factory: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
                 formats: HashMap::new(),
-                utf16: Vec::new(),
+                layouts: Vec::new(),
             })
         }
     }
 
-    fn label(&mut self, label: &Label) -> Result<()> {
+    fn label(&mut self, index: usize, label: &Label) -> Result<()> {
         let [left, top, right, bottom] = label.rect;
         let [r, g, b, a] = label.color;
         if !label.size.is_finite()
@@ -66,12 +94,18 @@ impl TextRenderer {
         if label.text.is_empty() || a <= 0.0 || right <= left || bottom <= top {
             return Ok(());
         }
-        let rect = D2D_RECT_F {
-            left,
-            top,
-            right,
-            bottom,
-        };
+        let (width, height) = (right - left, bottom - top);
+        if !width.is_finite() || !height.is_finite() {
+            return Err(E_INVALIDARG.into());
+        }
+        let origin = Vector2 { X: left, Y: top };
+        let color = D2D1_COLOR_F { r, g, b, a };
+        if let Some(Some(cached)) = self.layouts.get(index)
+            && cached.matches(label, width, height)
+        {
+            self.paint(origin, color, &cached.layout);
+            return Ok(());
+        }
         let key = (label.size.to_bits(), label.bold);
         // Bound the cache even when a client animates the font size.
         if self.formats.len() >= 64 && !self.formats.contains_key(&key) {
@@ -80,25 +114,38 @@ impl TextRenderer {
         if let std::collections::hash_map::Entry::Vacant(slot) = self.formats.entry(key) {
             slot.insert(create_format(&self.factory, label.size, label.bold)?);
         }
-        self.utf16.clear();
-        self.utf16.extend(label.text.encode_utf16());
-        // SAFETY: DrawText consumes the UTF-16 slice and rect synchronously.
-        // The brush belongs to this target, which is inside a BeginDraw pair.
-        unsafe {
-            self.brush.SetColor(&D2D1_COLOR_F { r, g, b, a });
-            self.target.DrawText(
-                &self.utf16,
-                &self.formats[&key],
-                &rect,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+        // SAFETY: DirectWrite copies the supplied UTF-16 data into the layout.
+        let utf16: Vec<_> = label.text.encode_utf16().collect();
+        let layout = unsafe {
+            self.factory
+                .CreateTextLayout(&utf16, &self.formats[&key], width, height)?
+        };
+        self.paint(origin, color, &layout);
+        if cacheable(index, &label.text) {
+            self.layouts[index] = Some(CachedLayout {
+                text: label.text.clone(),
+                size: label.size,
+                bold: label.bold,
+                width,
+                height,
+                layout,
+            });
         }
         Ok(())
     }
 
+    fn paint(&self, origin: Vector2, color: D2D1_COLOR_F, layout: &IDWriteTextLayout) {
+        // SAFETY: The target and brush belong to this device and BeginDraw is active.
+        unsafe {
+            self.brush.SetColor(&color);
+            self.target
+                .DrawTextLayout(origin, layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+
     pub fn draw(&mut self, labels: &[Label]) -> Result<()> {
+        self.layouts
+            .resize_with(labels.len().min(MAX_SLOTS), || None);
         if labels.is_empty() {
             return Ok(());
         }
@@ -106,7 +153,10 @@ impl TextRenderer {
         // errors (including target loss) are reported by EndDraw.
         unsafe {
             self.target.BeginDraw();
-            let result = labels.iter().try_for_each(|label| self.label(label));
+            let result = labels
+                .iter()
+                .enumerate()
+                .try_for_each(|(i, label)| self.label(i, label));
             self.target.EndDraw(None, None)?;
             result
         }
@@ -140,6 +190,48 @@ fn create_format(factory: &IDWriteFactory, size: f32, bold: bool) -> Result<IDWr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_cache_bounds_and_invalidation() -> Result<()> {
+        assert!(cacheable(MAX_SLOTS - 1, &"ü".repeat(MAX_TEXT_BYTES / 2)));
+        assert!(!cacheable(MAX_SLOTS, "x"));
+        assert!(!cacheable(0, &"x".repeat(MAX_TEXT_BYTES + 1)));
+        let mut label = Label {
+            text: "İşlemci".into(),
+            rect: [0., 0., 100., 30.],
+            size: 14.,
+            bold: true,
+            color: [1.; 4],
+        };
+        let utf16: Vec<_> = label.text.encode_utf16().collect();
+        // SAFETY: DirectWrite copies this live slice into the layout.
+        let layout = unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            factory.CreateTextLayout(&utf16, &create_format(&factory, 14., true)?, 100., 30.)?
+        };
+        let cached = CachedLayout {
+            text: label.text.clone(),
+            size: 14.,
+            bold: true,
+            width: 100.,
+            height: 30.,
+            layout,
+        };
+        label.color = [0.; 4];
+        label.rect = [1., 2., 101., 32.];
+        assert!(cached.matches(&label, 100., 30.));
+        assert!(!cached.matches(&label, 99., 30.));
+        assert!(!cached.matches(&label, 100., 31.));
+        label.bold = false;
+        assert!(!cached.matches(&label, 100., 30.));
+        label.bold = true;
+        label.size = 13.;
+        assert!(!cached.matches(&label, 100., 30.));
+        label.size = 14.;
+        label.text.push('!');
+        assert!(!cached.matches(&label, 100., 30.));
+        Ok(())
+    }
 
     #[test]
     fn turkish_labels_keep_dip_size_alignment_and_weight() -> Result<()> {

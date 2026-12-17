@@ -1,10 +1,11 @@
 [package]
 name = "winopt-ui"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 publish = false
 
 [dependencies]
+windows-numerics = "0.3"
 windows = { version = "0.62.2", default-features = false, features = [
  "std","Win32_Foundation","Win32_System_LibraryLoader","Win32_System_Com",
  "Win32_UI_WindowsAndMessaging","Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse",
