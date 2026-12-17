@@ -59,6 +59,7 @@ pub struct Label {
 /// Shapes are batched in submission order. Labels form a final overlay.
 pub struct Canvas {
     pub(crate) animate: bool,
+    repaint_ms: Option<u32>,
     pub width: f32,
     pub height: f32,
     pub clear: Color,
@@ -70,6 +71,7 @@ impl Canvas {
     pub fn new(width: f32, height: f32, warp: bool) -> Self {
         Self {
             animate: false,
+            repaint_ms: None,
             width: width.max(1.),
             height: height.max(1.),
             warp,
@@ -80,11 +82,23 @@ impl Canvas {
     }
     pub fn reset(&mut self) {
         self.animate = false;
+        self.repaint_ms = None;
         self.vertices.clear();
         self.labels.clear();
     }
     pub fn request_animation_frame(&mut self) {
         self.animate = true;
+    }
+    /// Request a data update even when Windows animations are disabled.
+    pub fn request_repaint_after(&mut self, ms: u32) {
+        self.repaint_ms = Some(ms.max(1).min(self.repaint_ms.unwrap_or(u32::MAX)));
+    }
+    fn delay(&self, reduced_motion: bool) -> Option<u32> {
+        if self.animate && !reduced_motion {
+            Some(self.repaint_ms.unwrap_or(16).min(16))
+        } else {
+            self.repaint_ms
+        }
     }
     pub fn animation_requested(&self) -> bool {
         self.animate
@@ -146,6 +160,17 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refresh_deadlines_survive_reduced_motion_and_reset_each_frame() {
+        let mut c = Canvas::new(100., 100., false);
+        c.request_repaint_after(500);
+        c.request_repaint_after(1000);
+        c.request_animation_frame();
+        assert_eq!(c.delay(false), Some(16));
+        assert_eq!(c.delay(true), Some(500));
+        c.reset();
+        assert_eq!(c.delay(false), None);
+    }
     #[test]
     fn logical_edges_map_to_clip_space() {
         let mut c = Canvas::new(960., 540., false);

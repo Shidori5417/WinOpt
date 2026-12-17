@@ -31,7 +31,7 @@ struct Host {
     frame: RefCell<Frame>,
     input: Cell<Input>,
     pending: RefCell<VecDeque<Input>>,
-    timer: Cell<bool>,
+    timer: Cell<Option<std::time::Instant>>,
     error: Cell<Option<Error>>,
 }
 
@@ -103,28 +103,35 @@ fn title_theme(hwnd: HWND, dark: bool) {
 }
 
 impl Host {
-    fn schedule(&self, hwnd: HWND, animate: bool) {
-        if self.timer.get() == animate {
+    fn schedule(&self, hwnd: HWND, delay: Option<u32>) {
+        let deadline =
+            delay.map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms as u64));
+        if self
+            .timer
+            .get()
+            .zip(deadline)
+            .is_some_and(|(old, new)| old <= new)
+        {
             return;
         }
         unsafe {
-            if animate {
-                self.timer
-                    .set(SetTimer(Some(hwnd), FRAME_TIMER, 16, None) != 0);
-            } else {
-                self.timer.set(false);
+            if self.timer.take().is_some() {
                 let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+            }
+            if let Some(ms) = delay
+                && SetTimer(Some(hwnd), FRAME_TIMER, ms, None) != 0
+            {
+                self.timer.set(deadline);
             }
         }
     }
-
     fn paint(&self, hwnd: HWND, dpi: u32) -> Result<()> {
         let mut rect = RECT::default();
         unsafe {
             GetClientRect(hwnd, &mut rect)?;
         }
         if rect.right <= 0 || rect.bottom <= 0 || unsafe { IsIconic(hwnd).as_bool() } {
-            self.schedule(hwnd, false);
+            self.schedule(hwnd, None);
             return Ok(());
         }
         // A DXGI call can dispatch nested window messages on this same thread.
@@ -151,7 +158,7 @@ impl Host {
             let device = renderer.as_mut().unwrap();
             let result = device.frame(event, app.as_mut());
             if result.is_ok() {
-                self.schedule(hwnd, device.canvas.animate && !event.reduced_motion);
+                self.schedule(hwnd, device.canvas.delay(event.reduced_motion));
                 // Nested DXGI dispatch may have consumed a WM_PAINT while borrowed.
                 if !self.pending.borrow().is_empty() {
                     unsafe {
@@ -178,12 +185,12 @@ impl Host {
             let mut input = self.input.get();
             match msg {
                 WM_CLOSE | WM_DESTROY => {
-                    self.schedule(hwnd, false);
+                    self.schedule(hwnd, None);
                     PostQuitMessage(0);
                 }
                 WM_TIMER if wp.0 == FRAME_TIMER => {
-                    if self.timer.get() {
-                        self.schedule(hwnd, false);
+                    if self.timer.get().is_some() {
+                        self.schedule(hwnd, None);
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 }
@@ -226,7 +233,7 @@ impl Host {
                     let mut event = None;
                     input.shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
                     match msg {
-                        WM_SIZE if wp.0 == SIZE_MINIMIZED as usize => self.schedule(hwnd, false),
+                        WM_SIZE if wp.0 == SIZE_MINIMIZED as usize => self.schedule(hwnd, None),
                         WM_SETTINGCHANGE => input.reduced_motion = reduced_motion(),
                         WM_MOUSEMOVE => {
                             if input.pointer.is_none() {
@@ -335,7 +342,7 @@ pub fn run(
             ..Default::default()
         }),
         pending: RefCell::default(),
-        timer: Cell::new(false),
+        timer: Cell::new(None),
         error: Cell::new(None),
     };
     unsafe {
