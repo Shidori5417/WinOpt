@@ -7,6 +7,7 @@ use crate::{
     theme::*,
 };
 use eframe::egui::*;
+mod caption;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -2341,7 +2342,9 @@ impl App {
             "Yönetici olarak aç"
         };
         let low_power = self.effective_low_power();
-        let right_w = 32.0
+        let right_w = caption::WIDTH
+            + gap
+            + 32.0
             + gap
             + 32.0
             + gap
@@ -2353,6 +2356,7 @@ impl App {
             };
         let nav_w = 32.0 + gap + 32.0;
         let avail_w = ui.available_width();
+        caption::drag_region(ui);
         let group = GROUPS
             .iter()
             .find(|g| g.1.contains(&self.page))
@@ -2538,6 +2542,7 @@ impl App {
                 }
             };
             if rtl {
+                caption::controls(ui, p, anim_time);
                 draw_star(ui, &mut toggle_star);
                 draw_theme(ui, &mut toggle_theme);
                 draw_admin(ui, &mut do_reopen_admin);
@@ -2547,6 +2552,7 @@ impl App {
                 draw_admin(ui, &mut do_reopen_admin);
                 draw_theme(ui, &mut toggle_theme);
                 draw_star(ui, &mut toggle_star);
+                caption::controls(ui, p, anim_time);
             }
         };
 
@@ -4276,12 +4282,14 @@ impl eframe::App for App {
                     });
             });
         self.confirm(ctx, p);
+        caption::resize_edges(ctx);
     }
 }
 pub fn run(resume: Option<String>) {
     let session_log = SessionLog::from_env();
     session_log.record(0, SessionEvent::Startup);
     let mut viewport = ViewportBuilder::default()
+        .with_decorations(false)
         .with_inner_size([1180., 800.])
         .with_min_inner_size([960., 610.])
         .with_app_id("WinOpt.Rust");
@@ -4903,8 +4911,8 @@ mod tests {
             }
             assert_eq!(
                 control_rects.len(),
-                6,
-                "expected 6 header pill controls at width {width}, got {control_rects:?}"
+                9,
+                "expected 6 header controls and 3 window buttons at width {width}, got {control_rects:?}"
             );
             for (i, rect_a) in control_rects.iter().enumerate() {
                 assert!(
