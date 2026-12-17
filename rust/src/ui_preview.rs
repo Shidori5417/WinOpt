@@ -54,18 +54,20 @@ fn rgb(n: u32) -> Color {
     let c = |s: u32| ((n >> s) & 255) as f32 / 255.;
     [c(16), c(8), c(0), 1.]
 }
-const NAV: [&str; 5] = [
+const NAV: [&str; 6] = [
     "Genel bakış",
     "Canlı izleme",
     "Ayar denetimi",
     "Profiller",
     "Tüm araçlar",
+    "Sistem sağlığı",
 ];
 
 #[derive(Default)]
 struct Shell {
     page: usize,
-    nav: [Control; 5],
+    nav: [Control; NAV.len()],
+    health: crate::native_health::Health,
     monitor: crate::native_monitor::Monitor,
     catalog: crate::native_catalog::Catalog,
     profiles: crate::native_profiles::Profiles,
@@ -109,11 +111,12 @@ impl Shell {
             1 => vec![10, 11],
             2 => self.catalog.ids(),
             3 => self.profiles.ids(),
+            5 => self.health.ids(),
             _ => (200 + self.group * per..200 + count.min((self.group + 1) * per))
                 .chain([40, 41])
                 .collect(),
         };
-        ids.extend(100..105);
+        ids.extend(100..100 + NAV.len());
         ui.focus.navigate(ui.input, &ids);
         ui.canvas.rect([0., 0., 184., h], s.surface);
         ui.canvas.line([184., 0.], [184., h], 1., s.edge);
@@ -124,15 +127,14 @@ impl Shell {
         }
         ui.canvas
             .label([62., 16., 178., 62.], "WinOpt", 22., true, s.text);
-        ui.canvas
-            .label([26., 80., 176., 109.], "ÇALIŞMA ALANI", 12., true, s.muted);
+        ui.canvas.line([22., 70.], [162., 70.], 1., s.edge);
         let mut target = self.page;
         for (j, title) in NAV.iter().enumerate() {
-            let t = 115. + j as f32 * 49.;
+            let t = 86. + j as f32 * 43.;
             if ui.menu_item(
                 &mut self.nav[j],
                 100 + j,
-                [13., t, 171., t + 41.],
+                [13., t, 171., t + 36.],
                 title,
                 j == self.page,
             ) || ui.input.key == Some(0x70 + j as u32 + u32::from(j >= 4))
@@ -149,6 +151,9 @@ impl Shell {
             }
             if self.page == 3 {
                 self.profiles = Default::default();
+            }
+            if self.page == 5 {
+                self.health = Default::default();
             }
             *ui.focus = Focus::default();
             self.page = target;
@@ -180,6 +185,10 @@ impl Shell {
                 None
             }
             2 => self.catalog.draw(ui, area).map(|page| launch(page, None)),
+            5 => {
+                self.health.draw(ui, area);
+                None
+            }
             3 => self
                 .profiles
                 .draw(ui, area)
@@ -261,6 +270,7 @@ impl Shell {
                 1 => "Grafiklerde önceki ölçümleri görmek için imleci çizgiye taşıyın.",
                 2 => "←  →    Kategori değiştir       /       F5   Yenile",
                 3 => "Profil, klasik arayüzde ayrı bir pencerede açılır.",
+                5 => "←  →    Sayfa değiştir       /       F5   Yenile",
                 _ => "←  →    Sayfa değiştir",
             }
         };
@@ -610,7 +620,7 @@ mod tests {
             time: String::new(),
         };
         let mut c = Canvas::new(760., 500., false);
-        let click = Some([70., 280.]);
+        let click = Some([70., 233.]);
         view.draw(
             &mut c,
             Input {

@@ -41,6 +41,7 @@ mod library_view;
 mod maintenance;
 mod maintenance_view;
 mod native_catalog;
+mod native_health;
 mod native_monitor;
 mod native_profiles;
 mod overview;

@@ -1,0 +1,355 @@
+//! Seven-day, read-only Windows event report for the native UI.
+use crate::{health_report::Report, jobs::Job};
+use winopt_ui::{
+    Rect,
+    controls::{Control, Ui},
+};
+
+#[derive(Default)]
+pub(super) struct Health {
+    job: Option<Job>,
+    report: Option<Report>,
+    message: Option<&'static str>,
+    notes: Vec<String>,
+    events: bool,
+    page: usize,
+    rows: usize,
+    refresh: Control,
+    tabs: [Control; 2],
+    previous: Control,
+    next: Control,
+}
+
+fn score(report: &Report) -> Option<u32> {
+    report
+        .score
+        .filter(|&n| n <= 100 && !report.truncated && report.errors.is_empty())
+}
+
+fn summary(report: &Report) -> Vec<String> {
+    let mut lines = Vec::new();
+    if report.truncated {
+        lines.push("Her günlük için en yeni 1.000 kayıt incelendi.".into());
+    }
+    let mut counts = [0usize; 4];
+    for event in &report.events {
+        let index = match event.kind.as_str() {
+            "critical" => 0,
+            "system" => 1,
+            "crash" => 2,
+            "hang" => 3,
+            _ => continue,
+        };
+        counts[index] += 1;
+    }
+    let [critical, system, crashes, hangs] = counts;
+    lines.push(format!(
+        "Kritik {critical}   •   Sistem {system}   •   Çökme {crashes}   •   Donma {hangs}"
+    ));
+    for text in report
+        .errors
+        .iter()
+        .chain(&report.tips)
+        .chain(&report.overview)
+    {
+        // Native labels are single-line. Keep long disk and OS details browsable.
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > 54 {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+impl Health {
+    fn count(&self) -> usize {
+        if self.events {
+            self.report.as_ref().map_or(0, |r| r.events.len())
+        } else {
+            self.notes.len()
+        }
+    }
+
+    fn pages(&self) -> usize {
+        self.count().div_ceil(self.rows.max(1)).max(1)
+    }
+
+    pub fn ids(&self) -> Vec<usize> {
+        let mut ids = vec![10];
+        if self.report.is_some() {
+            ids.extend([11, 12]);
+            if self.page > 0 {
+                ids.push(13);
+            }
+            if self.page + 1 < self.pages() {
+                ids.push(14);
+            }
+        }
+        ids
+    }
+
+    fn receive(&mut self, result: crate::jobs::Report) {
+        self.job = None;
+        self.page = 0;
+        self.report = None;
+        self.notes.clear();
+        match result {
+            Err(_) => self.message = Some("Windows günlükleri alınamadı. Yeniden deneyin."),
+            Ok(raw) => match serde_json::from_str::<Report>(&raw) {
+                Ok(report) if report.days == 7 => {
+                    self.notes = summary(&report);
+                    self.report = Some(report);
+                    self.message = None;
+                }
+                _ => self.message = Some("Yedi günlük rapor okunamadı. Yeniden deneyin."),
+            },
+        }
+    }
+
+    fn start(&mut self) {
+        self.message = None;
+        self.report = None;
+        self.notes.clear();
+        self.page = 0;
+        let args = ["health", "--json", "--days", "7"]
+            .map(String::from)
+            .to_vec();
+        self.job = Some(Job::new(&Default::default(), args, false));
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui<'_>, [l, t, r, b]: Rect) {
+        let s = ui.style;
+        if self.report.is_none() && self.job.is_none() && self.message.is_none() {
+            self.start();
+        }
+        let busy = self.job.is_some();
+        ui.canvas.label(
+            [l, t, r - 134., t + 44.],
+            "Sistem sağlığı",
+            28.,
+            true,
+            s.text,
+        );
+        if ui.button(
+            &mut self.refresh,
+            10,
+            [r - 118., t + 3., r, t + 43.],
+            if busy { "Durdur" } else { "Yenile" },
+        ) || (!busy && ui.input.key == Some(116))
+        {
+            if busy {
+                // Dropping a read-only job cancels it and disconnects late responses.
+                self.job = None;
+                self.message = Some("Tarama durduruldu.");
+            } else {
+                self.start();
+            }
+            ui.canvas.request_repaint_after(1);
+        }
+        if let Some(result) = self.job.as_ref().and_then(Job::poll) {
+            self.receive(result);
+            ui.canvas.request_repaint_after(1);
+        }
+        if self.job.is_some() {
+            ui.canvas.request_repaint_after(150);
+        }
+        let Some(report) = &self.report else {
+            ui.canvas.label(
+                [l, t + 55., r, t + 98.],
+                self.message
+                    .unwrap_or("Son 7 günün Windows günlükleri okunuyor…"),
+                16.,
+                false,
+                s.muted,
+            );
+            return;
+        };
+        let rating = match score(report) {
+            Some(n) => format!("Kararlılık tahmini   {n}/100"),
+            None => "Kısmi rapor   •   Puan yok".into(),
+        };
+        ui.canvas
+            .label([l, t + 49., r - 204., t + 84.], rating, 17., true, s.text);
+        ui.canvas.label(
+            [r - 192., t + 49., r, t + 84.],
+            format!("Son 7 gün   •   {}", report.captured),
+            14.,
+            false,
+            s.muted,
+        );
+        for (n, name) in ["Özet".into(), format!("Olaylar ({})", report.events.len())]
+            .iter()
+            .enumerate()
+        {
+            let x = l + n as f32 * 154.;
+            if ui.menu_item(
+                &mut self.tabs[n],
+                11 + n,
+                [x, t + 93., x + 144., t + 131.],
+                name,
+                self.events == (n == 1),
+            ) {
+                self.events = n == 1;
+                self.page = 0;
+                ui.canvas.request_repaint_after(1);
+            }
+        }
+        let top = t + 144.;
+        let end = b - 55.;
+        let height = if self.events { 54. } else { 34. };
+        self.rows = (((end - top - 10.) / height) as usize).max(1);
+        let pages = self.pages();
+        self.page = self.page.min(pages - 1);
+        if ui.input.key == Some(37) {
+            self.page = self.page.saturating_sub(1);
+        } else if ui.input.key == Some(39) {
+            self.page = (self.page + 1).min(pages - 1);
+        }
+        if self.page > 0
+            && ui.button(
+                &mut self.previous,
+                13,
+                [r - 232., b - 40., r - 122., b],
+                "Önceki",
+            )
+        {
+            self.page -= 1;
+            ui.canvas.request_repaint_after(1);
+        }
+        if self.page + 1 < pages
+            && ui.button(&mut self.next, 14, [r - 110., b - 40., r, b], "Sonraki")
+        {
+            self.page += 1;
+            ui.canvas.request_repaint_after(1);
+        }
+        ui.canvas.label(
+            [l, b - 40., r - 240., b],
+            format!("Sayfa {} / {}", self.page + 1, pages),
+            14.,
+            false,
+            s.muted,
+        );
+        ui.canvas.rounded_rect([l, top, r, end], 12., s.surface);
+        if self.events && report.events.is_empty() {
+            let label = if score(report).is_some() {
+                "Son 7 günde hata kaydı bulunmadı."
+            } else {
+                "Eksik günlüklerde gösterilecek olay yok."
+            };
+            ui.canvas.label(
+                [l + 16., top + 8., r - 16., top + 54.],
+                label,
+                15.,
+                false,
+                s.muted,
+            );
+        }
+        let start = self.page * self.rows;
+        for (i, index) in (start..self.count()).take(self.rows).enumerate() {
+            let y = top + 5. + i as f32 * height;
+            if self.events {
+                let event = &report.events[index];
+                let kind = match event.kind.as_str() {
+                    "critical" => "Kritik",
+                    "system" => "Sistem",
+                    "crash" => "Çökme",
+                    "hang" => "Donma",
+                    _ => "Diğer",
+                };
+                ui.canvas.label(
+                    [l + 16., y, r - 16., y + 27.],
+                    format!("{kind}   •   {}", event.name),
+                    15.,
+                    true,
+                    s.text,
+                );
+                ui.canvas.label(
+                    [l + 16., y + 25., r - 16., y + 49.],
+                    format!("{}   •   Olay kimliği {}", event.time, event.id),
+                    14.,
+                    false,
+                    s.muted,
+                );
+                if i + 1 < self.rows && index + 1 < report.events.len() {
+                    ui.canvas
+                        .line([l + 16., y + 53.], [r - 16., y + 53.], 1., s.edge);
+                }
+            } else {
+                ui.canvas.label(
+                    [l + 16., y, r - 16., y + height],
+                    &self.notes[index],
+                    15.,
+                    false,
+                    s.text,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> Report {
+        Report {
+            days: 7,
+            captured: "11:00:00".into(),
+            score: Some(92),
+            truncated: false,
+            errors: vec![],
+            overview: vec!["Windows 11".into()],
+            tips: vec![],
+            events: (0..4)
+                .map(|id| crate::health_report::Event {
+                    time: String::new(),
+                    kind: "hang".into(),
+                    name: "Deneme".into(),
+                    id,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn incomplete_logs_never_show_a_misleading_score() {
+        let mut r = sample();
+        assert_eq!(score(&r), Some(92));
+        r.truncated = true;
+        assert_eq!(score(&r), None);
+        assert!(summary(&r)[0].contains("1.000"));
+        r.truncated = false;
+        r.errors.push("Günlük okunamadı.".into());
+        assert_eq!(score(&r), None);
+        assert!(summary(&r).contains(&r.errors[0]));
+    }
+
+    #[test]
+    fn pagination_and_invalid_refresh_do_not_reuse_stale_data() {
+        let mut h = Health {
+            rows: 3,
+            events: true,
+            ..Default::default()
+        };
+        let mut r = sample();
+        h.receive(Ok(serde_json::to_string(&r).unwrap()));
+        assert_eq!(h.pages(), 2);
+        assert_eq!(h.ids(), [10, 11, 12, 14]);
+        h.page = 1;
+        assert_eq!(h.ids(), [10, 11, 12, 13]);
+        r.days = 1;
+        h.receive(Ok(serde_json::to_string(&r).unwrap()));
+        assert_eq!(h.ids(), [10]);
+        assert!(h.report.is_none() && h.notes.is_empty() && h.message.is_some());
+        h.receive(Err("raw command output".into()));
+        assert!(!h.message.unwrap().contains("raw"));
+    }
+}
