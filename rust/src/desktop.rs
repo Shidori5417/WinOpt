@@ -12,7 +12,10 @@ use serde_json::Value;
 use std::{
     collections::BTreeSet,
     hash::Hash,
-    path::PathBuf,
+    io::{Read, Seek, SeekFrom, Write},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Component, Path, PathBuf, Prefix},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -48,6 +51,189 @@ struct Settings {
 }
 fn prefs() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"WinOpt\Rust\ui.json"))
+}
+const SESSION_LOG_LIMIT: usize = 32 * 1024;
+const SESSION_LOG_TRIM_TARGET: usize = 16 * 1024;
+const SESSION_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const SESSION_FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+static SESSION_LOG_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionEvent {
+    Startup,
+    AppInit,
+    RunError,
+    PageChange,
+    CloseRequested,
+    CloseBlocked,
+    ElevateClose,
+    OnExit,
+}
+
+impl SessionEvent {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Startup => "startup",
+            Self::AppInit => "app_init",
+            Self::RunError => "run_error",
+            Self::PageChange => "page_change",
+            Self::CloseRequested => "close_requested",
+            Self::CloseBlocked => "close_blocked",
+            Self::ElevateClose => "elevate_close",
+            Self::OnExit => "on_exit",
+        }
+    }
+}
+
+fn is_visual_test_run() -> bool {
+    #[cfg(feature = "image")]
+    {
+        std::env::var_os("WINOPT_VISUAL_TEST").is_some()
+    }
+    #[cfg(not(feature = "image"))]
+    {
+        false
+    }
+}
+
+fn is_safe_session_base(base: &Path) -> bool {
+    let mut parts = base.components();
+    matches!(
+        parts.next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))
+    ) && parts.next() == Some(Component::RootDir)
+        && !parts.any(|c| matches!(c, Component::ParentDir))
+        && std::fs::symlink_metadata(base).is_ok_and(|m| {
+            m.is_dir() && m.file_attributes() & SESSION_FILE_ATTRIBUTE_REPARSE_POINT == 0
+        })
+}
+
+fn ensure_safe_session_dir(path: &Path) -> std::io::Result<()> {
+    match std::fs::create_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_dir() || meta.file_attributes() & SESSION_FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Unsafe session log directory",
+        ));
+    }
+    Ok(())
+}
+
+fn format_session_line(page: usize, event: SessionEvent) -> String {
+    format!(
+        "time={} pid={} page={page} event={}\n",
+        chrono::Local::now().to_rfc3339(),
+        std::process::id(),
+        event.as_str(),
+    )
+}
+
+fn write_session_line_to(base: &Path, line: &str) -> std::io::Result<()> {
+    if line.len() > SESSION_LOG_LIMIT {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Session log line exceeds limit",
+        ));
+    }
+    if !is_safe_session_base(base) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Unsafe base directory",
+        ));
+    }
+    let _guard = SESSION_LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let winopt_dir = base.join("WinOpt");
+    ensure_safe_session_dir(&winopt_dir)?;
+    let rust_dir = winopt_dir.join("Rust");
+    ensure_safe_session_dir(&rust_dir)?;
+    let log_path = rust_dir.join("session.log");
+    if let Ok(meta) = std::fs::symlink_metadata(&log_path)
+        && (!meta.is_file() || meta.file_attributes() & SESSION_FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Unsafe session log target",
+        ));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .custom_flags(SESSION_FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&log_path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & SESSION_FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Unsafe session log handle",
+        ));
+    }
+    let current_len = meta.len();
+    if current_len.saturating_add(line.len() as u64) <= SESSION_LOG_LIMIT as u64 {
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(line.as_bytes())?;
+        return file.flush();
+    }
+    let keep_budget = SESSION_LOG_TRIM_TARGET.saturating_sub(line.len());
+    let start_offset = current_len.saturating_sub(keep_budget as u64);
+    file.seek(SeekFrom::Start(start_offset))?;
+    let mut tail = Vec::with_capacity(keep_budget);
+    (&file).take(keep_budget as u64).read_to_end(&mut tail)?;
+    let kept = if start_offset > 0 {
+        match tail.iter().position(|&b| b == b'\n') {
+            Some(pos) => &tail[pos + 1..],
+            None => &[],
+        }
+    } else {
+        &tail[..]
+    };
+    let mut next = Vec::with_capacity(kept.len() + line.len());
+    next.extend_from_slice(kept);
+    next.extend_from_slice(line.as_bytes());
+    file.seek(SeekFrom::Start(0))?;
+    file.set_len(0)?;
+    file.write_all(&next)?;
+    file.flush()
+}
+
+/// Best-effort local lifecycle log under `%LOCALAPPDATA%\WinOpt\Rust\session.log`.
+/// Absence of a termination entry (`on_exit`) is not by itself proof of cause.
+#[derive(Clone)]
+struct SessionLog {
+    base: Option<PathBuf>,
+}
+
+impl SessionLog {
+    fn from_env() -> Self {
+        if cfg!(test) || is_visual_test_run() {
+            return Self::disabled();
+        }
+        Self {
+            base: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        }
+    }
+
+    #[cfg(test)]
+    fn for_base(base: PathBuf) -> Self {
+        Self { base: Some(base) }
+    }
+
+    fn disabled() -> Self {
+        Self { base: None }
+    }
+
+    fn record(&self, page: usize, event: SessionEvent) {
+        let Some(base) = &self.base else {
+            return;
+        };
+        let line = format_session_line(page, event);
+        let _ = write_session_line_to(base, &line);
+    }
 }
 fn initial_theme(legacy: &str) -> Settings {
     let value = legacy.trim().trim_start_matches('\u{feff}');
@@ -828,6 +1014,8 @@ struct App {
     monitor_error: String,
     motion: MotionPolicy,
     page_changed_at: Instant,
+    session_log: SessionLog,
+    elevating: bool,
 }
 struct TweakLink {
     page: usize,
@@ -946,7 +1134,11 @@ pub(crate) fn preview(args: &[String]) -> Option<Vec<String>> {
     Some(a)
 }
 impl App {
+    #[cfg(test)]
     fn new(ctx: &Context, resume: Option<String>) -> Self {
+        Self::new_with_log(ctx, resume, SessionLog::from_env())
+    }
+    fn new_with_log(ctx: &Context, resume: Option<String>, session_log: SessionLog) -> Self {
         fonts(ctx);
         let mut settings: Settings = prefs()
             .and_then(|path| std::fs::read(path).ok())
@@ -1051,6 +1243,8 @@ impl App {
             monitor_error: String::new(),
             motion,
             page_changed_at: now,
+            session_log: SessionLog::disabled(),
+            elevating: false,
         };
         if let Some(token) = resume {
             if let Some(page) = catalog_session::restore(&token, &mut app.cats, &mut app.states) {
@@ -1061,7 +1255,19 @@ impl App {
                 app.notice = "Önceki seçim doğrulanamadı. Hiçbir ayar uygulanmadı.".into();
             }
         }
+        app.session_log = session_log;
+        app.session_log.record(app.page, SessionEvent::AppInit);
         app
+    }
+    fn finish_elevation(&mut self, ctx: &Context, launched: bool) {
+        if launched {
+            self.elevating = true;
+            self.session_log
+                .record(self.page, SessionEvent::ElevateClose);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else {
+            self.notice = "Yönetici oturumu açılmadı. Seçimleriniz korundu.".into();
+        }
     }
     fn reopen_admin(&mut self, ctx: &Context) {
         if self.admin || self.task.is_some() {
@@ -1079,11 +1285,8 @@ impl App {
         } else {
             None
         };
-        if elevate(token.as_deref()) {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else {
-            self.notice = "Yönetici oturumu açılmadı. Seçimleriniz korundu.".into();
-        }
+        let launched = elevate(token.as_deref());
+        self.finish_elevation(ctx, launched);
     }
     fn effective_low_power(&self) -> bool {
         self.settings.slow || self.motion.battery_saver
@@ -1190,6 +1393,9 @@ impl App {
             {
                 let _ = std::fs::create_dir_all(parent).and_then(|_| std::fs::write(path, bytes));
             }
+        }
+        if self.page != i {
+            self.session_log.record(i, SessionEvent::PageChange);
         }
         self.page = i;
         self.page_changed_at = Instant::now();
@@ -3775,8 +3981,25 @@ impl App {
             self.pending = None;
         }
     }
+    fn handle_close_request(&mut self, ctx: &Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        if self.task.as_ref().is_some_and(|(_, j)| j.write) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.notice = "İşlem sürüyor. Tamamlandıktan sonra kapatabilirsiniz.".into();
+            self.session_log
+                .record(self.page, SessionEvent::CloseBlocked);
+        } else if !self.elevating {
+            self.session_log
+                .record(self.page, SessionEvent::CloseRequested);
+        }
+    }
 }
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.session_log.record(self.page, SessionEvent::OnExit);
+    }
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.motion.refresh_if_needed(ctx);
         if self.settings.system_theme
@@ -3788,12 +4011,7 @@ impl eframe::App for App {
             Palette::get(self.settings.light).apply(ctx, self.settings.light);
             self.motion.applied_reduced = None;
         }
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.task.as_ref().is_some_and(|(_, j)| j.write)
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.notice = "İşlem sürüyor. Tamamlandıktan sonra kapatabilirsiniz.".into();
-        }
+        self.handle_close_request(ctx);
         #[cfg(feature = "image")]
         if let Some((page, light)) = crate::visual_test::step(
             ctx,
@@ -4021,6 +4239,8 @@ impl eframe::App for App {
     }
 }
 pub fn run(resume: Option<String>) {
+    let session_log = SessionLog::from_env();
+    session_log.record(0, SessionEvent::Startup);
     let mut viewport = ViewportBuilder::default()
         .with_inner_size([1180., 800.])
         .with_min_inner_size([960., 610.])
@@ -4055,11 +4275,13 @@ pub fn run(resume: Option<String>) {
         centered: true,
         ..Default::default()
     };
+    let app_log = session_log.clone();
     if let Err(e) = eframe::run_native(
         "WinOpt",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, resume)))),
+        Box::new(move |cc| Ok(Box::new(App::new_with_log(&cc.egui_ctx, resume, app_log)))),
     ) {
+        session_log.record(0, SessionEvent::RunError);
         let msg=format!("Arayüz başlatılamadı. Grafik sürücüsünü kontrol edin. Komut satırı için winopt-cli.exe kullanılabilir.\n{e}\0").encode_utf16().collect::<Vec<_>>();
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
@@ -4838,5 +5060,231 @@ mod tests {
                 .any(|(text, color)| text.contains("Yönetici izni gerekir") && *color == p.warn),
             "expected readable warning reason text for disabled restore point, got {texts:?}"
         );
+    }
+    #[test]
+    fn session_log_is_bounded_and_rejects_reparse_or_non_file_targets() {
+        assert!(
+            SessionLog::from_env().base.is_none(),
+            "tests must never write to the real user session log"
+        );
+        let root = std::env::temp_dir().join(format!("winopt-session-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        for idx in 0..800 {
+            let line = format_session_line(idx % 34, SessionEvent::PageChange);
+            write_session_line_to(&root, &line).unwrap();
+        }
+        let log_path = root.join(r"WinOpt\Rust\session.log");
+        let content = std::fs::read_to_string(&log_path).unwrap();
+        assert!(
+            content.len() <= SESSION_LOG_LIMIT,
+            "session.log exceeded limit: {}",
+            content.len()
+        );
+        assert!(
+            content
+                .lines()
+                .all(|l| l.starts_with("time=") && l.contains(" event="))
+        );
+        assert!(content.ends_with("event=page_change\n"));
+
+        write_session_line_to(&root, &format_session_line(7, SessionEvent::OnExit)).unwrap();
+        let after_exit = std::fs::read_to_string(&log_path).unwrap();
+        assert!(after_exit.len() <= SESSION_LOG_LIMIT);
+        assert!(after_exit.ends_with("page=7 event=on_exit\n"));
+
+        std::fs::remove_file(&log_path).unwrap();
+        std::fs::create_dir(&log_path).unwrap();
+        assert!(
+            write_session_line_to(&root, &format_session_line(0, SessionEvent::Startup)).is_err()
+        );
+
+        assert!(
+            write_session_line_to(
+                Path::new("relative"),
+                &format_session_line(0, SessionEvent::Startup)
+            )
+            .is_err()
+        );
+        assert!(
+            write_session_line_to(
+                Path::new(r"\\server\share"),
+                &format_session_line(0, SessionEvent::Startup)
+            )
+            .is_err()
+        );
+        // Best-effort wrapper ignores failures and continues without panicking.
+        SessionLog::for_base(PathBuf::from("relative")).record(0, SessionEvent::Startup);
+
+        let junction_root = root.join("junction-base");
+        let target_dir = root.join("target-dir");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::fs::create_dir_all(&junction_root).unwrap();
+        let link = junction_root.join("WinOpt");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/d",
+                "/c",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &target_dir.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(
+            write_session_line_to(
+                &junction_root,
+                &format_session_line(0, SessionEvent::Startup)
+            )
+            .is_err()
+        );
+        assert!(!target_dir.join(r"Rust\session.log").exists());
+
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn session_log_distinguishes_lifecycle_events_without_per_frame_writes() {
+        let root = std::env::temp_dir().join(format!(
+            "winopt-session-lifecycle-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let ctx = Context::default();
+        let mut app = App::new_with_log(&ctx, None, SessionLog::for_base(root.clone()));
+        app.task = None;
+
+        let log_path = root.join(r"WinOpt\Rust\session.log");
+        let read_events = || -> Vec<(usize, String)> {
+            std::fs::read_to_string(&log_path)
+                .unwrap()
+                .lines()
+                .map(|line| {
+                    let page = line
+                        .split_whitespace()
+                        .find_map(|tok| tok.strip_prefix("page="))
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap();
+                    let event = line
+                        .split_whitespace()
+                        .find_map(|tok| tok.strip_prefix("event="))
+                        .unwrap()
+                        .to_owned();
+                    (page, event)
+                })
+                .collect()
+        };
+
+        assert_eq!(read_events(), vec![(0, "app_init".into())]);
+
+        // Normal frames without close requests or page transitions must not write to disk.
+        for step in 0..5 {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 610.0))),
+                    time: Some(f64::from(step) + 1.0),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.handle_close_request(ctx);
+                },
+            );
+        }
+        assert_eq!(read_events().len(), 1);
+
+        app.open(4);
+        app.open(4);
+        assert_eq!(
+            read_events(),
+            vec![(0, "app_init".into()), (4, "page_change".into())]
+        );
+
+        let close_input = |time: f64| {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 610.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .entry(ViewportId::ROOT)
+                .or_default()
+                .events
+                .push(ViewportEvent::Close);
+            input
+        };
+
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        app.task = Some((
+            4,
+            Job::spawn(&ctx, vec![], true, move |_, _| {
+                let _ = rx.recv();
+                Ok(String::new())
+            }),
+        ));
+        let blocked_out = ctx.run(close_input(10.0), |ctx| {
+            app.handle_close_request(ctx);
+        });
+        assert!(
+            blocked_out.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::CancelClose))
+        );
+
+        app.task = None;
+        drop(tx);
+        let allowed_out = ctx.run(close_input(11.0), |ctx| {
+            app.handle_close_request(ctx);
+        });
+        assert!(
+            !allowed_out.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::CancelClose))
+        );
+
+        app.finish_elevation(&ctx, false);
+        let elevate_out = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 610.0))),
+                time: Some(12.0),
+                ..Default::default()
+            },
+            |ctx| {
+                app.finish_elevation(ctx, true);
+            },
+        );
+        assert!(
+            elevate_out.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::Close))
+        );
+        // A follow-up viewport close notification after intentional elevation does not log a duplicate close_requested.
+        let _ = ctx.run(close_input(13.0), |ctx| {
+            app.handle_close_request(ctx);
+        });
+
+        <App as eframe::App>::on_exit(&mut app, None);
+
+        assert_eq!(
+            read_events(),
+            vec![
+                (0, "app_init".into()),
+                (4, "page_change".into()),
+                (4, "close_blocked".into()),
+                (4, "close_requested".into()),
+                (4, "elevate_close".into()),
+                (4, "on_exit".into()),
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
