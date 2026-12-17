@@ -61,6 +61,40 @@ pub struct Ui<'a> {
     pub style: Style,
 }
 impl Ui<'_> {
+    pub fn menu_item(
+        &mut self,
+        state: &mut Control,
+        id: usize,
+        rect: Rect,
+        text: &str,
+        selected: bool,
+    ) -> bool {
+        let (clicked, hover, press) = self.interact(state, id, rect);
+        let [l, t, r, b] = rect;
+        let s = self.style;
+        let active = self.animate(&mut state.selection, u8::from(selected) as f32, 0.12);
+        self.canvas.rounded_rect(
+            rect,
+            9.,
+            mix(
+                s.surface,
+                s.accent,
+                active * 0.15 + hover * 0.09 + press * 0.05,
+            ),
+        );
+        if selected {
+            self.canvas
+                .rounded_rect([l + 3., t + 10., l + 6., b - 10.], 1.5, s.accent);
+        }
+        self.canvas.label(
+            [l + 16., t, r - 6., b],
+            text,
+            15.,
+            selected,
+            if selected { s.accent } else { s.text },
+        );
+        clicked
+    }
     pub fn animate(&mut self, t: &mut Tween, target: f32, duration: f32) -> f32 {
         let v = t.update(target, self.now, duration, self.input.reduced_motion);
         if t.active() {
