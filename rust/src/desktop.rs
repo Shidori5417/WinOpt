@@ -3554,6 +3554,11 @@ impl App {
                         "Sürücüler ekranını açınca Windows Update tekliflerini ara",
                     )
                     .changed();
+                if p.button(ui,"WinOpt UI önizlemesini aç",true).clicked()
+                    && let Err(err)=std::env::current_exe().and_then(|exe|std::process::Command::new(exe).arg("--ui-preview").spawn()){
+                    self.notice=format!("Önizleme açılamadı • {err}");
+                }
+                ui.label("Yeni çizim motorunu ayrı pencerede deneyin. T ile temayı değiştirin.");
                 let e = ui.button("Son kullanılanları temizle").clicked();
                 if e {
                     self.settings.recent.clear()

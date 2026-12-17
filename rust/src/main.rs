@@ -58,6 +58,7 @@ mod thermals;
 mod traffic_view;
 mod transfer_view;
 mod tweak_report;
+mod ui_preview;
 mod upgrade_report;
 mod upgrade_view;
 mod version;
@@ -303,6 +304,29 @@ fn install_panic_hook() {
     }));
 }
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--ui-preview")
+    {
+        install_panic_hook();
+        if let Err(e) = ui_preview::run(std::env::args_os().nth(2).is_some_and(|a| a == "--warp")) {
+            use windows_sys::Win32::UI::WindowsAndMessaging::*;
+            let message: Vec<_> = format!("Çizim önizlemesi açılamadı. {e}")
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    message.as_ptr(),
+                    windows_sys::w!("WinOpt UI"),
+                    MB_ICONERROR,
+                );
+            }
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut args = std::env::args_os().skip(1);
     let resume = args.next().is_some_and(|a| a == catalog_session::FLAG);
     if !resume && std::env::args_os().len() > 1 {

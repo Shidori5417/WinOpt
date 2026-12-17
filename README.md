@@ -2,10 +2,18 @@
 
 Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performansı ölçün, ayarları değiştirmeden önce etkilerini inceleyin ve desteklenen değişiklikleri geri alın.
 
-[![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=rust-migration)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Arust-migration)
+[![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## Windows x64 için indir
+## WinOpt UI · 1.2.0 önizlemesi
+
+Bu dalda **Ayarlar ve sürüm → WinOpt UI önizlemesini aç** ile yeni çizim motorunu ayrı bir pencerede deneyebilirsiniz. Bellek ve sistem diski değerlerini yenilemek için **F5**, açık ve koyu tema arasında geçiş için **T** tuşuna basın.
+
+[WinOpt UI](rust/winopt-ui) şekilleri üçgenlere dönüştürür ve Direct3D 11 ile çizer. Metinleri DirectWrite ve Direct2D işler. Win32 penceresi boşta sürekli kare üretmez. Önizleme sistem ayarlarını değiştirmez. Ana uygulamanın diğer ekranları egui kullanmaya devam eder.
+
+Bu önizlemeyi denemek için aşağıdaki kaynak koddan derleme adımlarını izleyin. İndirme bağlantıları son kararlı sürüme gider.
+
+## Windows x64 için kararlı sürüm
 
 [**WinOpt-Setup.exe**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Setup.exe) · [Taşınabilir ZIP](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Rust-win-x64.zip) · [Sürüm notları ve SHA-256](https://github.com/Shidori5417/WinOpt/releases/latest)
 
@@ -24,13 +32,21 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 Windows x64 üzerinde kararlı Rust araç zinciri, Visual Studio C++ derleme araçları ve Windows SDK ile PowerShell’de çalıştırın. [MinGW-w64 seçeneği](rust/MAP.md#windows-x64-üzerinde-derleme) de desteklenir.
 
 ```powershell
-git clone --branch rust-migration --single-branch https://github.com/Shidori5417/WinOpt.git WinOpt-Rust
+git clone --branch ui-engine --single-branch https://github.com/Shidori5417/WinOpt.git WinOpt-Rust
 cd WinOpt-Rust
 cargo build --manifest-path rust/Cargo.toml --locked --bins
 .\rust\winopt.cmd
 ```
 
 Rust başlatıcısı **`rust\winopt.cmd`** dosyasıdır. Depo kökündeki `winopt.cmd` C# sürümünü açar.
+
+Önizlemeyi doğrudan çalıştırmak için şu komutlardan birini kullanın.
+
+```powershell
+.\rust\target\debug\winopt.exe --ui-preview
+# Yazılımsal çizim (WARP)
+.\rust\target\debug\winopt.exe --ui-preview --warp
+```
 
 ## İlk deneme
 
