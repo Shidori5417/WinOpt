@@ -523,6 +523,14 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         } else {
             info.message = format!("SHA-256 ve dosyalar doğrulandı. Hazır • {}", exe.display());
         }
+        if ((req.mode == Mode::Install && !req.rollback)
+            || (req.mode == Mode::Open && req.rollback))
+            && std::env::current_exe().map_err(|e| e.to_string())?.parent()
+                == Some(dir.join(local).as_path())
+            && crate::path::activate(&target, Some(&dir.join(local)))?
+        {
+            info.message.push_str(" Başlat kısayolu güncellendi.");
+        }
     } else if req.mode != Mode::Check && !info.available {
         return Err(info.message);
     }

@@ -3542,7 +3542,7 @@ impl App {
                         p.checkbox(
                             ui,
                             &mut self.settings.auto_update,
-                            "Açılışta yeni Rust sürümünü denetle ve ayrı klasöre indir",
+                            "Açılışta güncellemeleri indir ve kurulu sürümün kısayollarını güncelle",
                         )
                     })
                     .inner
@@ -3979,8 +3979,8 @@ impl App {
             18=>"İlk ölçümde PresentMon GitHub’dan indirilir ve SHA-256 ile doğrulanır. Performans günlüğü veya yönetici izni gerekebilir.",
             19 if arg1==Some("--install")=>"Mevcut sürücü değişebilir. Devam etmeden önce yedek almanız önerilir.",
             29 if r.args.iter().any(|v|v=="--yes")=>"Windows dosyaları değişebilir. İnternet bağlantısı ve yeniden başlatma gerekebilir.",
-            25 if arg1==Some("update-open")=>"Doğrulanan sürüm ayrı pencerede açılacak. Komut kaydınız değişmez.",
-            25 if arg1==Some("update-install")=>"Seçilen Rust sürümü ayrı bir klasörde hazırlanacak.",
+            25 if arg1==Some("update-open")=>"Doğrulanan sürüm ayrı pencerede açılacak. Kurulu sürüme geri dönerseniz kısayollar da güncellenir.",
+            25 if arg1==Some("update-install")=>"Sürüm ayrı klasöre indirilecek. Kurulu kopyada yeni sürüm bir sonraki açılışta kullanılacak.",
             _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
         });
         if let Some(warning)=r.preview.as_deref().and_then(|s|s.lines().find(|line|line.starts_with(crate::tweak_report::ADAPTER_WARNING))){

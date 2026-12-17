@@ -37,14 +37,13 @@ fn value(key: &RegKey, name: &str) -> io::Result<Option<String>> {
         Err(e) => Err(e),
     }
 }
-fn register(enable: bool) -> io::Result<()> {
-    let exe = std::env::current_exe()?.with_file_name("winopt.exe");
+fn register(hkcu: &RegKey, exe: &Path, enable: bool) -> io::Result<()> {
     let invalid = || io::Error::other("WinOpt için geçerli bir yerel klasör gerekiyor.");
     let dir = exe.parent().and_then(Path::to_str).ok_or_else(invalid)?;
     if !exe.is_file() || dir.contains(['%', ';']) || dir.starts_with(r"\\") {
         return Err(invalid());
     }
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+
     let (settings, _) = hkcu.create_subkey(SETTINGS)?;
     let prev = value(&settings, "WinOptPath")?;
     if !enable && !prev.as_deref().is_some_and(|p| same(p, dir)) {
@@ -111,9 +110,104 @@ fn register(enable: bool) -> io::Result<()> {
             );
         }
     }
-    println!("Komut kaydı güncellendi. Yeni terminal açın.");
+
     Ok(())
 }
+fn shortcut(exe: &Path, file: &Path) -> windows::core::Result<()> {
+    use windows::{
+        Win32::{
+            System::Com::*,
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+        core::{HSTRING, Interface},
+    };
+    // Both entry points run on a fresh main thread. Release COM objects before uninitializing.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = (|| {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&HSTRING::from(exe))?;
+            link.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap()))?;
+            let persist: IPersistFile = link.cast()?;
+            persist.Save(&HSTRING::from(file), true)
+        })();
+        CoUninitialize();
+        result
+    }
+}
+
+fn programs() -> io::Result<std::path::PathBuf> {
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+    unsafe {
+        let raw = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_CREATE, None)?;
+        use std::os::windows::ffi::OsStringExt;
+        let name = std::ffi::OsString::from_wide(raw.as_wide());
+        CoTaskMemFree(Some(raw.as_ptr().cast()));
+        Ok(name.into())
+    }
+}
+
+fn activate_at(hkcu: &RegKey, menu: &Path, target: &Path, from: Option<&Path>) -> io::Result<bool> {
+    let dir = target
+        .to_str()
+        .ok_or_else(|| io::Error::other("Geçersiz kurulum klasörü."))?;
+    let settings = hkcu.create_subkey(SETTINGS)?.0;
+    let owned = value(&settings, "RustInstallDir")?;
+    if let Some(source) = from
+        && !owned
+            .as_ref()
+            .is_some_and(|old| source.to_str().is_some_and(|s| same(old, s)))
+    {
+        return Ok(false);
+    }
+    let exe = target.join("winopt.exe");
+    let link = menu.join("WinOpt Rust.lnk");
+    if !exe.is_file() || (link.try_exists()? && owned.is_none()) {
+        return Err(io::Error::other(
+            "Kurulum dosyası eksik veya Başlat kısayolu başka bir uygulamaya ait.",
+        ));
+    }
+    let stage = menu.join(format!(
+        "WinOpt-{}-{}.lnk",
+        std::process::id(),
+        chrono::Utc::now().timestamp_micros()
+    ));
+    shortcut(&exe, &stage)?;
+    let result = (|| {
+        if from.is_none()
+            || (settings.get_value::<u32, _>("PathDisabled").unwrap_or(0) == 0
+                && value(&settings, "WinOptPath")?.is_some_and(|registered| {
+                    from.and_then(Path::to_str)
+                        .is_some_and(|s| same(s, &registered))
+                }))
+        {
+            register(hkcu, &exe, true)?;
+        }
+        std::fs::rename(&stage, &link)?;
+        settings.set_value("RustInstallDir", &dir)?;
+        Ok(true)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(stage);
+    }
+    result
+}
+
+pub(crate) fn activate(target: &Path, from: Option<&Path>) -> Result<bool, String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if from.is_some()
+        && hkcu
+            .open_subkey(SETTINGS)
+            .and_then(|k| k.get_value::<String, _>("RustInstallDir"))
+            .is_err()
+    {
+        return Ok(false);
+    }
+    programs()
+        .and_then(|menu| activate_at(&hkcu, &menu, target, from))
+        .map_err(|e| format!("Başlat ve komut kaydı güncellenemedi • {e}"))
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
         [] => {
@@ -125,7 +219,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [op, yes] if matches!(op.as_str(), "enable" | "disable") && yes == "--yes" => {
-            register(op == "enable").map_err(|e| e.to_string())
+            let exe = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name("winopt.exe");
+            register(&RegKey::predef(HKEY_CURRENT_USER), &exe, op == "enable")
+                .map_err(|e| e.to_string())?;
+            println!("Komut kaydı güncellendi. Yeni terminal açın.");
+            Ok(())
         }
         _ => Err("path [enable|disable --yes]".into()),
     }
@@ -133,6 +233,47 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_switches_only_its_own_registration() {
+        let id = format!(
+            "WinOptInstallTest-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        );
+        let menu = std::env::temp_dir().join(&id);
+        let root = RegKey::predef(HKEY_CURRENT_USER);
+        let base = root.create_subkey(&id).unwrap().0;
+        let a = menu.join("Türkçe 1");
+        let b = menu.join("Türkçe 2");
+        for v in [&a, &b] {
+            std::fs::create_dir_all(v).unwrap();
+            std::fs::write(v.join("winopt.exe"), []).unwrap();
+        }
+        let env = base.create_subkey("Environment").unwrap().0;
+        env.set_value("Path", &"C:\\tools").unwrap();
+        assert!(activate_at(&base, &menu, &a, None).unwrap());
+        assert!(activate_at(&base, &menu, &a, None).unwrap());
+        assert!(activate_at(&base, &menu, &b, Some(&a)).unwrap());
+        assert!(!activate_at(&base, &menu, &a, Some(&a)).unwrap());
+        assert_eq!(
+            env.get_value::<String, _>("Path").unwrap(),
+            format!("C:\\tools;{}", b.display())
+        );
+        assert_eq!(
+            base.open_subkey(KEY)
+                .unwrap()
+                .get_value::<String, _>("")
+                .unwrap(),
+            b.join("winopt.exe").to_str().unwrap()
+        );
+        assert!(menu.join("WinOpt Rust.lnk").metadata().unwrap().len() > 0);
+        register(&base, &b.join("winopt.exe"), false).unwrap();
+        assert!(activate_at(&base, &menu, &a, Some(&b)).unwrap());
+        assert_eq!(env.get_value::<String, _>("Path").unwrap(), "C:\\tools");
+        root.delete_subkey_all(&id).unwrap();
+        std::fs::remove_dir_all(menu).unwrap();
+    }
+
     #[test]
     fn path_respects_unowned_entries() {
         assert_eq!(
