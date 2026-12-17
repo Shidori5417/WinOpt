@@ -29,10 +29,10 @@ pub struct Palette {
 }
 
 #[derive(Clone, Copy)]
-struct MotionState {
-    hover: f32,
-    press: f32,
-    focus: f32,
+pub(crate) struct MotionState {
+    pub(crate) hover: f32,
+    pub(crate) press: f32,
+    pub(crate) focus: f32,
 }
 
 /// Queries the Windows client-area animation preference (`SPI_GETCLIENTAREAANIMATION`).
@@ -77,8 +77,13 @@ fn animations_enabled(ctx: &Context) -> bool {
     enabled
 }
 
+/// Returns whether UI motion should animate given OS preference and context style.
+pub(crate) fn motion_enabled(ctx: &Context) -> bool {
+    animations_enabled(ctx) && ctx.style().animation_time > 0.0
+}
+
 /// Samples smoothed interaction weights and snaps immediately when animations are disabled.
-fn sample_motion(
+pub(crate) fn sample_motion(
     ctx: &Context,
     id: Id,
     enabled: bool,
@@ -89,8 +94,7 @@ fn sample_motion(
     let h = enabled && hovered;
     let p = enabled && pressed;
     let f = enabled && focused;
-    let allow_motion = animations_enabled(ctx) && ctx.style().animation_time > 0.0;
-    if !allow_motion {
+    if !motion_enabled(ctx) {
         return MotionState {
             hover: if h { 1.0 } else { 0.0 },
             press: if p { 1.0 } else { 0.0 },
@@ -248,7 +252,7 @@ fn paint_pointer_sheen(
 }
 
 /// Paints an animated keyboard focus ring inside the widget bounds to avoid scroll clipping.
-fn paint_focus_ring(
+pub(crate) fn paint_focus_ring(
     painter: &Painter,
     rect: Rect,
     radius: f32,
@@ -260,7 +264,7 @@ fn paint_focus_ring(
     if focus_t <= 0.01 {
         return;
     }
-    let width = 1.0 + 0.5 * focus_t;
+    let width = 1.5 + 0.5 * focus_t;
     painter.rect_stroke(
         rect,
         radius,
@@ -269,9 +273,9 @@ fn paint_focus_ring(
     );
     if let Some(contrast) = inner_contrast {
         painter.rect_stroke(
-            rect.shrink(1.5),
-            (radius - 1.5).max(1.0),
-            Stroke::new(1.0_f32, contrast.gamma_multiply(0.85 * focus_t)),
+            rect.shrink(2.0),
+            (radius - 2.0).max(1.0),
+            Stroke::new(1.25_f32, contrast.gamma_multiply(0.92 * focus_t)),
             StrokeKind::Inside,
         );
     }
@@ -316,23 +320,43 @@ impl Palette {
             .corner_radius(CARD_RADIUS)
     }
 
+    fn button_disabled_colors(self, primary: bool) -> (Color32, Color32, Color32) {
+        let light = self.bg.r() > 128;
+        if primary {
+            let fill = self
+                .sub
+                .lerp_to_gamma(PRIMARY_COBALT_IDLE, if light { 0.12 } else { 0.16 });
+            let stroke = self
+                .border
+                .lerp_to_gamma(PRIMARY_COBALT_BORDER, if light { 0.18 } else { 0.22 });
+            (fill, stroke, self.muted)
+        } else {
+            let fill = self.panel.lerp_to_gamma(self.sub, 0.65);
+            (fill, self.border, self.muted)
+        }
+    }
+
     pub fn button(self, ui: &mut Ui, label: &str, primary: bool) -> Response {
         let enabled = ui.is_enabled();
+        let light = self.bg.r() > 128;
         let font = if primary {
             FontId::new(14., FontFamily::Name("bold".into()))
         } else {
             FontId::proportional(14.)
         };
-        let base_ink = if primary { Color32::WHITE } else { self.fg };
+        let (disabled_fill, disabled_stroke, disabled_ink) = self.button_disabled_colors(primary);
         let ink = if enabled {
-            base_ink
+            if primary { Color32::WHITE } else { self.fg }
         } else {
-            ui.visuals().disable(base_ink)
+            disabled_ink
         };
         let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
         let desired = vec2(galley.size().x + 28., (galley.size().y + 12.).max(34.));
         let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
 
         if ui.is_rect_visible(rect) {
             let ctx = ui.ctx().clone();
@@ -362,15 +386,16 @@ impl Palette {
                 )
             };
 
-            let mut fill = idle_fill
-                .lerp_to_gamma(hover_fill, motion.hover)
-                .lerp_to_gamma(press_fill, motion.press);
-            let mut stroke_color =
-                idle_stroke.lerp_to_gamma(hover_stroke, motion.hover.max(motion.press));
-            if !enabled {
-                fill = ui.visuals().disable(idle_fill);
-                stroke_color = ui.visuals().disable(idle_stroke);
-            }
+            let (fill, stroke_color) = if enabled {
+                (
+                    idle_fill
+                        .lerp_to_gamma(hover_fill, motion.hover)
+                        .lerp_to_gamma(press_fill, motion.press),
+                    idle_stroke.lerp_to_gamma(hover_stroke, motion.hover.max(motion.press)),
+                )
+            } else {
+                (disabled_fill, disabled_stroke)
+            };
 
             let painter = ui.painter();
             painter.rect_filled(rect, CONTROL_RADIUS, fill);
@@ -406,12 +431,20 @@ impl Palette {
                 Stroke::new(1_f32, stroke_color),
                 StrokeKind::Inside,
             );
+            let (focus_outer, focus_inner) = if primary {
+                (
+                    if light { self.fg } else { self.accent },
+                    Some(Color32::WHITE),
+                )
+            } else {
+                (self.accent, None)
+            };
             paint_focus_ring(
                 painter,
                 rect,
                 CONTROL_RADIUS,
-                self.accent,
-                primary.then_some(Color32::WHITE),
+                focus_outer,
+                focus_inner,
                 motion.focus,
             );
 
@@ -775,6 +808,182 @@ mod tests {
                     snapped_disabled.focus
                 ),
                 (0.0, 0.0, 0.0)
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_primary_button_keeps_contrast_and_distinct_appearance() {
+        for light in [true, false] {
+            let p = Palette::get(light);
+            for primary in [true, false] {
+                let (fill, _stroke, ink) = p.button_disabled_colors(primary);
+                assert!(
+                    contrast_ratio(fill, ink) >= 4.5,
+                    "disabled button contrast too low (light={light}, primary={primary}): {fill:?} vs {ink:?}"
+                );
+                if primary {
+                    assert_ne!(fill, PRIMARY_COBALT_IDLE);
+                    assert_ne!(ink, Color32::WHITE);
+                }
+            }
+
+            let ctx = Context::default();
+            fonts(&ctx);
+            p.apply(&ctx, light);
+
+            let mut disabled_rect = Rect::NOTHING;
+            let mut disabled_id = Id::NULL;
+            let mut focus_rect = Rect::NOTHING;
+            let out = ctx.run(
+                RawInput {
+                    time: Some(0.1),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let resp = ui
+                            .add_enabled_ui(false, |ui| p.button(ui, "30 sn ölç", true))
+                            .inner;
+                        disabled_rect = resp.rect;
+                        disabled_id = resp.id;
+                        focus_rect = p.button(ui, "Vazgeç", false).rect;
+                    });
+                },
+            );
+            assert!(disabled_rect.height() >= 34.0);
+            assert!(focus_rect.height() >= 34.0);
+            assert!(!ctx.memory(|m| m.has_focus(disabled_id)));
+
+            // Clicking the disabled button emits no Clicked WidgetInfo event; clicking an enabled one does.
+            let click_out = ctx.run(
+                RawInput {
+                    time: Some(0.2),
+                    events: vec![
+                        Event::PointerMoved(disabled_rect.center()),
+                        Event::PointerButton {
+                            pos: disabled_rect.center(),
+                            button: PointerButton::Primary,
+                            pressed: true,
+                            modifiers: Modifiers::NONE,
+                        },
+                        Event::PointerButton {
+                            pos: disabled_rect.center(),
+                            button: PointerButton::Primary,
+                            pressed: false,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        let _ = ui.add_enabled_ui(false, |ui| p.button(ui, "30 sn ölç", true));
+                        let _ = p.button(ui, "Vazgeç", false);
+                    });
+                },
+            );
+            assert!(
+                !click_out
+                    .platform_output
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, output::OutputEvent::Clicked(_)))
+            );
+            let _ = out;
+        }
+    }
+
+    #[test]
+    fn button_keyboard_focus_scrolls_into_view_and_paints_focus_ring() {
+        fn has_focus_stroke(shapes: &[epaint::ClippedShape], color: Color32) -> bool {
+            shapes.iter().any(|cs| {
+                match &cs.shape {
+                Shape::Rect(r) => {
+                    r.stroke.width >= 1.5 && r.stroke.color == color
+                }
+                Shape::Vec(v) => v.iter().any(|s| {
+                    matches!(s, Shape::Rect(r) if r.stroke.width >= 1.5 && r.stroke.color == color)
+                }),
+                _ => false,
+            }
+            })
+        }
+
+        for light in [true, false] {
+            let ctx = Context::default();
+            fonts(&ctx);
+            let p = Palette::get(light);
+            p.apply(&ctx, light);
+            ctx.style_mut(|s| {
+                s.animation_time = 0.0;
+                s.scroll_animation = style::ScrollAnimation::none();
+            });
+
+            let mut target_id = Id::NULL;
+            let mut target_rect = Rect::NOTHING;
+            let viewport = Rect::from_min_size(Pos2::ZERO, vec2(320.0, 96.0));
+            let mut saw_widget_info = false;
+
+            for step in 0..10 {
+                let mut input = RawInput {
+                    screen_rect: Some(viewport),
+                    time: Some(0.1 * f64::from(step + 1)),
+                    ..Default::default()
+                };
+                if step > 0 {
+                    input.events.push(Event::Key {
+                        key: Key::Tab,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+                let out = ctx.run(input, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ScrollArea::vertical().max_height(72.0).show(ui, |ui| {
+                            for i in 0..8 {
+                                let resp = p.button(ui, &format!("Düğme {i}"), i == 7);
+                                if i == 7 {
+                                    target_id = resp.id;
+                                    target_rect = resp.rect;
+                                }
+                            }
+                        });
+                    });
+                });
+
+                for ev in &out.platform_output.events {
+                    if let output::OutputEvent::FocusGained(info) = ev
+                        && info.typ == WidgetType::Button
+                        && info.enabled
+                        && info.label.as_deref() == Some("Düğme 7")
+                    {
+                        saw_widget_info = true;
+                    }
+                }
+
+                if step == 0 {
+                    // Initially offscreen below the 72px scroll viewport.
+                    assert!(target_rect.bottom() > 80.0);
+                } else if ctx.memory(|m| m.has_focus(target_id)) {
+                    assert!(
+                        target_rect.bottom() <= viewport.bottom() + 2.0
+                            && target_rect.top() >= viewport.top() - 2.0,
+                        "focused button did not scroll into view: {target_rect:?}"
+                    );
+                    let expected_ring_color = if light { p.fg } else { p.accent };
+                    assert!(
+                        has_focus_stroke(&out.shapes, expected_ring_color),
+                        "expected focus ring stroke in shapes"
+                    );
+                }
+            }
+            assert!(ctx.memory(|m| m.has_focus(target_id)));
+            assert!(
+                saw_widget_info,
+                "expected FocusGained WidgetInfo for button"
             );
         }
     }
