@@ -201,6 +201,19 @@ fn anim_factor(ctx: &Context, id: Id, active: bool, duration: f32) -> f32 {
         ctx.animate_bool_with_time_and_easing(id, active, duration, emath::easing::cubic_out)
     }
 }
+fn busy_indicator(ui: &mut Ui, p: Palette, reduced_motion: bool) {
+    if reduced_motion {
+        let size = ui.spacing().icon_width;
+        let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, "İşlem sürüyor"));
+        let radius = (size * 0.36).max(4.0);
+        ui.painter()
+            .circle_stroke(rect.center(), radius, Stroke::new(2.0_f32, p.border));
+        ui.painter().circle_filled(rect.center(), 2.5, p.accent);
+    } else {
+        ui.spinner();
+    }
+}
 fn ellipsized_galley(
     painter: &Painter,
     text: &str,
@@ -256,6 +269,9 @@ fn sidebar_nav_item(
 ) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
     let id = ui.make_persistent_id(id_salt);
     let hover_t = anim_factor(
         ui.ctx(),
@@ -290,7 +306,7 @@ fn sidebar_nav_item(
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.5_f32, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -364,6 +380,9 @@ fn sidebar_tweak_item(
     r.widget_info(|| {
         WidgetInfo::labeled(WidgetType::Button, true, format!("{title} ({page_name})"))
     });
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
     let id = ui.make_persistent_id(("tweak", id_str));
     let hover_t = anim_factor(ui.ctx(), id, r.hovered() || r.has_focus(), anim_time);
     let painter = ui.painter();
@@ -380,7 +399,7 @@ fn sidebar_tweak_item(
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.5_f32, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -440,7 +459,8 @@ fn icon_pill_button(
     } else {
         Sense::hover()
     };
-    let (rect, r) = ui.allocate_exact_size(size, sense);
+    let hit_size = vec2(size.x.max(32.0), size.y.max(32.0));
+    let (rect, r) = ui.allocate_exact_size(hit_size, sense);
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
     let id = ui.make_persistent_id(id_salt);
     let hover_t = anim_factor(
@@ -483,7 +503,7 @@ fn icon_pill_button(
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.5_f32, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -493,6 +513,12 @@ fn icon_pill_button(
     } else {
         r
     }
+}
+fn status_pill_width(ui: &Ui, text: &str) -> f32 {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), FontId::proportional(12.5), Color32::WHITE);
+    (galley.size().x + 28.0).max(32.0)
 }
 #[expect(clippy::too_many_arguments)]
 fn status_pill(
@@ -506,14 +532,22 @@ fn status_pill(
     anim_time: f32,
 ) -> Response {
     let font = FontId::proportional(12.5);
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.fg);
-    let width = galley.size().x + 28.0;
+    let raw_galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), p.fg);
+    let max_text_w = (ui.max_rect().width() - 28.0).max(24.0);
+    let galley = if raw_galley.size().x > max_text_w {
+        ellipsized_galley(ui.painter(), text, font, p.fg, max_text_w)
+    } else {
+        raw_galley
+    };
+    let width = (galley.size().x + 28.0).max(32.0);
     let sense = if clickable && enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), sense);
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 32.0), sense);
     r.widget_info(|| {
         WidgetInfo::labeled(
             if clickable {
@@ -558,7 +592,7 @@ fn status_pill(
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.5_f32, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -588,16 +622,27 @@ fn quick_chip(
     anim_time: f32,
 ) -> Response {
     let font = FontId::proportional(12.5);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, p.fg);
+    let raw_galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.fg);
     let icon_space = if code.is_some() { 18.0 } else { 0.0 };
-    let width = galley.size().x + 20.0 + icon_space;
+    let max_text_w = (ui.max_rect().width() - 20.0 - icon_space).max(24.0);
+    let galley = if raw_galley.size().x > max_text_w {
+        ellipsized_galley(ui.painter(), label, font, p.fg, max_text_w)
+    } else {
+        raw_galley
+    };
+    let width = (galley.size().x + 20.0 + icon_space).max(32.0);
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, r) = ui.allocate_exact_size(vec2(width, 28.0), sense);
+    let (rect, r) = ui.allocate_exact_size(vec2(width, 32.0), sense);
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, label));
+    if enabled && r.gained_focus() {
+        r.scroll_to_me(None);
+    }
     let id = ui.make_persistent_id(id_salt);
     let hover_t = anim_factor(
         ui.ctx(),
@@ -621,7 +666,7 @@ fn quick_chip(
         painter.rect_stroke(
             rect,
             6.0,
-            Stroke::new(1.5_f32, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -659,6 +704,9 @@ fn quick_card(
     let name = PAGES[page_idx].name;
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::click());
     r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name} — {sub}")));
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
     let id = ui.make_persistent_id(("quick-card", page_idx));
     let hover_t = anim_factor(ui.ctx(), id, r.hovered() || r.has_focus(), anim_time);
     let painter = ui.painter();
@@ -671,7 +719,7 @@ fn quick_card(
         painter.rect_stroke(
             rect,
             8.0,
-            Stroke::new(1.5_f32, p.accent),
+            Stroke::new(2.0_f32, p.accent),
             StrokeKind::Inside,
         );
     }
@@ -1676,15 +1724,14 @@ impl App {
                         );
                         let search_rect = search_outer.response.rect;
                         let search_resp = search_outer.inner;
-                        if ui
-                            .interact(
-                                search_rect.with_max_x(search_rect.left() + 28.0),
-                                Id::new("search-icon-hit"),
-                                Sense::click(),
-                            )
-                            .on_hover_cursor(CursorIcon::Text)
-                            .clicked()
-                        {
+                        let icon_hit_rect = search_rect.with_max_x(search_rect.left() + 28.0);
+                        let icon_resp =
+                            ui.interact(icon_hit_rect, Id::new("search-icon-hit"), Sense::click());
+                        icon_resp.widget_info(|| {
+                            WidgetInfo::labeled(WidgetType::Button, true, "Aramaya odaklan")
+                        });
+                        let icon_focused = icon_resp.has_focus();
+                        if icon_resp.on_hover_cursor(CursorIcon::Text).clicked() {
                             search_resp.request_focus();
                         }
                         let search_focused = search_resp.has_focus();
@@ -1711,7 +1758,19 @@ impl App {
                                 StrokeKind::Inside,
                             ),
                         ];
-                        let icon_col = blend(p.muted, p.accent, search_focus_t);
+                        if icon_focused {
+                            bg_shapes.push(Shape::rect_stroke(
+                                icon_hit_rect.shrink(1.5),
+                                4.5,
+                                Stroke::new(1.5_f32, p.accent),
+                                StrokeKind::Inside,
+                            ));
+                        }
+                        let icon_col = blend(
+                            p.muted,
+                            p.accent,
+                            search_focus_t.max(if icon_focused { 1.0 } else { 0.0 }),
+                        );
                         let icon_center = pos2(search_rect.left() + 14.0, search_rect.center().y);
                         let ring = icon_center + vec2(-1.2, -1.2);
                         bg_shapes.push(Shape::circle_stroke(
@@ -1739,10 +1798,11 @@ impl App {
                                     "Aramaya odaklan (Ctrl+K)",
                                 )
                             });
+                            let cap_focused = cap_resp.has_focus();
                             let cap_hover = anim_factor(
                                 ctx,
                                 Id::new("cap-hover"),
-                                cap_resp.hovered(),
+                                cap_resp.hovered() || cap_focused,
                                 anim_time,
                             );
                             ui.painter().rect_filled(
@@ -1753,7 +1813,14 @@ impl App {
                             ui.painter().rect_stroke(
                                 cap_rect,
                                 5.0,
-                                Stroke::new(1.0_f32, blend(p.border, p.accent, cap_hover * 0.7)),
+                                Stroke::new(
+                                    if cap_focused { 1.5_f32 } else { 1.0_f32 },
+                                    blend(
+                                        p.border,
+                                        p.accent,
+                                        if cap_focused { 1.0 } else { cap_hover * 0.7 },
+                                    ),
+                                ),
                                 StrokeKind::Inside,
                             );
                             ui.painter().text(
@@ -1780,10 +1847,11 @@ impl App {
                             clear_resp.widget_info(|| {
                                 WidgetInfo::labeled(WidgetType::Button, true, "Aramayı temizle")
                             });
+                            let clear_focused = clear_resp.has_focus();
                             let clear_hover = anim_factor(
                                 ctx,
                                 Id::new("clear-hover"),
-                                clear_resp.hovered(),
+                                clear_resp.hovered() || clear_focused,
                                 anim_time,
                             );
                             if clear_hover > 0.01 {
@@ -1791,6 +1859,14 @@ impl App {
                                     clear_rect,
                                     5.0,
                                     p.sub.gamma_multiply(clear_hover),
+                                );
+                            }
+                            if clear_focused {
+                                ui.painter().rect_stroke(
+                                    clear_rect,
+                                    5.0,
+                                    Stroke::new(1.5_f32, p.accent),
+                                    StrokeKind::Inside,
                                 );
                             }
                             ui.painter().text(
@@ -1821,7 +1897,11 @@ impl App {
                         {
                             search_resp.request_focus();
                         }
-                        if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.query.is_empty() {
+                        if self.pending.is_none()
+                            && self.access.is_none()
+                            && !self.query.is_empty()
+                            && ctx.input(|i| i.key_pressed(Key::Escape))
+                        {
                             self.query.clear();
                         }
 
@@ -2016,71 +2096,105 @@ impl App {
                 }
             });
     }
-    fn header(&mut self, ui: &mut Ui, p: Palette) {
+    fn header(&mut self, ui: &mut Ui, p: Palette, transition_t: f32) {
         let ctx = ui.ctx().clone();
         let anim_time = self.anim_time();
-        let transition_t = self.page_transition_t(&ctx);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let back = icon_pill_button(
+        let gap = 6.0;
+        let admin_text = if self.admin {
+            "Yönetici"
+        } else {
+            "Yönetici olarak aç"
+        };
+        let low_power = self.effective_low_power();
+        let right_w = 32.0
+            + gap
+            + 32.0
+            + gap
+            + status_pill_width(ui, admin_text)
+            + if low_power {
+                gap + status_pill_width(ui, "Düşük güç")
+            } else {
+                0.0
+            };
+        let nav_w = 32.0 + gap + 32.0;
+        let avail_w = ui.available_width();
+        let group = GROUPS
+            .iter()
+            .find(|g| g.1.contains(&self.page))
+            .map_or("", |g| g.0);
+        let page_name = PAGES[self.page].name;
+
+        let mut go_back = false;
+        let mut go_fwd = false;
+        let mut toggle_star = false;
+        let mut toggle_theme = false;
+        let mut do_reopen_admin = false;
+        let mut open_settings = false;
+
+        let mut draw_nav_buttons = |ui: &mut Ui| {
+            if icon_pill_button(
                 ui,
                 p,
                 "nav-back",
                 "Geri",
-                vec2(28.0, 28.0),
+                vec2(32.0, 32.0),
                 !self.prev.is_empty(),
                 false,
                 p.accent,
                 anim_time,
                 |painter, rect, ink| paint_chevron(painter, rect.center(), -1.0, 4.5, ink),
             )
-            .on_hover_text("Geri");
-            if back.clicked()
-                && let Some(i) = self.prev.pop()
+            .on_hover_text("Geri")
+            .clicked()
             {
-                self.next.push(self.page);
-                self.change(i);
+                go_back = true;
             }
-
-            let fwd = icon_pill_button(
+            if icon_pill_button(
                 ui,
                 p,
                 "nav-fwd",
                 "İleri",
-                vec2(28.0, 28.0),
+                vec2(32.0, 32.0),
                 !self.next.is_empty(),
                 false,
                 p.accent,
                 anim_time,
                 |painter, rect, ink| paint_chevron(painter, rect.center(), 1.0, 4.5, ink),
             )
-            .on_hover_text("İleri");
-            if fwd.clicked()
-                && let Some(i) = self.next.pop()
+            .on_hover_text("İleri")
+            .clicked()
             {
-                self.prev.push(self.page);
-                self.change(i);
+                go_fwd = true;
             }
+        };
 
-            ui.add_space(4.0);
-            let group = GROUPS
-                .iter()
-                .find(|g| g.1.contains(&self.page))
-                .map_or("", |g| g.0);
+        let draw_breadcrumb = |ui: &mut Ui| {
             if !group.is_empty() {
-                ui.label(bold(group, 11.5).color(p.muted));
-                ui.label(
-                    RichText::new("/")
-                        .size(13.0)
-                        .color(p.muted.gamma_multiply(0.6)),
-                );
+                let group_w = ui
+                    .painter()
+                    .layout_no_wrap(
+                        group.to_owned(),
+                        FontId::new(11.5, FontFamily::Name("bold".into())),
+                        p.muted,
+                    )
+                    .size()
+                    .x;
+                if ui.available_width() >= group_w + 72.0 {
+                    ui.label(bold(group, 11.5).color(p.muted));
+                    ui.label(
+                        RichText::new("/")
+                            .size(13.0)
+                            .color(p.muted.gamma_multiply(0.6)),
+                    );
+                }
             }
-            ui.label(bold(PAGES[self.page].name, 13.5).color(p.fg));
+            ui.add(Label::new(bold(page_name, 13.5).color(p.fg)).truncate());
+        };
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let starred = self.settings.stars.contains(&self.page);
-                let star_resp = icon_pill_button(
+        let starred = self.settings.stars.contains(&self.page);
+        let mut draw_right_controls = |ui: &mut Ui, rtl: bool| {
+            let draw_star = |ui: &mut Ui, flag: &mut bool| {
+                if icon_pill_button(
                     ui,
                     p,
                     "header-star",
@@ -2089,7 +2203,7 @@ impl App {
                     } else {
                         "Favorilere ekle"
                     },
-                    vec2(28.0, 28.0),
+                    vec2(32.0, 32.0),
                     true,
                     starred,
                     p.warn,
@@ -2104,20 +2218,19 @@ impl App {
                         );
                     },
                 )
-                .on_hover_text("Favorilere ekle veya çıkar");
-                if star_resp.clicked() {
-                    if !self.settings.stars.remove(&self.page) {
-                        self.settings.stars.insert(self.page);
-                    }
-                    self.save_ui(&ctx);
+                .on_hover_text("Favorilere ekle veya çıkar")
+                .clicked()
+                {
+                    *flag = true;
                 }
-
-                let theme_resp = icon_pill_button(
+            };
+            let draw_theme = |ui: &mut Ui, flag: &mut bool| {
+                if icon_pill_button(
                     ui,
                     p,
                     "header-theme",
                     "Temayı değiştir",
-                    vec2(28.0, 28.0),
+                    vec2(32.0, 32.0),
                     true,
                     false,
                     p.accent,
@@ -2137,13 +2250,13 @@ impl App {
                     "Koyu temaya geç"
                 } else {
                     "Açık temaya geç"
-                });
-                if theme_resp.clicked() {
-                    self.settings.system_theme = false;
-                    self.settings.light = !self.settings.light;
-                    self.save_ui(&ctx);
+                })
+                .clicked()
+                {
+                    *flag = true;
                 }
-
+            };
+            let draw_admin = |ui: &mut Ui, flag: &mut bool| {
                 if self.admin {
                     status_pill(
                         ui,
@@ -2168,10 +2281,11 @@ impl App {
                 .on_hover_text("Yönetici ayrıcalıklarıyla yeniden aç")
                 .clicked()
                 {
-                    self.reopen_admin(&ctx);
+                    *flag = true;
                 }
-
-                if self.effective_low_power()
+            };
+            let draw_low_power = |ui: &mut Ui, flag: &mut bool| {
+                if low_power
                     && status_pill(
                         ui,
                         p,
@@ -2185,10 +2299,90 @@ impl App {
                     .on_hover_text("Ölçüm sıklığı ve animasyonlar düşük güç moduna göre azaltıldı.")
                     .clicked()
                 {
-                    self.open(25);
+                    *flag = true;
                 }
+            };
+            if rtl {
+                draw_star(ui, &mut toggle_star);
+                draw_theme(ui, &mut toggle_theme);
+                draw_admin(ui, &mut do_reopen_admin);
+                draw_low_power(ui, &mut open_settings);
+            } else {
+                draw_low_power(ui, &mut open_settings);
+                draw_admin(ui, &mut do_reopen_admin);
+                draw_theme(ui, &mut toggle_theme);
+                draw_star(ui, &mut toggle_star);
+            }
+        };
+
+        if avail_w >= nav_w + 10.0 + 110.0 + 8.0 + right_w {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let left_w = (avail_w - right_w - 8.0).max(nav_w);
+                ui.allocate_ui_with_layout(
+                    vec2(left_w, 32.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        draw_nav_buttons(ui);
+                        ui.add_space(4.0);
+                        draw_breadcrumb(ui);
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    draw_right_controls(ui, true);
+                });
             });
-        });
+        } else {
+            if avail_w >= nav_w + 8.0 + right_w {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    draw_nav_buttons(ui);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        draw_right_controls(ui, true);
+                    });
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(gap, gap);
+                    draw_nav_buttons(ui);
+                    draw_right_controls(ui, false);
+                });
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                draw_breadcrumb(ui);
+            });
+        }
+
+        if go_back && let Some(i) = self.prev.pop() {
+            self.next.push(self.page);
+            self.change(i);
+        }
+        if go_fwd && let Some(i) = self.next.pop() {
+            self.prev.push(self.page);
+            self.change(i);
+        }
+        if toggle_star {
+            if !self.settings.stars.remove(&self.page) {
+                self.settings.stars.insert(self.page);
+            }
+            self.save_ui(&ctx);
+        }
+        if toggle_theme {
+            self.settings.system_theme = false;
+            self.settings.light = !self.settings.light;
+            self.save_ui(&ctx);
+        }
+        if do_reopen_admin {
+            self.reopen_admin(&ctx);
+        }
+        if open_settings {
+            self.open(25);
+        }
 
         ui.add_space(7.0);
         let (line_rect, _) =
@@ -2235,6 +2429,7 @@ impl App {
             ui.add_space(6.0);
         }
         if let Some((i, j)) = &self.task {
+            let reduced_motion = self.effective_reduced_motion();
             Frame::new()
                 .fill(p.panel)
                 .stroke(Stroke::new(1.0_f32, p.accent.gamma_multiply(0.40)))
@@ -2249,7 +2444,7 @@ impl App {
                             1.5,
                             p.accent,
                         );
-                        ui.spinner();
+                        busy_indicator(ui, p, reduced_motion);
                         ui.label(bold(PAGES[*i].name, 13.5));
                         ui.label(
                             RichText::new(format!("{} sn", j.start.elapsed().as_secs()))
@@ -2284,13 +2479,35 @@ impl App {
     fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
         let compact = ui.ctx().content_rect().height() < 700.0;
         let anim_time = self.anim_time();
-        ui.horizontal(|ui| {
-            ui.label(bold("Genel bakış", 23.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if p.button(ui, "Sistem analizi", true).clicked() {
-                    self.open(26);
-                }
+        let top_min_w = if compact { 410.0 } else { 290.0 };
+        if ui.available_width() >= top_min_w {
+            ui.horizontal(|ui| {
+                ui.label(bold("Genel bakış", 23.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if p.button(ui, "Sistem analizi", true).clicked() {
+                        self.open(26);
+                    }
+                    if compact
+                        && quick_chip(
+                            ui,
+                            p,
+                            "overview-live-compact",
+                            Some(ICONS[1]),
+                            "Canlı izleme",
+                            true,
+                            anim_time,
+                        )
+                        .clicked()
+                    {
+                        self.open(1);
+                    }
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                ui.label(bold("Genel bakış", 23.0));
                 if compact
                     && quick_chip(
                         ui,
@@ -2305,8 +2522,11 @@ impl App {
                 {
                     self.open(1);
                 }
+                if p.button(ui, "Sistem analizi", true).clicked() {
+                    self.open(26);
+                }
             });
-        });
+        }
         ui.label(
             RichText::new(format!(
                 "{}     •     {}{}",
@@ -2320,13 +2540,30 @@ impl App {
         ui.add_space(4.0);
         self.metrics.draw(ui, p);
         if !compact {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Son 60 ölçüm   /   İşlemci, bellek ve GPU kullanımı")
-                        .size(12.5)
-                        .color(p.muted),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let caption = "Son 60 ölçüm   /   İşlemci, bellek ve GPU kullanımı";
+            if ui.available_width() >= 520.0 {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(caption).size(12.5).color(p.muted));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if quick_chip(
+                            ui,
+                            p,
+                            "overview-live-open",
+                            Some(ICONS[1]),
+                            "Canlı izlemeyi aç",
+                            true,
+                            anim_time,
+                        )
+                        .clicked()
+                        {
+                            self.open(1);
+                        }
+                    });
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    ui.label(RichText::new(caption).size(12.5).color(p.muted));
                     if quick_chip(
                         ui,
                         p,
@@ -2341,7 +2578,7 @@ impl App {
                         self.open(1);
                     }
                 });
-            });
+            }
         }
         if let Some(i) = self
             .overview
@@ -2760,7 +2997,7 @@ impl App {
             if self.power.draw(ui, p, self.task.is_some()) {
                 self.open(5);
             }
-            if self.power.refresh && self.task.is_none() {
+            if self.power.refresh && self.task.is_none() && self.pending.is_none() {
                 ui.ctx().request_repaint();
             }
             self.links(ui, i);
@@ -2801,7 +3038,9 @@ impl App {
                 }
                 Some(Action::Refresh) => {
                     self.tools.refresh = true;
-                    ui.ctx().request_repaint();
+                    if self.task.is_none() && self.pending.is_none() {
+                        ui.ctx().request_repaint();
+                    }
                 }
                 Some(Action::Open(dest)) => self.open(dest),
                 None => {}
@@ -2828,7 +3067,7 @@ impl App {
                 Some(Action::Open(page)) => self.open(page),
                 None => {}
             }
-            if self.backups.refresh && self.task.is_none() {
+            if self.backups.refresh && self.task.is_none() && self.pending.is_none() {
                 ui.ctx().request_repaint();
             }
             return;
@@ -2850,7 +3089,7 @@ impl App {
                 });
                 self.start(ui.ctx(), i, check, false);
             }
-            if self.journals.refresh && self.task.is_none() {
+            if self.journals.refresh && self.task.is_none() && self.pending.is_none() {
                 ui.ctx().request_repaint();
             }
             return;
@@ -2891,12 +3130,16 @@ impl App {
                 None => {}
             }
             if self.task.as_ref().is_some_and(|(page, _)| *page == 19) {
+                let reduced_motion = self.effective_reduced_motion();
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    busy_indicator(ui, p, reduced_motion);
                     ui.label("İşlem sürüyor…");
                 });
             }
-            if self.task.is_none() && (self.driver_scan || self.drivers.refresh) {
+            if self.task.is_none()
+                && self.pending.is_none()
+                && (self.driver_scan || self.drivers.refresh)
+            {
                 ui.ctx().request_repaint()
             }
             self.links(ui, i);
@@ -2931,7 +3174,7 @@ impl App {
             ) {
                 self.open(dest);
             }
-            if self.health.refresh && self.task.is_none() {
+            if self.health.refresh && self.task.is_none() && self.pending.is_none() {
                 ui.ctx().request_repaint()
             }
             return;
@@ -3117,19 +3360,15 @@ impl App {
                 if ui
                     .add_enabled(
                         self.admin,
-                        Checkbox::new(
-                            &mut point,
-                            if self.admin {
-                                "Geri yükleme noktası oluştur"
-                            } else {
-                                "Geri yükleme noktası (yönetici gerekir)"
-                            },
-                        ),
+                        Checkbox::new(&mut point, "Geri yükleme noktası oluştur"),
                     )
                     .on_disabled_hover_text("Geri yükleme noktası için yönetici izni gerekir.")
                     .changed()
                 {
                     self.states[i].skip_point = !point;
+                }
+                if !self.admin {
+                    ui.colored_label(p.warn, "Yönetici izni gerekir");
                 }
                 ui.checkbox(
                     &mut self.states[i].restart,
@@ -3765,7 +4004,7 @@ impl eframe::App for App {
                     .inner_margin(Margin::symmetric(22, if compact_h { 12 } else { 15 })),
             )
             .show(ctx, |ui| {
-                self.header(ui, p);
+                self.header(ui, p, transition_t);
                 ScrollArea::vertical()
                     .id_salt(("screen", self.page))
                     .auto_shrink([false, false])
@@ -3774,7 +4013,6 @@ impl eframe::App for App {
                         ui.set_width(ui.available_width());
                         if transition_t < 1.0 {
                             ui.set_opacity(0.84 + 0.16 * transition_t);
-                            ui.add_space(4.0 * (1.0 - transition_t));
                         }
                         self.page(ui, p);
                     });
@@ -4057,7 +4295,7 @@ mod tests {
                 app.sidebar(ctx, p);
                 let transition_t = app.page_transition_t(ctx);
                 CentralPanel::default().show(ctx, |ui| {
-                    app.header(ui, p);
+                    app.header(ui, p, transition_t);
                     ScrollArea::vertical()
                         .id_salt(("screen", app.page))
                         .show(ui, |ui| {
@@ -4120,5 +4358,485 @@ mod tests {
         run_frame(&mut app, 14.0);
         app.open(26);
         run_frame(&mut app, 16.0);
+    }
+    #[test]
+    fn pending_modal_suppresses_page_refresh_repaints() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        app.settings.slow = true;
+        sync_motion_and_scroll(&ctx, true);
+        for (page, setup) in [
+            (
+                19usize,
+                Box::new(|a: &mut App| {
+                    a.driver_scan = true;
+                }) as Box<dyn FnOnce(&mut App)>,
+            ),
+            (
+                23usize,
+                Box::new(|a: &mut App| {
+                    a.backups.refresh = true;
+                }),
+            ),
+            (
+                30usize,
+                Box::new(|a: &mut App| {
+                    a.tools.receive(Ok("[]".into()));
+                    a.tools.refresh = true;
+                }),
+            ),
+        ] {
+            app.page = page;
+            setup(&mut app);
+            app.pending = Some(Request {
+                page,
+                label: "Onayla".into(),
+                args: vec!["test".into()],
+                preview: Some("Önizleme".into()),
+            });
+            let mut last_delay = Duration::ZERO;
+            for step in 0..4 {
+                let output = ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                        time: Some(f64::from(step) + 1.0),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let p = Palette::get(app.settings.light);
+                        CentralPanel::default().show(ctx, |ui| {
+                            app.page(ui, p);
+                        });
+                    },
+                );
+                last_delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+            }
+            assert!(
+                last_delay > Duration::ZERO,
+                "modal pending must not continuously repaint on page {page} (delay={last_delay:?})"
+            );
+            app.pending = None;
+        }
+    }
+    #[test]
+    fn reduced_motion_busy_indicator_is_static_and_transition_keeps_layout_stable() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        sync_motion_and_scroll(&ctx, true);
+        let p = Palette::get(false);
+        let run_busy = |reduced: bool, start_time: f64| {
+            let mut last_delay = Duration::ZERO;
+            for step in 0..4 {
+                let out = ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                        time: Some(start_time + f64::from(step)),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            busy_indicator(ui, p, reduced);
+                        });
+                    },
+                );
+                last_delay = out.viewport_output[&ViewportId::ROOT].repaint_delay;
+            }
+            last_delay
+        };
+        assert!(
+            run_busy(true, 1.0) > Duration::ZERO,
+            "reduced-motion busy indicator must not schedule continuous repaints"
+        );
+        assert_eq!(
+            run_busy(false, 10.0),
+            Duration::ZERO,
+            "normal spinner should animate"
+        );
+
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        app.motion.reduced_motion = false;
+        app.motion.battery_saver = false;
+        app.settings.slow = false;
+        app.page_changed_at = Instant::now();
+        let mut active_top = None;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                time: Some(20.0),
+                ..Default::default()
+            },
+            |ctx| {
+                let transition_t = app.page_transition_t(ctx);
+                CentralPanel::default().show(ctx, |ui| {
+                    app.header(ui, p, transition_t);
+                    ScrollArea::vertical().show(ui, |ui| {
+                        if transition_t < 1.0 {
+                            ui.set_opacity(0.84 + 0.16 * transition_t);
+                        }
+                        active_top = Some(ui.cursor().top());
+                    });
+                });
+            },
+        );
+        app.settings.slow = true;
+        let mut settled_top = None;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                time: Some(21.0),
+                ..Default::default()
+            },
+            |ctx| {
+                let transition_t = app.page_transition_t(ctx);
+                assert_eq!(transition_t, 1.0);
+                CentralPanel::default().show(ctx, |ui| {
+                    app.header(ui, p, transition_t);
+                    ScrollArea::vertical().show(ui, |ui| {
+                        settled_top = Some(ui.cursor().top());
+                    });
+                });
+            },
+        );
+        assert_eq!(active_top, settled_top);
+    }
+    #[test]
+    fn modal_escape_preserves_sidebar_search_query() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        app.settings.slow = true;
+        sync_motion_and_scroll(&ctx, true);
+        app.query = "oyun".into();
+        app.pending = Some(Request {
+            page: 0,
+            label: "Onayla".into(),
+            args: vec!["test".into()],
+            preview: Some("Önizleme".into()),
+        });
+        let run = |app: &mut App, time: f64, esc: bool| {
+            let events = if esc {
+                vec![Event::Key {
+                    key: Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }]
+            } else {
+                vec![]
+            };
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    let p = Palette::get(app.settings.light);
+                    app.sidebar(ctx, p);
+                    app.confirm(ctx, p);
+                },
+            );
+        };
+        run(&mut app, 1.0, false);
+        run(&mut app, 2.0, true);
+        assert!(app.pending.is_none(), "Esc should close the modal");
+        assert_eq!(app.query, "oyun", "Esc inside modal must not clear search");
+
+        run(&mut app, 3.0, true);
+        assert!(
+            app.query.is_empty(),
+            "Esc outside modal should clear the search query"
+        );
+    }
+    #[test]
+    fn pill_and_chip_targets_are_32px_and_narrow_header_has_no_overlap() {
+        let ctx = Context::default();
+        fonts(&ctx);
+        let p = Palette::get(false);
+        let mut icon_rect = Rect::NOTHING;
+        let mut pill_rect = Rect::NOTHING;
+        let mut chip_rect = Rect::NOTHING;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    icon_rect = icon_pill_button(
+                        ui,
+                        p,
+                        "test-icon",
+                        "Test",
+                        vec2(28.0, 28.0),
+                        true,
+                        false,
+                        p.accent,
+                        0.0,
+                        |_, _, _| {},
+                    )
+                    .rect;
+                    pill_rect =
+                        status_pill(ui, p, "test-pill", p.accent, "Durum", true, true, 0.0).rect;
+                    chip_rect =
+                        quick_chip(ui, p, "test-chip", Some(ICONS[1]), "Hızlı", true, 0.0).rect;
+                });
+            },
+        );
+        assert!(icon_rect.width() >= 32.0 && icon_rect.height() >= 32.0);
+        assert!(pill_rect.height() >= 32.0);
+        assert!(chip_rect.height() >= 32.0);
+
+        fn collect_header_boxes(
+            shape: &Shape,
+            controls: &mut Vec<Rect>,
+            texts: &mut Vec<(String, Rect)>,
+        ) {
+            match shape {
+                Shape::Rect(r) if (20.0..=40.0).contains(&r.rect.height()) => {
+                    if !controls.contains(&r.rect) {
+                        controls.push(r.rect);
+                    }
+                }
+                Shape::Text(t) => {
+                    let rect = Rect::from_min_size(t.pos, t.galley.size());
+                    texts.push((t.galley.text().to_owned(), rect));
+                }
+                Shape::Vec(shapes) => {
+                    for s in shapes {
+                        collect_header_boxes(s, controls, texts);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        app.admin = false;
+        app.settings.slow = true;
+        app.page = 6;
+        for (idx, width) in [360.0_f32, 500.0, 682.0].into_iter().enumerate() {
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 500.0))),
+                    time: Some(2.0 + idx as f64),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        app.header(ui, p, 1.0);
+                    });
+                },
+            );
+            let mut control_rects = Vec::new();
+            let mut text_rects = Vec::new();
+            for clipped in &output.shapes {
+                collect_header_boxes(&clipped.shape, &mut control_rects, &mut text_rects);
+            }
+            assert_eq!(
+                control_rects.len(),
+                6,
+                "expected 6 header pill controls at width {width}, got {control_rects:?}"
+            );
+            for (i, rect_a) in control_rects.iter().enumerate() {
+                assert!(
+                    rect_a.height() >= 32.0,
+                    "control hit height should be >= 32px at width {width}, got {}",
+                    rect_a.height()
+                );
+                for rect_b in &control_rects[i + 1..] {
+                    assert!(
+                        !rect_a.intersects(*rect_b),
+                        "header controls {rect_a:?} and {rect_b:?} overlap at width {width}"
+                    );
+                }
+            }
+            if let Some((label, title_rect)) =
+                text_rects.iter().find(|(text, _)| text.contains("Kişisel"))
+            {
+                for ctrl_rect in &control_rects {
+                    assert!(
+                        !title_rect.intersects(*ctrl_rect),
+                        "breadcrumb '{label}' ({title_rect:?}) overlaps control ({ctrl_rect:?}) at width {width}"
+                    );
+                }
+            } else {
+                panic!("expected breadcrumb text in header at width {width}, got {text_rects:?}");
+            }
+        }
+    }
+    #[test]
+    fn focus_scroll_and_search_controls_support_focus_visibility() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        app.settings.slow = true;
+        sync_motion_and_scroll(&ctx, true);
+        let p = Palette::get(false);
+
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ctx| {
+                app.sidebar(ctx, p);
+            },
+        );
+        for id in ["search-icon-hit", "search-hotkey"] {
+            let resp = ctx.read_response(Id::new(id)).expect(id);
+            assert!(resp.sense.is_focusable(), "{id} should be focusable");
+        }
+        app.query = "gizlilik".into();
+        ctx.memory_mut(|m| m.request_focus(Id::new("search-clear")));
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 800.0))),
+                time: Some(2.0),
+                ..Default::default()
+            },
+            |ctx| {
+                app.sidebar(ctx, p);
+            },
+        );
+        let clear_resp = ctx.read_response(Id::new("search-clear")).unwrap();
+        assert!(clear_resp.sense.is_focusable());
+        assert!(clear_resp.has_focus());
+
+        let mut card_id = Id::NULL;
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 220.0))),
+                time: Some(3.0),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| {
+                        let _ = sidebar_nav_item(
+                            ui,
+                            p,
+                            "focus-nav",
+                            ICONS[0],
+                            "Genel",
+                            false,
+                            false,
+                            false,
+                            false,
+                            0.0,
+                        );
+                        let _ = sidebar_tweak_item(
+                            ui,
+                            p,
+                            "focus-tweak",
+                            "Ayar",
+                            "Gizlilik",
+                            false,
+                            0.0,
+                        );
+                        let _ = quick_chip(ui, p, "focus-chip", Some(ICONS[1]), "Hızlı", true, 0.0);
+                        card_id = quick_card(ui, p, 22, "Alt başlık", p.accent, 0.0).id;
+                    });
+                });
+            },
+        );
+        ctx.memory_mut(|m| m.request_focus(card_id));
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 220.0))),
+                time: Some(4.0),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| {
+                        let _ = sidebar_nav_item(
+                            ui,
+                            p,
+                            "focus-nav",
+                            ICONS[0],
+                            "Genel",
+                            false,
+                            false,
+                            false,
+                            false,
+                            0.0,
+                        );
+                        let _ = sidebar_tweak_item(
+                            ui,
+                            p,
+                            "focus-tweak",
+                            "Ayar",
+                            "Gizlilik",
+                            false,
+                            0.0,
+                        );
+                        let _ = quick_chip(ui, p, "focus-chip", Some(ICONS[1]), "Hızlı", true, 0.0);
+                        let card = quick_card(ui, p, 22, "Alt başlık", p.accent, 0.0);
+                        assert!(card.has_focus());
+                    });
+                });
+            },
+        );
+    }
+    #[test]
+    fn non_admin_restore_point_reason_is_rendered_with_readable_contrast() {
+        fn collect_texts(shape: &Shape, out: &mut Vec<(String, Color32)>) {
+            match shape {
+                Shape::Text(text) => {
+                    let color = text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map_or(text.fallback_color, |s| s.format.color);
+                    out.push((text.galley.text().to_owned(), color));
+                }
+                Shape::Vec(shapes) => {
+                    for s in shapes {
+                        collect_texts(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, None);
+        app.task = None;
+        app.admin = false;
+        app.settings.light = false;
+        app.settings.slow = true;
+        app.page = 2;
+        app.states[2].scan_due = false;
+        let p = Palette::get(false);
+        let output = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 610.0))),
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    app.page(ui, p);
+                });
+            },
+        );
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_texts(&clipped.shape, &mut texts);
+        }
+        assert!(
+            texts
+                .iter()
+                .any(|(text, color)| text.contains("Yönetici izni gerekir") && *color == p.warn),
+            "expected readable warning reason text for disabled restore point, got {texts:?}"
+        );
     }
 }
