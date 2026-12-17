@@ -354,6 +354,14 @@ pub fn run(
     force_warp: bool,
     app: impl FnMut(&mut Canvas, Input) + 'static,
 ) -> Result<()> {
+    run_with_theme(title, force_warp, true, app)
+}
+pub fn run_with_theme(
+    title: &str,
+    force_warp: bool,
+    dark: bool,
+    app: impl FnMut(&mut Canvas, Input) + 'static,
+) -> Result<()> {
     let host = Host {
         sizing: Cell::new(false),
         frame: RefCell::new(Frame {
@@ -363,7 +371,7 @@ pub fn run(
             warp: force_warp,
         }),
         input: Cell::new(Input {
-            dark: true,
+            dark,
             reduced_motion: reduced_motion(),
             ..Default::default()
         }),
@@ -414,7 +422,7 @@ fn run_window(title: &str, host: &Host) -> Result<()> {
         )
         .and_then(|hwnd| {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, host as *const Host as isize);
-            title_theme(hwnd, true);
+            title_theme(hwnd, host.input.get().dark);
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
             let mut msg = MSG::default();
             let result = loop {

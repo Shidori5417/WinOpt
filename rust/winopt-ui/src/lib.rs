@@ -5,7 +5,7 @@ mod host;
 pub mod motion;
 mod shapes;
 mod text;
-pub use host::run;
+pub use host::{run, run_with_theme};
 use windows::{Win32::Foundation::HWND, core::Result};
 
 struct Renderer {

@@ -561,7 +561,9 @@ pub fn run(warp: bool) -> windows::core::Result<()> {
     let mut s = Snapshot::read();
     let mut view = View::default();
     let start = std::time::Instant::now();
-    winopt_ui::run("WinOpt UI", warp, move |c, i| {
+    let (light, slow) = crate::desktop::native_appearance();
+    view.shell.monitor = crate::native_monitor::Monitor::with_power_saver(slow);
+    winopt_ui::run_with_theme("WinOpt UI", warp, !light, move |c, i| {
         view.draw(c, i, &mut s, start.elapsed().as_secs_f64())
     })
 }

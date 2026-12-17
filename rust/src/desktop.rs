@@ -53,6 +53,34 @@ struct Settings {
 fn prefs() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"WinOpt\Rust\ui.json"))
 }
+impl Settings {
+    fn appearance(&self, system_light: Option<bool>) -> (bool, bool) {
+        let light = if self.system_theme {
+            system_light.unwrap_or(self.light)
+        } else {
+            self.light
+        };
+        (light, self.slow)
+    }
+}
+pub(crate) fn native_appearance() -> (bool, bool) {
+    let settings: Settings = prefs()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let light = settings
+        .system_theme
+        .then(|| {
+            winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+                .ok()?
+                .get_value::<u32, _>("AppsUseLightTheme")
+                .ok()
+                .map(|n| n != 0)
+        })
+        .flatten();
+    settings.appearance(light)
+}
 const SESSION_LOG_LIMIT: usize = 32 * 1024;
 const SESSION_LOG_TRIM_TARGET: usize = 16 * 1024;
 const SESSION_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -4383,6 +4411,15 @@ mod tests {
     use super::*;
     #[test]
     fn theme_migration_keeps_explicit_rust_preferences() {
+        let mut settings = Settings {
+            slow: true,
+            light: true,
+            ..Default::default()
+        };
+        assert_eq!(settings.appearance(Some(false)), (true, true));
+        settings.system_theme = true;
+        assert_eq!(settings.appearance(Some(false)), (false, true));
+        assert_eq!(settings.appearance(None), (true, true));
         assert!(initial_theme("\u{feff}Light\r\n").light);
         assert!(initial_theme("Default").system_theme);
         assert!(!initial_theme("Dark").light);

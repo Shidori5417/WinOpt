@@ -113,6 +113,12 @@ pub(super) struct Monitor {
     temperatures: [Option<f64>; 2],
 }
 impl Monitor {
+    pub fn with_power_saver(low_power: bool) -> Self {
+        Self {
+            low_power,
+            ..Default::default()
+        }
+    }
     fn interval(&self) -> f64 {
         if self.low_power { 3. } else { 1. }
     }
@@ -204,6 +210,7 @@ impl Monitor {
         ) {
             self.paused = !self.paused;
             self.leave();
+            ui.canvas.request_repaint_after(1);
         }
         let previous = self.low_power;
         ui.toggle(
@@ -215,6 +222,7 @@ impl Monitor {
         );
         if previous != self.low_power {
             self.leave();
+            ui.canvas.request_repaint_after(1);
         }
         if !self.paused {
             if ui.now >= self.due {
