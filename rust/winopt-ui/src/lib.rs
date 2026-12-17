@@ -1,0 +1,163 @@
+//! WinOpt UI uses device-independent pixels and straight RGBA colors.
+pub type Color = [f32; 4];
+pub type Rect = [f32; 4];
+
+#[derive(Clone, Copy, Default)]
+pub struct Input {
+    pub pointer: Option<[f32; 2]>,
+    pub click: Option<[f32; 2]>,
+    pub key: Option<u32>,
+    pub dark: bool,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Vertex {
+    pub pos: [f32; 2],
+    pub color: Color,
+}
+pub struct Label {
+    pub text: String,
+    pub rect: Rect,
+    pub size: f32,
+    pub bold: bool,
+    pub color: Color,
+}
+
+/// Shapes are batched in submission order. Labels form a final overlay.
+pub struct Canvas {
+    pub width: f32,
+    pub height: f32,
+    pub clear: Color,
+    pub warp: bool,
+    vertices: Vec<Vertex>,
+    labels: Vec<Label>,
+}
+impl Canvas {
+    pub fn new(width: f32, height: f32, warp: bool) -> Self {
+        Self {
+            width: width.max(1.),
+            height: height.max(1.),
+            warp,
+            clear: [0., 0., 0., 1.],
+            vertices: Vec::new(),
+            labels: Vec::new(),
+        }
+    }
+    pub fn reset(&mut self) {
+        self.vertices.clear();
+        self.labels.clear();
+    }
+    pub fn triangle(&mut self, points: [[f32; 2]; 3], color: Color) {
+        if points.iter().flatten().any(|x| !x.is_finite()) {
+            return;
+        }
+        self.vertices.extend(points.map(|[x, y]| Vertex {
+            pos: [x / self.width * 2. - 1., 1. - y / self.height * 2.],
+            color,
+        }));
+    }
+    pub fn rect(&mut self, [l, t, r, b]: Rect, color: Color) {
+        if r <= l || b <= t {
+            return;
+        }
+        self.triangle([[l, t], [r, t], [r, b]], color);
+        self.triangle([[l, t], [r, b], [l, b]], color);
+    }
+    pub fn line(&mut self, [x, y]: [f32; 2], [u, v]: [f32; 2], width: f32, color: Color) {
+        let len = (u - x).hypot(v - y);
+        if len <= f32::EPSILON || width <= 0. {
+            return;
+        }
+        let dx = (v - y) * width / (2. * len);
+        let dy = (x - u) * width / (2. * len);
+        let (a, b, c, d) = (
+            [x + dx, y + dy],
+            [u + dx, v + dy],
+            [u - dx, v - dy],
+            [x - dx, y - dy],
+        );
+        self.triangle([a, b, c], color);
+        self.triangle([a, c, d], color);
+    }
+    pub fn rounded(&mut self, [l, t, r, b]: Rect, radius: f32, color: Color) {
+        if r <= l || b <= t {
+            return;
+        }
+        let rad = radius.min((r - l) * 0.5).min((b - t) * 0.5);
+        if rad <= 0. {
+            self.rect([l, t, r, b], color);
+            return;
+        }
+        let center = [(l + r) * 0.5, (t + b) * 0.5];
+        let mut prev = [r, t + rad];
+        for (i, [x, y]) in [
+            [r - rad, b - rad],
+            [l + rad, b - rad],
+            [l + rad, t + rad],
+            [r - rad, t + rad],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for j in 0..=8 {
+                let (s, c) = ((i as f32 + j as f32 / 8.) * std::f32::consts::FRAC_PI_2).sin_cos();
+                let next = [x + rad * c, y + rad * s];
+                self.triangle([center, prev, next], color);
+                prev = next;
+            }
+        }
+    }
+    pub fn label(
+        &mut self,
+        rect: Rect,
+        text: impl Into<String>,
+        size: f32,
+        bold: bool,
+        color: Color,
+    ) {
+        if rect[2] > rect[0] && rect[3] > rect[1] && size.is_finite() && size > 0. {
+            self.labels.push(Label {
+                text: text.into(),
+                rect,
+                size,
+                bold,
+                color,
+            });
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn logical_edges_map_to_clip_space() {
+        let mut c = Canvas::new(960., 540., false);
+        c.rect([0., 0., 960., 540.], [1.; 4]);
+        assert_eq!(c.vertices.len(), 6);
+        assert_eq!(c.vertices[0].pos, [-1., 1.]);
+        assert_eq!(c.vertices[2].pos, [1., -1.]);
+        assert_eq!(std::mem::size_of::<Vertex>(), 24);
+    }
+    #[test]
+    fn empty_and_invalid_geometry_is_skipped() {
+        let mut c = Canvas::new(0., 0., true);
+        c.line([1.; 2], [1.; 2], 3., [1.; 4]);
+        c.rect([0., 0., f32::NAN, 1.], [1.; 4]);
+        c.rounded([3., 0., 1., 1.], 2., [1.; 4]);
+        assert!(c.vertices.is_empty());
+    }
+    #[test]
+    fn radius_clamps_and_batches_are_reusable() {
+        let mut c = Canvas::new(100., 100., true);
+        c.rounded([10., 10., 90., 30.], 100., [1.; 4]);
+        assert!(
+            c.vertices
+                .iter()
+                .all(|v| v.pos[0].abs() <= 0.801 && (0.399..=0.801).contains(&v.pos[1]))
+        );
+        assert!(!c.vertices.is_empty());
+        c.label([0., 0., 50., 20.], "Ölçüm", 14., true, [1.; 4]);
+        c.reset();
+        assert!(c.vertices.is_empty() && c.labels.is_empty());
+    }
+}
