@@ -5,14 +5,21 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=rust-migration)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Arust-migration)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-> [!NOTE]
-> **Rust geliştirme sürümü** · Masaüstü arayüzü ve komut satırı motoru Rust ile çalışır. .NET gerekmez. Bu dalı denemek için aşağıdaki adımlarla kaynak koddan derleyin.
+## Windows x64 için indir
+
+[**WinOpt-Setup.exe**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Setup.exe) · [Taşınabilir ZIP](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Rust-win-x64.zip) · [Sürüm notları ve SHA-256](https://github.com/Shidori5417/WinOpt/releases/latest)
+
+**Kurulum** için EXE dosyasını normal kullanıcı olarak çalıştırın. Onayladığınızda Başlat menüsüne **WinOpt Rust** eklenir. **Win + R** veya yeni bir terminalde `winopt` yazın. Daha önce WinOpt tarafından kaydedilen komut Rust sürümüne geçer. Önceki dosyalar korunur.
+
+**Güncellemeler** doğrulandıktan sonra kurulu kopyanın Başlat kısayolu ve etkin komut kaydı yeni sürüme geçer. Açık pencere kapanmaz. Komutu **Ayarlar ve sürüm** ekranından kaldırabilirsiniz.
+
+**Taşınabilir kullanım** için ZIP dosyasını tamamen çıkarıp `winopt.exe` dosyasını açın. Otomatik PATH kaydı yapılmaz. Her iki paket de .NET gerektirmez.
 
 ![WinOpt Kare süreleri ekranında örnek FPS, yüzde 1 düşük FPS ve P99 değerleriyle kare süresi grafiği](rust/assets/kare-sureleri.png)
 
 *Kare süreleri ekranındaki değerler örnek bir CSV kaydına aittir.*
 
-## Hızlı başlangıç
+## Kaynak koddan derleme
 
 Windows x64 üzerinde kararlı Rust araç zinciri, Visual Studio C++ derleme araçları ve Windows SDK ile PowerShell’de çalıştırın. [MinGW-w64 seçeneği](rust/MAP.md#windows-x64-üzerinde-derleme) de desteklenir.
 
@@ -64,7 +71,7 @@ cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --all-featur
 .\scripts\Publish-Rust.ps1
 ```
 
-Paketleme betiği `artifacts` altında yeni bir klasöre `WinOpt-Rust-win-x64.zip` ve SHA-256 doğrulama dosyasını yazar. ZIP’in tamamını çıkarın ve `winopt.exe` dosyasını açın. Yanındaki komut satırı programını, katalogları ve lisansları aynı klasörde tutun.
+Paketleme betiği `artifacts` altında yeni bir klasöre `WinOpt-Setup.exe`, `WinOpt-Rust-win-x64.zip` ve her iki paketin SHA-256 doğrulama dosyalarını yazar. ZIP’in tamamını çıkarın ve `winopt.exe` dosyasını açın. Yanındaki komut satırı programını, katalogları ve lisansları aynı klasörde tutun.
 
 </details>
 

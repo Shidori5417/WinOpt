@@ -18,6 +18,7 @@ try {
     if ($TargetDir) {
         $env:CARGO_ENCODED_RUSTFLAGS += [char]31 + "--remap-path-prefix=$target=/target"
     }
+    $buildFlags = $env:CARGO_ENCODED_RUSTFLAGS
     cargo build --manifest-path $manifest --target-dir $target --no-default-features --bins --locked --release
     if ($LASTEXITCODE) { throw 'Rust build failed' }
 } finally {
@@ -84,4 +85,20 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = Join-Path $out 'WinOpt-Rust-win-x64.zip'
 [IO.Compression.ZipFile]::CreateFromDirectory($folder,$zip)
 ((Get-FileHash $zip -Algorithm SHA256).Hash + '  ' + (Split-Path $zip -Leaf)) | Set-Content "$zip.sha256" -Encoding ASCII
+# Embed the exact portable archive. Keep the installer outside the updater ZIP.
+$oldPayload = $env:WINOPT_SETUP_ZIP
+try {
+    $env:WINOPT_SETUP_ZIP = $zip
+    $env:CARGO_ENCODED_RUSTFLAGS = $buildFlags
+    cargo build --manifest-path $manifest --target-dir $target --locked --release --features installer --bin winopt-setup
+    if ($LASTEXITCODE) { throw 'Installer build failed' }
+} finally {
+    $env:WINOPT_SETUP_ZIP = $oldPayload
+    $env:CARGO_ENCODED_RUSTFLAGS = $oldFlags
+}
+$setup = Join-Path $out 'WinOpt-Setup.exe'
+Copy-Item -LiteralPath "$target\release\winopt-setup.exe" -Destination $setup
+$probe = Start-Process -FilePath $setup -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
+if ($probe.ExitCode -ne 0) { throw 'Embedded package verification failed' }
+((Get-FileHash $setup -Algorithm SHA256).Hash + '  WinOpt-Setup.exe') | Set-Content "$setup.sha256" -Encoding ASCII
 Write-Output $zip

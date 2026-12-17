@@ -472,6 +472,32 @@ impl<'a> Request<'a> {
         })
     }
 }
+#[cfg(feature = "installer")]
+#[allow(dead_code)]
+pub(crate) fn setup(bytes: &[u8], verify: bool) -> Result<PathBuf> {
+    let tag = env!("CARGO_PKG_VERSION");
+    let mut zip = ZipArchive::new(Cursor::new(bytes.to_vec())).map_err(|e| e.to_string())?;
+    let temp;
+    let dir = if verify {
+        let stage = std::env::temp_dir().join(format!(
+            "WinOpt-verify-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        ));
+        fs::create_dir(&stage).map_err(|e| e.to_string())?;
+        temp = Stage(stage, true);
+        temp.0.clone()
+    } else {
+        versions_dir()?
+    };
+    let target = install(&dir, &mut zip, tag, tag)?;
+    let _locks = verify_tree(&target, &mut zip)?;
+    if !verify {
+        crate::path::activate(&target, None)?;
+    }
+    Ok(target)
+}
+
 pub(super) fn run(args: &[String]) -> Result<()> {
     let req = Request::parse(args)?;
     if req.mode != Mode::Check

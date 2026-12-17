@@ -8,7 +8,7 @@ use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{Read, Seek},
     os::windows::{
-        ffi::{OsStrExt, OsStringExt},
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
@@ -23,12 +23,11 @@ const EXCLUDED: u32 = FILE_ATTRIBUTE_REPARSE_POINT
     | FILE_ATTRIBUTE_ENCRYPTED;
 
 pub(crate) use crate::cleanup_report::size;
+#[path = "local_dirs.rs"]
+mod local_dirs;
 use crate::cleanup_report::{Candidate, Report, Volume};
-fn fixed(root: &Path) -> bool {
-    let drive: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: drive is NUL-terminated and remains live throughout the call.
-    unsafe { GetDriveTypeW(drive.as_ptr()) == 3 } // DRIVE_FIXED
-}
+use local_dirs::{fixed, local_path};
+pub(crate) use local_dirs::{local_data, safe_dir};
 
 fn volumes() -> Vec<Volume> {
     let mut drives = Vec::new();
@@ -122,16 +121,6 @@ fn history(root: &Path) -> Result<(), String> {
         );
     }
     Ok(())
-}
-
-pub(crate) fn safe_dir(path: &Path) -> bool {
-    path.ancestors().all(|p| {
-        fs::symlink_metadata(p).is_ok_and(|m| {
-            m.is_dir()
-                && m.file_attributes() & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE)
-                    == 0
-        })
-    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -667,55 +656,6 @@ fn duplicate_groups(files: &[Item]) -> (Vec<Vec<&Item>>, usize) {
 
 fn extra(group: &[&Item]) -> u64 {
     group[0].meta.len().saturating_mul((group.len() - 1) as u64)
-}
-
-fn local_path(path: &Path) -> Result<PathBuf, String> {
-    let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-    if !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
-        || !fixed(path.ancestors().last().unwrap())
-        || !safe_dir(&path)
-    {
-        return Err(
-            "Yerel bir sabit sürücüden erişilebilir, bağlantı olmayan bir klasör seçin.".into(),
-        );
-    }
-    Ok(path)
-}
-
-// Get LocalAppData from the current user's known folders. A caller may supply
-// arbitrary environment variables and must not be able to redirect deletion.
-pub(crate) fn local_data() -> Result<PathBuf, String> {
-    #[link(name = "shell32")]
-    unsafe extern "system" {
-        fn SHGetFolderPathW(
-            hwnd: *mut std::ffi::c_void,
-            csidl: i32,
-            token: *mut std::ffi::c_void,
-            flags: u32,
-            path: *mut u16,
-        ) -> i32;
-    }
-    let mut path = [0u16; 260];
-    // SAFETY: SHGetFolderPathW requires a MAX_PATH buffer. CSIDL_LOCAL_APPDATA
-    // selects this account and neither creates folders nor changes settings.
-    let hr = unsafe {
-        SHGetFolderPathW(
-            std::ptr::null_mut(),
-            0x1c,
-            std::ptr::null_mut(),
-            0,
-            path.as_mut_ptr(),
-        )
-    };
-    let n = path.iter().position(|&c| c == 0).unwrap_or(0);
-    if hr != 0 || n == 0 {
-        return Err("Yerel kullanıcı klasörü bulunamadı.".into());
-    }
-    let p = PathBuf::from(std::ffi::OsString::from_wide(&path[..n]));
-    if !p.is_absolute() {
-        return Err("Yerel kullanıcı klasörü geçersiz.".into());
-    }
-    local_path(&p)
 }
 
 pub(crate) fn new_log(folder: &str) -> Result<(File, String), String> {
@@ -1281,6 +1221,7 @@ mod tests {
         let n = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
             as usize;
         assert!(n > 0 && n < short.len());
+        use std::os::windows::ffi::OsStringExt;
         let alias = PathBuf::from(std::ffi::OsString::from_wide(&short[..n]));
         let file = File::open(&a).unwrap();
         let id = identity(&file, &a).unwrap();
