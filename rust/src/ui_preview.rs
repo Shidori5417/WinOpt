@@ -95,7 +95,7 @@ impl Shell {
         self.group = self.group.min(groups - 1);
         let mut ids = match self.page {
             0 => vec![1, 2, 3],
-            1 => vec![10],
+            1 => vec![10, 11],
             2 => self.catalog.ids(),
             3 => self.profiles.ids(),
             _ => (20..20 + (count - self.group * per).min(per))

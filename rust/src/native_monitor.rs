@@ -8,6 +8,11 @@ use winopt_ui::{
 };
 
 const LIMIT: usize = 60;
+struct SensorSample {
+    age: f64,
+    load: Option<f64>,
+    temperatures: [Option<f64>; 2],
+}
 
 #[derive(Default)]
 struct History(VecDeque<Option<f64>>);
@@ -96,6 +101,8 @@ impl History {
 pub(super) struct Monitor {
     pause: Control,
     paused: bool,
+    power: Control,
+    low_power: bool,
     metrics: Metrics,
     series: [History; 3],
     due: f64,
@@ -106,16 +113,47 @@ pub(super) struct Monitor {
     temperatures: [Option<f64>; 2],
 }
 impl Monitor {
+    fn interval(&self) -> f64 {
+        if self.low_power { 3. } else { 1. }
+    }
+
     pub fn leave(&mut self) {
-        self.metrics.resume();
+        // Disconnect both channels. Never wait for a slow driver on the UI thread.
+        self.worker = None;
         self.due = 0.;
         self.sensors_due = 0.;
         self.sensor_expiry = None;
         self.since = None;
     }
 
+    fn update_sensors(&mut self, now: f64, sample: Option<SensorSample>) {
+        let ttl = self.interval() * 4.;
+        if let Some(SensorSample {
+            age,
+            load,
+            temperatures,
+        }) = sample
+            && (0.0..ttl).contains(&age)
+        {
+            self.series[2].push(load);
+            self.temperatures = temperatures;
+            // Expiry is relative to the request, not the time the UI reads it.
+            self.sensor_expiry = Some(now + (ttl - age));
+        } else if self.sensor_expiry.is_some_and(|deadline| now >= deadline) {
+            self.series[2].push(None);
+            self.temperatures = [None; 2];
+            self.sensor_expiry = None;
+        }
+    }
+
     fn tick(&mut self, now: f64) {
+        if self.since.is_some() && now - self.due > self.interval() * 2. {
+            // After a minimized window or system sleep, don't graph a CPU average
+            // spanning the idle period or accept a sensor reply from before it.
+            self.leave();
+        }
         if self.since.is_none() {
+            self.metrics.resume();
             self.since = Some(Instant::now());
             self.temperatures = [None; 2];
             for s in &mut self.series {
@@ -133,29 +171,26 @@ impl Monitor {
         let worker = self
             .worker
             .get_or_insert_with(|| Worker::new(&Default::default()));
-        if let Some(result) = worker.read()
-            && Some(result.requested) >= self.since
-            && result.requested.elapsed().as_secs() < 4
-        {
-            self.series[2].push(result.usage);
-            self.temperatures = [result.cpu.ok(), result.gpu];
-            self.sensor_expiry = Some(now + 4.);
-        } else if self.sensor_expiry.is_some_and(|deadline| now >= deadline) {
-            self.series[2].push(None);
-            self.temperatures = [None; 2];
-            self.sensor_expiry = None;
-        }
+        let sample = worker
+            .read()
+            .filter(|result| Some(result.requested) >= self.since)
+            .map(|result| SensorSample {
+                age: result.requested.elapsed().as_secs_f64(),
+                load: result.usage,
+                temperatures: [result.cpu.ok(), result.gpu],
+            });
         if now >= self.sensors_due {
             worker.request();
-            self.sensors_due = now + 2.;
+            self.sensors_due = now + self.interval() * 2.;
         }
-        self.due = now + 1.;
+        self.update_sensors(now, sample);
+        self.due = now + self.interval();
     }
 
     pub fn draw(&mut self, ui: &mut Ui<'_>, [l, t, r, b]: Rect) {
         let style = ui.style;
         ui.canvas.label(
-            [l, t, r - 145., t + 43.],
+            [l, t, r - 330., t + 43.],
             "Canlı izleme",
             27.,
             true,
@@ -168,18 +203,30 @@ impl Monitor {
             if self.paused { "Devam et" } else { "Duraklat" },
         ) {
             self.paused = !self.paused;
-            if !self.paused {
-                self.leave();
-            }
+            self.leave();
+        }
+        let previous = self.low_power;
+        ui.toggle(
+            &mut self.power,
+            11,
+            [r - 324., t + 3., r - 148., t + 43.],
+            "Düşük güç",
+            &mut self.low_power,
+        );
+        if previous != self.low_power {
+            self.leave();
         }
         if !self.paused {
             if ui.now >= self.due {
                 self.tick(ui.now);
             }
-            ui.canvas.request_repaint_after(((self.due-ui.now)*1000.).ceil().clamp(1.,1000.) as u32);
+            ui.canvas
+                .request_repaint_after(((self.due - ui.now) * 1000.).ceil().max(1.) as u32);
         }
         let caption = if self.paused {
             "Duraklatıldı    /    Son 60 ölçüm"
+        } else if self.low_power {
+            "Son 60 ölçüm    /    CPU ve RAM 3 sn    /    GPU 6 sn"
         } else {
             "Son 60 ölçüm    /    CPU ve RAM 1 sn    /    GPU 2 sn"
         };
@@ -195,7 +242,7 @@ impl Monitor {
         let temp = |v: Option<f64>| {
             v.filter(|n| (-20.0..=150.).contains(n))
                 .map(|n| format!("{n:.0} °C"))
-                .unwrap_or_default()
+                .unwrap_or_else(|| "Sıcaklık yok".into())
         };
         for (idx, (name, detail, color)) in [
             ("İşlemci", temp(self.temperatures[0]), style.accent),
@@ -226,6 +273,45 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn readings_expire_from_request_and_do_not_create_repeated_gaps() {
+        let mut m = Monitor::default();
+        let reading = |age| {
+            Some(SensorSample {
+                age,
+                load: Some(0.),
+                temperatures: [Some(45.), None],
+            })
+        };
+        m.update_sensors(10., reading(3.));
+        assert_eq!(m.sensor_expiry, Some(11.));
+        assert_eq!(m.series[2].0.back(), Some(&Some(0.)));
+        m.update_sensors(11., reading(4.));
+        assert_eq!(m.temperatures, [None; 2]);
+        assert_eq!(m.series[2].0.back(), Some(&None));
+        m.update_sensors(12., None);
+        assert_eq!(m.series[2].0.len(), 2);
+    }
+    #[test]
+    fn low_power_keeps_readings_between_slower_ticks() {
+        let mut m = Monitor {
+            low_power: true,
+            ..Default::default()
+        };
+        assert_eq!(m.interval(), 3.);
+        m.update_sensors(
+            3.,
+            Some(SensorSample {
+                age: 3.,
+                load: Some(1.),
+                temperatures: [None, Some(43.)],
+            }),
+        );
+        m.update_sensors(9., None);
+        assert_eq!(m.temperatures[1], Some(43.));
+        m.update_sensors(12., None);
+        assert_eq!(m.temperatures[1], None);
+    }
     #[test]
     fn history_keeps_zero_and_gaps_and_stays_bounded() {
         let mut h = History::default();
