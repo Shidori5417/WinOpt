@@ -5,17 +5,23 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.3.0 önizlemesi
+## WinOpt UI · 1.4.0
 
-Bu dalda **Ayarlar ve sürüm → WinOpt UI önizlemesini aç** ile yeni çizim motorunu ayrı bir pencerede deneyebilirsiniz. Bellek ve sistem diski değerlerini yenilemek için **F5**, açık ve koyu tema arasında geçiş için **T** tuşuna basın.
+Bu dalı derledikten sonra **Genel bakış → WinOpt UI** ile yeni arayüzü açın. Aynı düğme **Ayarlar ve sürüm** ekranında da bulunur. Doğrudan açmak için `winopt.exe --ui` kullanabilirsiniz. Eski `--ui-preview` komutu da çalışır.
 
-**Boş kapasiteyi göster** anahtarı iki göstergenin de boş kapasiteyi göstermesini sağlar. **Ölçüm ayrıntıları** her iki değeri GiB cinsinden gösterir. Bu seçimler yalnızca önizleme penceresinde geçerlidir.
+| Ekran | İşlev |
+| --- | --- |
+| **F1** Genel bakış | Bellek ve sistem diskinde kullanılan veya boş kapasiteyi gösterir. |
+| **F2** Canlı izleme | CPU, RAM ve GPU yükünün son 60 ölçümünü ve erişilebilen sıcaklıkları gösterir. |
+| **F3** Ayar denetimi | Altı kategorideki ayarları okur. Sağ ve sol oklarla kategori değiştirebilirsiniz. |
+| **F4** Profiller | Kullanım amacınıza göre analiz yapar ve bir profil önerir. |
+| Tüm araçlar | Klasik arayüzün 34 ekranını ayrı pencerede açar. |
 
-**Tab** ve **Shift + Tab** ile odağı taşıyın. **Enter** veya **Boşluk** ile seçin. Küçük pencerelerde fare tekerleği, ok tuşları, **Home** ve **End** ile kaydırın. WinOpt UI, Windows animasyonları kapatıldığında geçişleri anında tamamlar.
+**Ayarları yönet** ve **Profili incele** sizi klasik arayüzde ilgili ekrana götürür. Bu geçiş ayarları otomatik uygulamaz. Değişiklikleri önizleyip onaylamanız gerekir. Normal başlatmada klasik arayüz açılır.
 
-[WinOpt UI](rust/winopt-ui) şekilleri üçgenlere dönüştürür ve Direct3D 11 ile çizer. Metinleri DirectWrite ve Direct2D işler. Win32 penceresi boşta sürekli kare üretmez. Önizleme sistem ayarlarını değiştirmez. Ana uygulamanın diğer ekranları egui kullanmaya devam eder.
+**T** temayı değiştirir. **F5** genel bakışı veya ayar denetimini yeniler. **Tab** ve **Shift + Tab** ile odağı taşıyın, **Enter** veya **Boşluk** ile seçin.
 
-Bu önizlemeyi denemek için aşağıdaki kaynak koddan derleme adımlarını izleyin. İndirme bağlantıları son kararlı sürüme gider.
+[WinOpt UI](rust/winopt-ui) çizim için Direct3D 11, metinler için DirectWrite ve Direct2D kullanır. Windows animasyonları kapalıyken de canlı veriler yenilenir. Aşağıdaki indirme bağlantıları son kararlı sürüme gider.
 
 ## Windows x64 için kararlı sürüm
 
@@ -44,12 +50,12 @@ cargo build --manifest-path rust/Cargo.toml --locked --bins
 
 Rust başlatıcısı **`rust\winopt.cmd`** dosyasıdır. Depo kökündeki `winopt.cmd` C# sürümünü açar.
 
-Önizlemeyi doğrudan çalıştırmak için şu komutlardan birini kullanın.
+WinOpt UI arayüzünü doğrudan çalıştırmak için şu komutlardan birini kullanın.
 
 ```powershell
-.\rust\target\debug\winopt.exe --ui-preview
+.\rust\target\debug\winopt.exe --ui
 # Yazılımsal çizim (WARP)
-.\rust\target\debug\winopt.exe --ui-preview --warp
+.\rust\target\debug\winopt.exe --ui --warp
 ```
 
 ## İlk deneme
