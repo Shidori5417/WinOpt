@@ -24,11 +24,12 @@ type Draw = dyn FnMut(&mut Canvas, Input);
 struct Frame {
     app: Box<Draw>,
     renderer: Option<Renderer>,
-    size: (u32, u32, u32),
+    size: Dimensions,
     warp: bool,
 }
 struct Host {
     frame: RefCell<Frame>,
+    sizing: Cell<bool>,
     input: Cell<Input>,
     pending: RefCell<VecDeque<Input>>,
     timer: Cell<Option<std::time::Instant>>,
@@ -36,6 +37,18 @@ struct Host {
 }
 
 const FRAME_TIMER: usize = 130;
+
+type Dimensions = (u32, u32, u32);
+
+fn surface_size(sizing: bool, active: Option<Dimensions>, client: Dimensions) -> Dimensions {
+    // During the modal resize loop DXGI can stretch the existing surface.
+    // The first paint and device recovery still need a valid client size.
+    if sizing {
+        active.unwrap_or(client)
+    } else {
+        client
+    }
+}
 
 fn reduced_motion() -> bool {
     let mut enabled = 1i32;
@@ -144,15 +157,17 @@ impl Host {
             size,
             warp,
         } = &mut *state;
-        let dimensions = (rect.right as u32, rect.bottom as u32, dpi);
+        let client = (rect.right as u32, rect.bottom as u32, dpi);
+        let sizing = self.sizing.get();
+        let dimensions = surface_size(sizing, renderer.as_ref().map(|_| *size), client);
         if *size != dimensions {
             *renderer = None;
-            *size = dimensions;
         }
         let input = self.input.get();
         let mut event = self.pending.borrow_mut().pop_front().unwrap_or(input);
         for retry in [false, true] {
             if renderer.is_none() {
+                *size = client;
                 *renderer = Some(Renderer::new(hwnd, size.0, size.1, dpi as f32, *warp)?);
             }
             let device = renderer.as_mut().unwrap();
@@ -160,7 +175,7 @@ impl Host {
             if result.is_ok() {
                 self.schedule(hwnd, device.canvas.delay(event.reduced_motion));
                 // Nested DXGI dispatch may have consumed a WM_PAINT while borrowed.
-                if !self.pending.borrow().is_empty() {
+                if !self.pending.borrow().is_empty() || (sizing && !self.sizing.get()) {
                     unsafe {
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
@@ -195,6 +210,16 @@ impl Host {
                     }
                 }
                 WM_ERASEBKGND => return Ok(LRESULT(1)),
+                WM_ENTERSIZEMOVE => self.sizing.set(true),
+                WM_EXITSIZEMOVE => {
+                    self.sizing.set(false);
+                    // Read the final client rectangle and DPI at paint time.
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                WM_SIZE if self.sizing.get() && wp.0 != SIZE_MINIMIZED as usize => {
+                    // Don't request a new frame for every drag step. Timers, OS
+                    // exposure paints and input still run their usual paths.
+                }
                 WM_GETMINMAXINFO => {
                     let (x, y) = size(760, 500, dpi)?;
                     (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x, y };
@@ -330,6 +355,7 @@ pub fn run(
     app: impl FnMut(&mut Canvas, Input) + 'static,
 ) -> Result<()> {
     let host = Host {
+        sizing: Cell::new(false),
         frame: RefCell::new(Frame {
             app: Box::new(app),
             renderer: None,
@@ -414,6 +440,37 @@ fn run_window(title: &str, host: &Host) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resize_drag_keeps_surface_until_exit_and_applies_final_dpi_once() {
+        let original = (1024, 680, 96);
+        let final_size = (1720, 990, 144);
+        let mut active = original;
+        let mut changes = 0;
+        for (sizing, client) in [
+            (true, (1040, 700, 96)),
+            (true, (1590, 1060, 144)),
+            (true, final_size),
+            (false, final_size),
+            (false, final_size),
+        ] {
+            let next = surface_size(sizing, Some(active), client);
+            changes += usize::from(next != active);
+            active = next;
+            if sizing {
+                assert_eq!(active, original);
+            }
+        }
+        assert_eq!(active, final_size);
+        assert_eq!(changes, 1);
+    }
+
+    #[test]
+    fn first_paint_and_noninteractive_resize_use_client_dimensions() {
+        let client = (920, 620, 120);
+        assert_eq!(surface_size(true, None, client), client);
+        assert_eq!(surface_size(false, Some((800, 500, 96)), client), client);
+    }
+
     #[test]
     fn captured_pointer_coordinates_are_signed_and_scaled() {
         assert_eq!(pointer(LPARAM((30 << 16) | 0xfff1), 144), [-10., 20.]);
