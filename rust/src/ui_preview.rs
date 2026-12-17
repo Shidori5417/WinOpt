@@ -54,13 +54,14 @@ fn rgb(n: u32) -> Color {
     let c = |s: u32| ((n >> s) & 255) as f32 / 255.;
     [c(16), c(8), c(0), 1.]
 }
-const NAV: [&str; 6] = [
+const NAV: [&str; 7] = [
     "Genel bakış",
     "Canlı izleme",
     "Ayar denetimi",
     "Profiller",
     "Tüm araçlar",
     "Sistem sağlığı",
+    "Donanım",
 ];
 
 #[derive(Default)]
@@ -68,6 +69,7 @@ struct Shell {
     page: usize,
     nav: [Control; NAV.len()],
     health: crate::native_health::Health,
+    hardware: crate::native_hardware::Hardware,
     monitor: crate::native_monitor::Monitor,
     catalog: crate::native_catalog::Catalog,
     profiles: crate::native_profiles::Profiles,
@@ -112,6 +114,7 @@ impl Shell {
             2 => self.catalog.ids(),
             3 => self.profiles.ids(),
             5 => self.health.ids(),
+            6 => self.hardware.ids(),
             _ => (200 + self.group * per..200 + count.min((self.group + 1) * per))
                 .chain([40, 41])
                 .collect(),
@@ -155,6 +158,9 @@ impl Shell {
             if self.page == 5 {
                 self.health = Default::default();
             }
+            if self.page == 6 {
+                self.hardware = Default::default();
+            }
             *ui.focus = Focus::default();
             self.page = target;
             self.failed = false;
@@ -187,6 +193,10 @@ impl Shell {
             2 => self.catalog.draw(ui, area).map(|page| launch(page, None)),
             5 => {
                 self.health.draw(ui, area);
+                None
+            }
+            6 => {
+                self.hardware.draw(ui, area);
                 None
             }
             3 => self
@@ -271,6 +281,7 @@ impl Shell {
                 2 => "←  →    Kategori değiştir       /       F5   Yenile",
                 3 => "Profil, klasik arayüzde ayrı bir pencerede açılır.",
                 5 => "←  →    Sayfa değiştir       /       F5   Yenile",
+                6 => "←  →    Bileşen değiştir       /       ↑  ↓    Ayrıntılarda gezin",
                 _ => "←  →    Sayfa değiştir",
             }
         };
