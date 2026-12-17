@@ -128,7 +128,7 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 fn combo(ui: &mut Ui, id: &str, list: &[&str], index: &mut usize) {
     ComboBox::from_id_salt(id)
-        .selected_text(list[*index])
+        .selected_text(*list.get(*index).unwrap_or(&""))
         .show_ui(ui, |ui| {
             for (i, s) in list.iter().enumerate() {
                 ui.selectable_value(index, i, *s);
@@ -217,7 +217,7 @@ impl State {
         }
         if matches!(i, 13 | 14) && t.contains('@') && !ids.is_empty() {
             let mut a = arguments(t, &ids[0])?;
-            let flag = a[1].clone();
+            let flag = a.get(1).cloned().ok_or("Eksik komut seçeneği.")?;
             a.pop();
             for name in &ids[1..] {
                 a.extend(arguments(&format!("{flag} @"), name)?);
@@ -389,42 +389,60 @@ impl State {
     }
     pub fn profile_toolbar(&mut self, ui: &mut Ui, imported: &BTreeSet<String>) {
         use crate::presets::PRESETS;
-        ui.horizontal_wrapped(|ui| {
-            ComboBox::from_id_salt("profiles")
-                .width(210.)
-                .selected_text(
-                    self.preset
-                        .checked_sub(1)
-                        .and_then(|i| PRESETS.get(i))
-                        .map_or("Özel seçim", |r| r.title),
-                )
-                .show_ui(ui, |ui| {
-                    for (j, r) in PRESETS.iter().enumerate() {
-                        if ui
-                            .selectable_label(self.preset == j + 1, r.title)
-                            .on_hover_text(r.description)
-                            .clicked()
-                        {
-                            self.load_preset(r.key);
-                        }
+        let p = Palette::get(!ui.visuals().dark_mode);
+        Frame::new()
+            .fill(p.panel)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .corner_radius(8_u8)
+            .inner_margin(Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(p.muted, "Hazır profil");
+                    ComboBox::from_id_salt("profiles")
+                        .width(210.)
+                        .selected_text(
+                            self.preset
+                                .checked_sub(1)
+                                .and_then(|i| PRESETS.get(i))
+                                .map_or("Özel seçim", |r| r.title),
+                        )
+                        .show_ui(ui, |ui| {
+                            for (j, r) in PRESETS.iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.preset == j + 1, r.title)
+                                    .on_hover_text(r.description)
+                                    .clicked()
+                                {
+                                    self.load_preset(r.key);
+                                }
+                            }
+                        });
+                    if ui
+                        .add_enabled_ui(!imported.is_empty(), |ui| {
+                            p.button(
+                                ui,
+                                &format!("Katalog seçimlerini getir ({})", imported.len()),
+                                false,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.selected.clone_from(imported);
+                        self.preset = 0;
+                        self.query.clear();
+                        self.chosen_only = true;
                     }
                 });
-            if ui
-                .add_enabled(
-                    !imported.is_empty(),
-                    Button::new(format!("Katalog seçimlerini getir ({})", imported.len())),
-                )
-                .clicked()
-            {
-                self.selected.clone_from(imported);
-                self.preset = 0;
-                self.query.clear();
-                self.chosen_only = true;
-            }
-        });
-        if let Some(p) = self.preset.checked_sub(1).and_then(|i| PRESETS.get(i)) {
-            ui.label(p.description);
-        }
+                if let Some(preset) = self.preset.checked_sub(1).and_then(|i| PRESETS.get(i)) {
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(RichText::new(preset.description).size(13.5).color(p.muted))
+                            .wrap(),
+                    );
+                }
+            });
     }
     pub fn load_preset(&mut self, key: &str) {
         if let Some((j, p)) = crate::presets::PRESETS
@@ -454,18 +472,18 @@ impl State {
             }
         }
         let mut review = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(bold(format!("{} seçili", self.selected.len()), 15.).color(p.accent));
+        let show_summary = |ui: &mut Ui, state: &mut Self| {
+            ui.label(bold(format!("{} seçili", state.selected.len()), 15.).color(p.accent));
             if warnings > 0 {
-                ui.colored_label(p.warn, format!("{warnings} dikkat"));
+                ui.colored_label(p.warn, format!("•  {warnings} dikkat"));
             }
             if admin > 0 {
-                ui.label(format!("{admin} yönetici izni"));
+                ui.colored_label(p.muted, format!("•  {admin} yönetici izni"));
             }
             if ui
                 .selectable_label(
-                    self.chosen_only,
-                    if self.chosen_only {
+                    state.chosen_only,
+                    if state.chosen_only {
                         "Tümünü göster"
                     } else {
                         "Seçilenleri göster"
@@ -473,23 +491,386 @@ impl State {
                 )
                 .clicked()
             {
-                self.chosen_only = !self.chosen_only;
-                self.query.clear();
-                self.pending_only = false;
-                self.scroll_to_game = true;
+                state.chosen_only = !state.chosen_only;
+                state.query.clear();
+                state.pending_only = false;
+                state.scroll_to_game = true;
             }
+        };
+        let show_action = |ui: &mut Ui, state: &Self, review: &mut bool| {
             if busy {
-                ui.label("İşlem sürüyor…");
-            } else if self.audit.is_none() {
-                ui.label("Önce durumu tarayın.");
+                ui.colored_label(p.muted, "İşlem sürüyor…");
+            } else if state.audit.is_none() {
+                ui.colored_label(p.muted, "Önce durumu tarayın.");
             } else {
-                review = p
+                *review = p
                     .button(ui, "Değişiklikleri incele", true)
                     .on_hover_text("Ctrl+Enter ile önizlemeyi aç")
                     .clicked();
             }
-        });
+        };
+        if ui.available_width() >= 520.0 {
+            ui.horizontal(|ui| {
+                show_summary(ui, self);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    show_action(ui, self, &mut review);
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                show_summary(ui, self);
+                show_action(ui, self, &mut review);
+            });
+        }
         review
+    }
+    fn toggle_item(&mut self, list: &[Value], item: &Value, id: &str, picked: bool) {
+        self.preset = 0;
+        if picked {
+            if let Some(group) = item["exclusiveGroup"].as_str().filter(|g| !g.is_empty()) {
+                for other in list.iter().filter(|other| other["exclusiveGroup"] == group) {
+                    self.selected.remove(field(other, "id"));
+                }
+            }
+            self.selected.insert(id.into());
+        } else {
+            self.selected.remove(id);
+        }
+    }
+    fn draw_catalog_row(
+        &mut self,
+        ui: &mut Ui,
+        p: Palette,
+        list: &[Value],
+        item: &Value,
+        i: usize,
+        draw_divider: bool,
+    ) {
+        let id = field(item, "id");
+        let title = field(item, "title");
+        let desc = field(item, "description");
+        let cat_label = field(item, "category");
+        let risk = field(item, "risk");
+        let warning = !matches!(risk, "safe" | "");
+        let breaks = item["breaks"].as_str().filter(|s| !s.is_empty());
+        let row = self.audit.as_ref().and_then(|rows| rows.get(id));
+        let enabled = i == 22 || row.is_some_and(|r| r.available());
+        let picked = self.selected.contains(id);
+        let row_error = row.and_then(|r| r.error.as_deref()).map(str::to_owned);
+        let dark = p.bg.r() < 128;
+
+        let row_w = ui.available_width().max(240.0);
+        let pad_x = 14.0_f32;
+        let pad_y = 11.0_f32;
+        let check_size = 18.0_f32;
+        let check_gap = 12.0_f32;
+        let content_offset_x = pad_x + check_size + check_gap;
+        let content_w = (row_w - content_offset_x - pad_x).max(120.0);
+
+        let title_ink = if enabled { p.fg } else { p.muted };
+        let desc_ink = if enabled {
+            p.muted
+        } else {
+            p.muted.gamma_multiply(0.85)
+        };
+        let warn_ink = if enabled {
+            p.warn
+        } else {
+            p.warn.gamma_multiply(0.75)
+        };
+
+        let painter = ui.painter();
+        let warn_badge = warning.then(|| {
+            let fill = p
+                .panel
+                .lerp_to_gamma(p.warn, if dark { 0.16 } else { 0.12 });
+            make_badge(
+                painter,
+                "Dikkat",
+                FontId::new(12.0, FontFamily::Name("bold".into())),
+                warn_ink,
+                fill,
+                p.warn.gamma_multiply(0.42),
+            )
+        });
+        let cat_badge = (!cat_label.is_empty()).then(|| {
+            make_badge(
+                painter,
+                cat_label,
+                FontId::proportional(12.0),
+                p.muted,
+                p.sub.lerp_to_gamma(p.panel, 0.3),
+                p.border.gamma_multiply(0.85),
+            )
+        });
+
+        let tag_gap = 6.0_f32;
+        let tags_w = match (&warn_badge, &cat_badge) {
+            (Some(w), Some(c)) => w.size.x + tag_gap + c.size.x,
+            (Some(w), None) => w.size.x,
+            (None, Some(c)) => c.size.x,
+            (None, None) => 0.0,
+        };
+        let tag_h = warn_badge
+            .as_ref()
+            .map_or(0.0_f32, |b| b.size.y)
+            .max(cat_badge.as_ref().map_or(0.0_f32, |b| b.size.y));
+        let inline_tags = tags_w > 0.0 && content_w - tags_w - 12.0 >= 220.0;
+        let title_w = if inline_tags {
+            content_w - tags_w - 12.0
+        } else {
+            content_w
+        };
+
+        let title_galley = wrap_text(
+            painter,
+            title,
+            FontId::new(14.5, FontFamily::Name("bold".into())),
+            title_ink,
+            20.0,
+            title_w,
+        );
+        let title_first_h = title_galley.rows.first().map_or(20.0, |r| r.height());
+        let header_h = if inline_tags {
+            title_galley.size().y.max(tag_h)
+        } else if tags_w > 0.0 {
+            title_galley.size().y + 5.0 + tag_h
+        } else {
+            title_galley.size().y
+        };
+
+        let status_info = row.map(|r| status_galley(painter, r, p, content_w - 12.0));
+        let desc_galley = (!desc.is_empty() && item["exclusiveGroup"] != "gaming.gpu").then(|| {
+            wrap_text(
+                painter,
+                desc,
+                FontId::proportional(13.5),
+                desc_ink,
+                19.0,
+                content_w,
+            )
+        });
+        let risk_note = breaks
+            .or_else(|| warning.then_some("Bu ayar bazı Windows işlevlerini sınırlayabilir."));
+        let note_galley = risk_note.map(|s| {
+            wrap_text(
+                painter,
+                s,
+                FontId::proportional(13.0),
+                warn_ink,
+                18.0,
+                content_w - 9.0,
+            )
+        });
+
+        let block_gap = 5.0_f32;
+        let mut body_h = header_h;
+        if let Some((_, sg)) = &status_info {
+            body_h += block_gap + sg.size().y;
+        }
+        if let Some(dg) = &desc_galley {
+            body_h += block_gap + dg.size().y;
+        }
+        if let Some(ng) = &note_galley {
+            body_h += block_gap + ng.size().y;
+        }
+        let row_height = (pad_y * 2.0 + body_h).max(44.0);
+
+        let (_, row_rect) = ui.allocate_space(vec2(row_w, row_height));
+        let row_id = Id::new(("catalog_row", i, id));
+        let response = ui
+            .add_enabled_ui(enabled, |ui| ui.interact(row_rect, row_id, Sense::click()))
+            .inner;
+        response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, picked, title));
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+
+        let toggle_allowed = enabled
+            && !ui.input(|inp| {
+                inp.modifiers.ctrl
+                    || inp.modifiers.alt
+                    || inp.modifiers.command
+                    || inp.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            Event::Key {
+                                key: Key::Space | Key::Enter,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if modifiers.ctrl || modifiers.alt || modifiers.command
+                        )
+                    })
+            });
+        if toggle_allowed && response.clicked() {
+            self.toggle_item(list, item, id, !picked);
+        }
+
+        if ui.is_rect_visible(row_rect) {
+            let ctx = ui.ctx().clone();
+            let anim_time = ui.style().animation_time;
+            let hover_t = row_anim(
+                &ctx,
+                row_id.with("h"),
+                anim_time,
+                enabled && response.hovered(),
+            );
+            let press_t = row_anim(
+                &ctx,
+                row_id.with("p"),
+                anim_time,
+                enabled && response.is_pointer_button_down_on(),
+            );
+            let focus_t = row_anim(
+                &ctx,
+                row_id.with("f"),
+                anim_time,
+                enabled && response.has_focus(),
+            );
+            let select_t = row_anim(&ctx, row_id.with("s"), anim_time, picked);
+
+            let selected_fill = p
+                .panel
+                .lerp_to_gamma(p.accent, if dark { 0.13 } else { 0.08 });
+            let selected_hover_fill = p
+                .panel
+                .lerp_to_gamma(p.accent, if dark { 0.18 } else { 0.12 });
+            let hover_fill = p.panel.lerp_to_gamma(p.sub, 0.85);
+            let mut row_fill = p
+                .panel
+                .lerp_to_gamma(hover_fill, hover_t * (1.0 - select_t))
+                .lerp_to_gamma(
+                    selected_fill.lerp_to_gamma(selected_hover_fill, hover_t),
+                    select_t,
+                );
+            if press_t > 0.01 {
+                row_fill = row_fill.lerp_to_gamma(p.sub, 0.35 * press_t);
+            }
+
+            let painter = ui.painter();
+            painter.rect_filled(row_rect, 0.0, row_fill);
+
+            if select_t > 0.01 {
+                let bar_h = (row_rect.height() - 14.0).max(16.0) * select_t;
+                let rail = Rect::from_center_size(
+                    pos2(row_rect.left() + 3.0, row_rect.center().y),
+                    vec2(3.0, bar_h),
+                );
+                painter.rect_filled(rail, 1.5, p.accent.gamma_multiply(select_t));
+            } else if hover_t > 0.01 && enabled {
+                let bar_h = (row_rect.height() - 20.0).max(12.0) * hover_t;
+                let rail = Rect::from_center_size(
+                    pos2(row_rect.left() + 2.5, row_rect.center().y),
+                    vec2(2.0, bar_h),
+                );
+                painter.rect_filled(rail, 1.0, p.accent.gamma_multiply(0.35 * hover_t));
+            }
+
+            if focus_t > 0.01 {
+                painter.rect_stroke(
+                    row_rect.shrink(1.5),
+                    5.0,
+                    Stroke::new(1.5_f32, p.accent.gamma_multiply(focus_t)),
+                    StrokeKind::Inside,
+                );
+            }
+
+            let content_left = row_rect.left() + content_offset_x;
+            let content_right = row_rect.right() - pad_x;
+            let mut cursor_y = row_rect.top() + pad_y;
+
+            let check_center = pos2(
+                row_rect.left() + pad_x + check_size * 0.5,
+                cursor_y + title_first_h * 0.5,
+            );
+            let box_rect = Rect::from_center_size(check_center, Vec2::splat(check_size));
+            paint_checkbox(
+                painter, box_rect, p, dark, enabled, select_t, hover_t, focus_t,
+            );
+
+            painter.galley(
+                pos2(content_left, cursor_y),
+                title_galley.clone(),
+                title_ink,
+            );
+
+            if inline_tags {
+                let tag_y = cursor_y + (title_first_h - tag_h) * 0.5;
+                let mut right_x = content_right;
+                if let Some(cb) = cat_badge {
+                    let rect = Rect::from_min_size(pos2(right_x - cb.size.x, tag_y), cb.size);
+                    paint_badge(painter, rect, cb);
+                    right_x = rect.left() - tag_gap;
+                }
+                if let Some(wb) = warn_badge {
+                    let rect = Rect::from_min_size(pos2(right_x - wb.size.x, tag_y), wb.size);
+                    paint_badge(painter, rect, wb);
+                }
+            } else if tags_w > 0.0 {
+                let tag_y = cursor_y + title_galley.size().y + 5.0;
+                let mut left_x = content_left;
+                if let Some(wb) = warn_badge {
+                    let rect = Rect::from_min_size(pos2(left_x, tag_y), wb.size);
+                    paint_badge(painter, rect, wb);
+                    left_x = rect.right() + tag_gap;
+                }
+                if let Some(cb) = cat_badge {
+                    let rect = Rect::from_min_size(pos2(left_x, tag_y), cb.size);
+                    paint_badge(painter, rect, cb);
+                }
+            }
+            cursor_y += header_h;
+
+            if let Some((dot_color, sg)) = status_info {
+                cursor_y += block_gap;
+                let first_h = sg.rows.first().map_or(17.5, |r| r.height());
+                painter.circle_filled(
+                    pos2(content_left + 3.0, cursor_y + first_h * 0.5),
+                    3.0,
+                    if enabled {
+                        dot_color
+                    } else {
+                        dot_color.gamma_multiply(0.85)
+                    },
+                );
+                painter.galley(pos2(content_left + 12.0, cursor_y), sg.clone(), p.muted);
+                cursor_y += sg.size().y;
+            }
+
+            if let Some(dg) = desc_galley {
+                cursor_y += block_gap;
+                painter.galley(pos2(content_left, cursor_y), dg.clone(), desc_ink);
+                cursor_y += dg.size().y;
+            }
+
+            if let Some(ng) = note_galley {
+                cursor_y += block_gap;
+                let bar = Rect::from_min_size(
+                    pos2(content_left, cursor_y + 2.0),
+                    vec2(2.5, (ng.size().y - 4.0).max(12.0)),
+                );
+                painter.rect_filled(bar, 1.25, warn_ink.gamma_multiply(0.85));
+                painter.galley(pos2(content_left + 9.0, cursor_y), ng, warn_ink);
+            }
+
+            if draw_divider {
+                painter.hline(
+                    (row_rect.left() + 12.0)..=(row_rect.right() - 12.0),
+                    row_rect.bottom(),
+                    Stroke::new(1.0_f32, p.border.gamma_multiply(0.75)),
+                );
+            }
+        }
+
+        let response = if let Some(error) = row_error {
+            response.on_hover_text(format!("{id}\nHata: {error}"))
+        } else {
+            response.on_hover_text(id)
+        };
+        if enabled {
+            response.on_hover_cursor(CursorIcon::PointingHand);
+        }
     }
     pub fn catalog(&mut self, ui: &mut Ui, p: Palette, cat: &Value, i: usize) {
         let Some(list) = cat["tweaks"].as_array() else {
@@ -497,14 +878,26 @@ impl State {
             return;
         };
         ui.horizontal_wrapped(|ui| {
+            let search_w = (ui.available_width() * 0.28).clamp(170.0, 235.0);
             ui.add(
                 TextEdit::singleline(&mut self.query)
                     .hint_text("Katalogda ara")
                     .margin(8)
-                    .desired_width(180.),
+                    .desired_width(search_w),
             );
+            if !self.query.is_empty()
+                && ui
+                    .small_button("×")
+                    .on_hover_text("Aramayı temizle")
+                    .clicked()
+            {
+                self.query.clear();
+            }
             if i == 22 {
-                ui.checkbox(&mut self.chosen_only, "Yalnızca seçilenler");
+                ui.add_enabled(
+                    !self.selected.is_empty(),
+                    Checkbox::new(&mut self.chosen_only, "Yalnızca seçilenler"),
+                );
             } else {
                 ui.add_enabled_ui(self.audit.is_some(), |ui| {
                     ui.checkbox(&mut self.pending_only, "Eksikler");
@@ -516,7 +909,13 @@ impl State {
                     }
                 });
             }
-            if p.button(ui, "Seçimi temizle", false).clicked() {
+            if ui
+                .add_enabled_ui(!self.selected.is_empty(), |ui| {
+                    p.button(ui, "Seçimi temizle", false)
+                })
+                .inner
+                .clicked()
+            {
                 self.selected.clear();
                 self.preset = 0;
                 self.chosen_only = false;
@@ -543,6 +942,30 @@ impl State {
                     .on_hover_text(path);
             });
         }
+        let search = fold(&self.query);
+        let visible: Vec<&Value> = list
+            .iter()
+            .filter(|item| {
+                let id = field(item, "id");
+                let row = self.audit.as_ref().and_then(|rows| rows.get(id));
+                if self.pending_only && row.is_some_and(|r| !r.pending()) {
+                    return false;
+                }
+                if self.chosen_only && !self.selected.contains(id) {
+                    return false;
+                }
+                if !search.is_empty() {
+                    let title = field(item, "title");
+                    let desc = field(item, "description");
+                    let cat_name = field(item, "category");
+                    if !fold(&format!("{id} {title} {desc} {cat_name}")).contains(&search) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        let filtered = !search.is_empty() || self.pending_only || self.chosen_only;
         if let Some(rows) = &self.audit {
             let complete = rows
                 .values()
@@ -550,7 +973,7 @@ impl State {
                 .count();
             let pending = rows.values().filter(|r| r.pending()).count();
             let failed = rows.values().filter(|r| r.error.is_some()).count();
-            let unsupported = rows.len() - complete - pending - failed;
+            let unsupported = rows.len().saturating_sub(complete + pending + failed);
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(p.green, format!("{complete} uygulanmış"));
                 ui.colored_label(p.accent, format!("•  {pending} eksik veya kısmi"));
@@ -560,119 +983,59 @@ impl State {
                 if failed > 0 {
                     ui.colored_label(p.warn, format!("•  {failed} okunamadı"));
                 }
+                if filtered {
+                    ui.colored_label(
+                        p.muted,
+                        format!("•  {} / {} gösteriliyor", visible.len(), list.len()),
+                    );
+                }
             });
         } else if let Some(e) = &self.audit_error {
             ui.colored_label(p.warn, format!("Durum okunamadı. {e}"));
         } else if i != 22 {
-            ui.label("Ayarların durumu denetleniyor…");
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.colored_label(p.muted, "Ayarların durumu denetleniyor…");
+            });
+        } else if filtered {
+            ui.colored_label(
+                p.muted,
+                format!("{} / {} ayar gösteriliyor", visible.len(), list.len()),
+            );
         }
-        let search = fold(&self.query);
-        let mut found = false;
-        let mut scroll = ScrollArea::vertical().id_salt(("items", i));
-        if std::mem::take(&mut self.scroll_to_game) {
-            scroll = scroll.vertical_scroll_offset(0.);
-        }
-        scroll
-            .max_height((ui.available_height() - 8.).max(230.))
+        ui.add_space(4.0);
+        let list_max_h = (ui.available_height() - 8.0).max(230.0);
+        Frame::new()
+            .fill(p.panel)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .corner_radius(8_u8)
+            .inner_margin(Margin::same(1))
             .show(ui, |ui| {
-                for item in list {
-                    let id = field(item, "id");
-                    let row = self.audit.as_ref().and_then(|rows| rows.get(id));
-                    if self.pending_only && row.is_some_and(|r| !r.pending()) {
-                        continue;
-                    }
-                    if self.chosen_only && !self.selected.contains(id) {
-                        continue;
-                    }
-                    let title = field(item, "title");
-                    let desc = field(item, "description");
-                    let cat = field(item, "category");
-                    if !search.is_empty()
-                        && !fold(&format!("{id} {title} {desc} {cat}")).contains(&search)
-                    {
-                        continue;
-                    }
-                    found = true;
-                    let mut picked = self.selected.contains(id);
-                    let risk = field(item, "risk");
-                    let warning = !matches!(risk, "safe" | "");
-                    p.card()
-                        .inner_margin(12)
-                        .stroke(Stroke::new(1_f32, if picked { p.accent } else { p.border }))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(
-                                        i == 22 || row.is_some_and(|r| r.available()),
-                                        Checkbox::new(&mut picked, bold(title, 15.)),
-                                    )
-                                    .on_hover_text(id)
-                                    .changed()
-                                {
-                                    self.preset = 0;
-                                    if picked {
-                                        if let Some(group) = item["exclusiveGroup"].as_str() {
-                                            for other in list
-                                                .iter()
-                                                .filter(|other| other["exclusiveGroup"] == group)
-                                            {
-                                                self.selected.remove(field(other, "id"));
-                                            }
-                                        }
-                                        self.selected.insert(id.into());
-                                    } else {
-                                        self.selected.remove(id);
-                                    }
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(RichText::new(cat).color(p.muted).size(13.));
-                                    if warning {
-                                        ui.colored_label(p.warn, "Dikkat");
-                                    }
+                ui.set_width(ui.available_width());
+                let mut scroll = ScrollArea::vertical()
+                    .id_salt(("items", i))
+                    .auto_shrink([false, false])
+                    .max_height(list_max_h);
+                if std::mem::take(&mut self.scroll_to_game) {
+                    scroll = scroll.vertical_scroll_offset(0.);
+                }
+                scroll.show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if visible.is_empty() {
+                        Frame::new()
+                            .inner_margin(Margin::symmetric(16, 24))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.vertical_centered(|ui| {
+                                    ui.colored_label(p.muted, "Filtreye uyan sonuç bulunamadı.");
                                 });
                             });
-                            ui.indent(id, |ui| {
-                                if let Some(r) = row {
-                                    ui.horizontal_wrapped(|ui| {
-                                        if let Some(error) = &r.error {
-                                            ui.colored_label(p.warn, "Okunamadı")
-                                                .on_hover_text(error);
-                                        } else if !r.available() {
-                                            ui.colored_label(p.muted, "Desteklenmiyor");
-                                        } else if !r.pending() {
-                                            ui.colored_label(p.green, "Uygulanmış");
-                                        } else if r.applied == 0 {
-                                            ui.colored_label(p.accent, "Uygulanmamış");
-                                        } else {
-                                            ui.colored_label(
-                                                p.warn,
-                                                format!("Kısmi  •  {}/{} adım", r.applied, r.total),
-                                            );
-                                        }
-                                        if r.admin {
-                                            ui.colored_label(p.muted, "•  Yönetici izni gerekir");
-                                        }
-                                    });
-                                }
-                                if warning && field(item, "breaks").is_empty() {
-                                    ui.colored_label(
-                                        p.warn,
-                                        "Bu ayar bazı Windows işlevlerini sınırlayabilir.",
-                                    );
-                                }
-                                if !desc.is_empty() && item["exclusiveGroup"] != "gaming.gpu" {
-                                    ui.label(RichText::new(desc).size(14.).color(p.muted));
-                                }
-                                if let Some(s) = item["breaks"].as_str().filter(|s| !s.is_empty()) {
-                                    ui.colored_label(p.warn, s);
-                                }
-                            });
-                        });
-                }
-                if !found {
-                    ui.label("Filtreye uyan sonuç bulunamadı.");
-                }
+                    } else {
+                        for (idx, item) in visible.iter().enumerate() {
+                            self.draw_catalog_row(ui, p, list, item, i, idx + 1 < visible.len());
+                        }
+                    }
+                });
             });
     }
     pub fn output(&mut self, ui: &mut Ui, p: Palette, i: usize) {
@@ -793,6 +1156,191 @@ impl State {
         });
     }
 }
+struct TagBadge {
+    galley: std::sync::Arc<Galley>,
+    size: Vec2,
+    fill: Color32,
+    stroke: Color32,
+    ink: Color32,
+}
+
+/// Lays out text wrapped cleanly at `max_width` with explicit line height.
+fn wrap_text(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    line_height: f32,
+    max_width: f32,
+) -> std::sync::Arc<Galley> {
+    let mut job = text::LayoutJob {
+        wrap: text::TextWrapping::wrap_at_width(max_width.max(40.0)),
+        ..Default::default()
+    };
+    job.append(
+        text,
+        0.0,
+        TextFormat {
+            font_id: font,
+            color,
+            line_height: Some(line_height),
+            ..Default::default()
+        },
+    );
+    painter.layout_job(job)
+}
+
+/// Samples a smooth interaction animation weight, snapping immediately when motion is disabled.
+fn row_anim(ctx: &Context, id: Id, anim_time: f32, target: bool) -> f32 {
+    if anim_time <= 0.0 {
+        return if target { 1.0 } else { 0.0 };
+    }
+    ctx.animate_bool_with_time_and_easing(id, target, 0.12, emath::easing::cubic_out)
+}
+
+/// Creates a compact metadata or warning pill badge.
+fn make_badge(
+    painter: &Painter,
+    text: &str,
+    font: FontId,
+    ink: Color32,
+    fill: Color32,
+    stroke: Color32,
+) -> TagBadge {
+    let galley = painter.layout_no_wrap(text.to_owned(), font, ink);
+    let pad = vec2(7.0, 2.5);
+    let size = galley.size() + pad * 2.0;
+    TagBadge {
+        galley,
+        size,
+        fill,
+        stroke,
+        ink,
+    }
+}
+
+/// Paints a pill badge inside `rect`.
+fn paint_badge(painter: &Painter, rect: Rect, badge: TagBadge) {
+    painter.rect_filled(rect, 4.0, badge.fill);
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0_f32, badge.stroke),
+        StrokeKind::Inside,
+    );
+    let pos = Align2::CENTER_CENTER
+        .anchor_size(rect.center(), badge.galley.size())
+        .min;
+    painter.galley(pos, badge.galley, badge.ink);
+}
+
+/// Paints a custom cobalt-accented checkbox indicator aligned with dark and light palettes.
+#[expect(clippy::too_many_arguments)]
+fn paint_checkbox(
+    painter: &Painter,
+    rect: Rect,
+    p: Palette,
+    dark: bool,
+    enabled: bool,
+    select_t: f32,
+    hover_t: f32,
+    focus_t: f32,
+) {
+    let idle_fill = if enabled { p.bg } else { p.panel };
+    let hover_fill = idle_fill.lerp_to_gamma(p.sub, 0.55);
+    let unchecked_fill = idle_fill.lerp_to_gamma(hover_fill, hover_t);
+    let fill = if enabled {
+        unchecked_fill.lerp_to_gamma(p.accent, select_t)
+    } else {
+        idle_fill
+    };
+    let base_border = if enabled {
+        p.border.lerp_to_gamma(p.muted, 0.55)
+    } else {
+        p.border.gamma_multiply(0.75)
+    };
+    let active_t = hover_t.max(focus_t).max(select_t);
+    let border = if enabled {
+        base_border.lerp_to_gamma(p.accent, active_t)
+    } else {
+        base_border
+    };
+
+    painter.rect_filled(rect, 4.5, fill);
+    painter.rect_stroke(rect, 4.5, Stroke::new(1.5_f32, border), StrokeKind::Inside);
+
+    if select_t > 0.05 {
+        let check_ink = if dark { p.bg } else { Color32::WHITE };
+        let ink = if enabled {
+            check_ink.gamma_multiply(select_t)
+        } else {
+            p.muted.gamma_multiply(0.65 * select_t)
+        };
+        let s = rect.width();
+        let p0 = pos2(rect.left() + s * 0.24, rect.top() + s * 0.52);
+        let p1 = pos2(rect.left() + s * 0.43, rect.top() + s * 0.72);
+        let p2 = pos2(rect.left() + s * 0.77, rect.top() + s * 0.30);
+        let stroke = Stroke::new(2.0_f32, ink);
+        let seg1_t = (select_t * 2.0).clamp(0.0, 1.0);
+        let seg2_t = (select_t * 2.0 - 1.0).clamp(0.0, 1.0);
+        let mid = p0.lerp(p1, seg1_t);
+        painter.line_segment([p0, mid], stroke);
+        if seg2_t > 0.0 {
+            painter.line_segment([p1, p1.lerp(p2, seg2_t)], stroke);
+        }
+    }
+}
+
+/// Builds the wrapped audit status and admin permission galley for a setting row.
+fn status_galley(
+    painter: &Painter,
+    row: &crate::tweak_report::Row,
+    p: Palette,
+    max_width: f32,
+) -> (Color32, std::sync::Arc<Galley>) {
+    let (color, label) = if row.error.is_some() {
+        (p.warn, "Okunamadı".to_string())
+    } else if !row.available() {
+        (p.muted, "Desteklenmiyor".to_string())
+    } else if !row.pending() {
+        (p.green, "Uygulanmış".to_string())
+    } else if row.applied == 0 {
+        (p.accent, "Uygulanmamış".to_string())
+    } else {
+        (
+            p.warn,
+            format!("Kısmi  •  {}/{} adım", row.applied, row.total),
+        )
+    };
+    let mut job = text::LayoutJob {
+        wrap: text::TextWrapping::wrap_at_width(max_width.max(40.0)),
+        ..Default::default()
+    };
+    job.append(
+        &label,
+        0.0,
+        TextFormat {
+            font_id: FontId::new(12.5, FontFamily::Name("bold".into())),
+            color,
+            line_height: Some(17.5),
+            ..Default::default()
+        },
+    );
+    if row.admin {
+        job.append(
+            "  •  Yönetici izni gerekir",
+            0.0,
+            TextFormat {
+                font_id: FontId::proportional(12.5),
+                color: p.muted,
+                line_height: Some(17.5),
+                ..Default::default()
+            },
+        );
+    }
+    (color, painter.layout_job(job))
+}
+
 fn choice<'a>(i: usize, line: &'a str, cmd: &str) -> Option<&'a str> {
     let line = line.trim();
     let first = line.split('•').next()?.trim();
@@ -1000,5 +1548,290 @@ mod tests {
         );
         s.selected.insert("--yes".into());
         assert!(s.command(13, "startup --disable @ --yes").is_err());
+    }
+
+    fn test_context() -> Context {
+        let ctx = Context::default();
+        fonts(&ctx);
+        ctx
+    }
+
+    fn run_catalog_frame(
+        ctx: &Context,
+        state: &mut State,
+        cat: &Value,
+        page: usize,
+        light: bool,
+        size: [f32; 2],
+        events: Vec<Event>,
+    ) {
+        let p = Palette::get(light);
+        let next_t = ctx.input(|i| i.time + 0.5);
+        let raw = RawInput {
+            time: Some(next_t),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::from(size))),
+            focused: true,
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            p.apply(ctx, light);
+            ctx.style_mut(|s| s.animation_time = 0.0);
+            if (2..=7).contains(&page) && !state.selected.is_empty() {
+                TopBottomPanel::bottom("sel_test").show(ctx, |ui| {
+                    let _ = state.selection_bar(ui, p, cat, false);
+                });
+            }
+            CentralPanel::default().show(ctx, |ui| {
+                if page == 22 {
+                    state.profile_toolbar(ui, &BTreeSet::new());
+                }
+                state.catalog(ui, p, cat, page);
+            });
+        });
+    }
+
+    fn key_event(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn catalog_keyboard_checkbox_and_selection_safety() {
+        let ctx = test_context();
+        let cat = serde_json::json!({
+            "id": "gizlilik",
+            "tweaks": [
+                {
+                    "id": "safe.one",
+                    "category": "Telemetri",
+                    "title": "Güvenli ayar",
+                    "description": "Açıklama satırı",
+                    "risk": "safe"
+                },
+                {
+                    "id": "excl.a",
+                    "category": "Plan",
+                    "title": "Özel grup A",
+                    "exclusiveGroup": "g1",
+                    "risk": "safe"
+                },
+                {
+                    "id": "excl.b",
+                    "category": "Plan",
+                    "title": "Özel grup B",
+                    "exclusiveGroup": "g1",
+                    "risk": "safe"
+                },
+                {
+                    "id": "unsupported.item",
+                    "category": "Telemetri",
+                    "title": "Desteklenmeyen ayar",
+                    "risk": "safe"
+                },
+                {
+                    "id": "error.item",
+                    "category": "Telemetri",
+                    "title": "Hatalı ayar",
+                    "risk": "moderate",
+                    "breaks": "Kısıtlama uyarısı"
+                }
+            ]
+        });
+        let mut state = State::new(2);
+        // Before audit completes, rows are disabled and Space cannot select anything.
+        run_catalog_frame(&ctx, &mut state, &cat, 2, false, [960.0, 610.0], vec![]);
+        let row_id = Id::new(("catalog_row", 2usize, "safe.one"));
+        ctx.memory_mut(|m| m.request_focus(row_id));
+        run_catalog_frame(
+            &ctx,
+            &mut state,
+            &cat,
+            2,
+            false,
+            [960.0, 610.0],
+            vec![key_event(Key::Space, Modifiers::NONE)],
+        );
+        assert!(state.selected.is_empty());
+
+        let audit = serde_json::json!({
+            "safe.one": {"total": 1, "applied": 0, "admin": true, "error": null},
+            "excl.a": {"total": 1, "applied": 0, "admin": false, "error": null},
+            "excl.b": {"total": 1, "applied": 0, "admin": false, "error": null},
+            "unsupported.item": {"total": 0, "applied": 0, "admin": false, "error": null},
+            "error.item": {"total": 1, "applied": 0, "admin": false, "error": "izin yok"}
+        });
+        state.receive_audit(&cat, Ok(audit.to_string()));
+
+        // Focus available row and toggle on with Space, then toggle off with Enter.
+        run_catalog_frame(&ctx, &mut state, &cat, 2, false, [960.0, 610.0], vec![]);
+        ctx.memory_mut(|m| m.request_focus(row_id));
+        run_catalog_frame(
+            &ctx,
+            &mut state,
+            &cat,
+            2,
+            false,
+            [960.0, 610.0],
+            vec![key_event(Key::Space, Modifiers::NONE)],
+        );
+        assert_eq!(state.selected, BTreeSet::from(["safe.one".to_string()]));
+
+        // Ctrl+Enter must never toggle the focused checkbox.
+        run_catalog_frame(
+            &ctx,
+            &mut state,
+            &cat,
+            2,
+            false,
+            [960.0, 610.0],
+            vec![key_event(Key::Enter, Modifiers::CTRL)],
+        );
+        assert_eq!(state.selected, BTreeSet::from(["safe.one".to_string()]));
+
+        // Plain Enter toggles off.
+        run_catalog_frame(
+            &ctx,
+            &mut state,
+            &cat,
+            2,
+            false,
+            [960.0, 610.0],
+            vec![key_event(Key::Enter, Modifiers::NONE)],
+        );
+        assert!(state.selected.is_empty());
+
+        // Exclusive group selection replaces prior member in the same group.
+        for id in ["excl.a", "excl.b"] {
+            ctx.memory_mut(|m| m.request_focus(Id::new(("catalog_row", 2usize, id))));
+            run_catalog_frame(
+                &ctx,
+                &mut state,
+                &cat,
+                2,
+                false,
+                [960.0, 610.0],
+                vec![key_event(Key::Space, Modifiers::NONE)],
+            );
+        }
+        assert_eq!(state.selected, BTreeSet::from(["excl.b".to_string()]));
+        state.selected.clear();
+
+        // Unsupported and errored rows remain unfocusable / untoggleable.
+        for blocked in ["unsupported.item", "error.item"] {
+            let blocked_id = Id::new(("catalog_row", 2usize, blocked));
+            ctx.memory_mut(|m| m.request_focus(blocked_id));
+            run_catalog_frame(
+                &ctx,
+                &mut state,
+                &cat,
+                2,
+                false,
+                [960.0, 610.0],
+                vec![key_event(Key::Space, Modifiers::NONE)],
+            );
+            assert!(state.selected.is_empty());
+        }
+    }
+
+    #[test]
+    fn catalog_and_profiles_render_across_viewports_and_themes() {
+        let cat = catalog(2).unwrap();
+        let audit_rows: serde_json::Map<String, Value> = cat["tweaks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                let id = field(item, "id").to_string();
+                let row = serde_json::json!({
+                    "total": 2,
+                    "applied": if idx % 3 == 0 { 2 } else { 0 },
+                    "admin": idx % 2 == 0,
+                    "error": null
+                });
+                (id, row)
+            })
+            .collect();
+
+        for size in [[960.0, 610.0], [1180.0, 800.0]] {
+            for light in [true, false] {
+                let ctx = test_context();
+                let mut state = State::new(2);
+                state.receive_audit(&cat, Ok(Value::Object(audit_rows.clone()).to_string()));
+                state.choose_defaults(cat["tweaks"].as_array().unwrap());
+                for _ in 0..3 {
+                    run_catalog_frame(&ctx, &mut state, &cat, 2, light, size, vec![]);
+                }
+                assert!(!ctx.has_requested_repaint());
+
+                let mut profiles = State::new(22);
+                profiles.load_preset("oyun");
+                let profile_ctx = test_context();
+                for _ in 0..3 {
+                    run_catalog_frame(&profile_ctx, &mut profiles, &cat, 22, light, size, vec![]);
+                }
+                assert!(!profile_ctx.has_requested_repaint());
+            }
+        }
+    }
+
+    #[test]
+    fn row_surface_contrast_meets_accessibility_threshold() {
+        fn luminance(c: Color32) -> f64 {
+            let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| {
+                let x = f64::from(v) / 255.0;
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        }
+        fn contrast(a: Color32, b: Color32) -> f64 {
+            let la = luminance(a);
+            let lb = luminance(b);
+            la.max(lb) / la.min(lb)
+        }
+
+        for light in [true, false] {
+            let p = Palette::get(light);
+            let selected_bg = p
+                .panel
+                .lerp_to_gamma(p.accent, if light { 0.08 } else { 0.13 });
+            let selected_hover_bg = p
+                .panel
+                .lerp_to_gamma(p.accent, if light { 0.12 } else { 0.18 });
+            let warn_pill_bg = p
+                .panel
+                .lerp_to_gamma(p.warn, if light { 0.12 } else { 0.16 });
+            for bg in [p.panel, selected_bg, selected_hover_bg] {
+                for ink in [p.fg, p.muted, p.accent, p.green, p.warn] {
+                    assert!(
+                        contrast(bg, ink) >= 4.5,
+                        "light={light} bg={bg:?} ink={ink:?}"
+                    );
+                }
+            }
+            assert!(contrast(warn_pill_bg, p.warn) >= 4.5);
+            let check_ink = if light { Color32::WHITE } else { p.bg };
+            assert!(contrast(p.accent, check_ink) >= 4.5);
+        }
+    }
+    #[test]
+    fn out_of_range_combo_index_does_not_panic() {
+        let ctx = Context::default();
+        let mut idx = 99;
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                combo(ui, "test-combo", &["A", "B"], &mut idx);
+            });
+        });
     }
 }
