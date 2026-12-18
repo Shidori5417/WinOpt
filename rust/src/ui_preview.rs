@@ -78,6 +78,7 @@ struct Shell {
     next: Control,
     group: usize,
     capacity: usize,
+    tool_wheel: f32,
     failed: bool,
 }
 fn launch(page: usize, key: Option<&str>) -> std::io::Result<()> {
@@ -164,6 +165,7 @@ impl Shell {
                 self.hardware = Default::default();
             }
             *ui.focus = Focus::default();
+            self.tool_wheel = 0.;
             self.page = target;
             self.failed = false;
             ui.input.key = None;
@@ -236,6 +238,19 @@ impl Shell {
                     self.group = 0;
                 } else if ui.input.key == Some(35) {
                     self.group = groups - 1;
+                } else if let Some(key @ (49..=57 | 97..=105)) = ui.input.key {
+                    let page = (key % 16 - 1) as usize;
+                    if page < groups {
+                        self.group = page;
+                    }
+                } else if ui.input.wheel != 0. && contains(ui.input.pointer, [left, 0., right, h]) {
+                    self.tool_wheel += ui.input.wheel;
+                    let steps = self.tool_wheel.trunc() as isize;
+                    self.tool_wheel -= steps as f32;
+                    self.group = self.group.saturating_add_signed(-steps).min(groups - 1);
+                }
+                if ui.input.wheel == 0. && self.group != old_group {
+                    self.tool_wheel = 0.;
                 }
                 if self.group != old_group && ui.focus.current().is_some_and(|id| id >= 200) {
                     *ui.focus = Focus::default();
@@ -284,7 +299,7 @@ impl Shell {
                 3 => "Profil, klasik arayüzde ayrı bir pencerede açılır.",
                 5 => "←  →    Sayfa değiştir       /       F5   Yenile",
                 6 => "←  →    Bileşen değiştir       /       ↑  ↓    Ayrıntılarda gezin",
-                _ => "←  →    Sayfa değiştir",
+                _ => "1–9   Sayfa seç     /     ←  → veya tekerlek   Sayfa değiştir",
             }
         };
         ui.canvas
@@ -601,6 +616,41 @@ mod tests {
             assert_ne!(key, 116);
             assert!(NAV[..index].iter().all(|entry| entry.1 != key));
             assert!(86. + index as f32 * 43. + 36. < 500. - 98.);
+        }
+    }
+    #[test]
+    fn tool_pages_accept_digits_and_accumulate_wheel_without_wrapping() {
+        let mut view = View::default();
+        let mut snapshot = Snapshot {
+            ram: None,
+            disk: None,
+            time: String::new(),
+        };
+        for (key, wheel, x, expected) in [
+            (117, 0., 300., 0),
+            (51, 0., 300., 2),
+            (57, 0., 300., 2),
+            (0, -1., 300., 2),
+            (97, 0., 300., 0),
+            (0, 1., 300., 0),
+            (0, -1., 50., 0),
+            (0, -0.5, 300., 0),
+            (0, -0.5, 300., 1),
+            (0, 1., 300., 0),
+        ] {
+            let mut c = Canvas::new(1100., 550., false);
+            view.draw(
+                &mut c,
+                Input {
+                    key: Some(key),
+                    wheel,
+                    pointer: Some([x, 180.]),
+                    ..Default::default()
+                },
+                &mut snapshot,
+                0.,
+            );
+            assert_eq!(view.shell.group, expected);
         }
     }
     #[test]
