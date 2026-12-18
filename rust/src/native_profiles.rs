@@ -42,6 +42,12 @@ fn validate(raw: &str, purpose: &str) -> Result<Advice, &'static str> {
                 ]
                 .into_iter()
                 .all(|count| count <= p.ids.len())
+                && report.pending.len()
+                    + report.active
+                    + report.unsupported
+                    + report.failed
+                    + report.skipped
+                    == p.ids.len()
                 && report.pending.iter().enumerate().all(|(i, entry)| {
                     p.ids.contains(&entry.id.as_str())
                         && !report.pending[..i].iter().any(|prior| prior.id == entry.id)
@@ -51,6 +57,33 @@ fn validate(raw: &str, purpose: &str) -> Result<Advice, &'static str> {
     report.title = preset.title.into();
     report.description = preset.description.into();
     Ok(report)
+}
+
+// The counters partition the validated preset. Never claim success on partial reads.
+fn guidance(report: &Advice, compact: bool) -> &'static str {
+    if report.failed > 0 {
+        if report.pending.is_empty() && report.active + report.skipped + report.unsupported == 0 {
+            "Ayarlar okunamadı. Tekrar deneyin."
+        } else {
+            "Analiz eksik. Tekrar deneyin."
+        }
+    } else if report.skipped > 0 {
+        if compact {
+            "Risk veya izin nedeniyle atlandı."
+        } else {
+            "Bazı ayarlar risk düzeyi veya kullanıcı izni nedeniyle atlandı."
+        }
+    } else if report.unsupported > 0 {
+        if compact {
+            "Uyumsuz ayarlar kapsam dışı."
+        } else {
+            "Bu sistemin desteklemediği ayarlar önerilere dahil edilmedi."
+        }
+    } else if !report.pending.is_empty() {
+        "Önerileri incelemek için İleri’ye basın."
+    } else {
+        "Profildeki tüm ayarlar zaten etkin."
+    }
 }
 
 // DirectWrite clips unwrapped text. Reserve a full em for wide glyphs and
@@ -219,7 +252,11 @@ impl Profiles {
                 let end = r - 16.;
                 ui.canvas.label(
                     [x, t + 189., end, t + 219.],
-                    format!("Önerilen profil   /   {}", report.title),
+                    if report.failed > 0 {
+                        format!("Eksik analiz   /   {}", report.title)
+                    } else {
+                        format!("Önerilen profil   /   {}", report.title)
+                    },
                     18.,
                     true,
                     s.accent,
@@ -297,19 +334,15 @@ impl Profiles {
                             report.failed, report.skipped
                         ),
                         14.,
-                        false,
-                        s.muted,
+                        report.failed > 0,
+                        if report.failed > 0 { s.text } else { s.muted },
                     );
                     ui.canvas.label(
                         [x, t + 301., end, t + 326.],
-                        if count == 0 {
-                            "Uygulanabilir öneri bulunamadı."
-                        } else {
-                            "Önerileri görmek için İleri düğmesini kullanın."
-                        },
+                        guidance(report, end - x < 500.),
                         14.,
-                        false,
-                        s.muted,
+                        report.failed > 0,
+                        if report.failed > 0 { s.accent } else { s.muted },
                     );
                 }
                 return ui
@@ -348,12 +381,20 @@ mod tests {
         let mut a = Advice {
             purpose: "oyun".into(),
             key: "oyun".into(),
+            active: 3,
             ..Default::default()
         };
         let encode = |a: &Advice| serde_json::to_string(a).unwrap();
         assert!(validate(&encode(&a), "auto").is_err());
         assert!(validate("{}", "oyun").is_err());
         assert_eq!(validate(&encode(&a), "oyun").unwrap().title, "Oyun");
+        a.active = 2;
+        assert!(validate(&encode(&a), "oyun").is_err());
+        a.failed = 2;
+        assert!(validate(&encode(&a), "oyun").is_err());
+        a.failed = usize::MAX;
+        assert!(validate(&encode(&a), "oyun").is_err());
+        a.failed = 0;
         a.key = "unknown".into();
         assert!(validate(&encode(&a), "oyun").is_err());
         a.key = "oyun".into();
@@ -369,6 +410,30 @@ mod tests {
     }
 
     #[test]
+    fn partial_results_take_priority_over_success_and_fit_compact_layout() {
+        let mut report = Advice {
+            active: 3,
+            ..Default::default()
+        };
+        assert!(guidance(&report, true).contains("zaten etkin"));
+        report.active = 2;
+        report.unsupported = 1;
+        assert!(guidance(&report, false).contains("desteklemediği"));
+        report.active = 1;
+        report.skipped = 1;
+        assert!(guidance(&report, false).contains("risk"));
+        report.active = 0;
+        report.failed = 1;
+        assert!(guidance(&report, true).contains("eksik"));
+        report.failed = 3;
+        report.skipped = 0;
+        report.unsupported = 0;
+        let text = guidance(&report, true);
+        assert!(text.contains("okunamadı"));
+        assert_eq!(excerpt(text, 486., 14.), text);
+    }
+
+    #[test]
     fn compact_review_paging_is_read_only_and_resets_on_selection() {
         use winopt_ui::{
             Canvas, Input,
@@ -378,6 +443,7 @@ mod tests {
         let mut result = Advice {
             key: "oyun".into(),
             purpose: "oyun".into(),
+            active: 1,
             ..Default::default()
         };
         for id in ["gaming.mode.on", "gaming.gamedvr.off"] {
