@@ -15,15 +15,34 @@ struct SensorSample {
 }
 
 #[derive(Default)]
-struct History(VecDeque<Option<f64>>);
+struct History {
+    samples: VecDeque<Option<f64>>,
+    summary: String,
+}
 
 impl History {
     fn push(&mut self, value: Option<f64>) {
-        if self.0.len() == LIMIT {
-            self.0.pop_front();
+        if self.samples.len() == LIMIT {
+            self.samples.pop_front();
         }
-        self.0
+        self.samples
             .push_back(value.filter(|v| (0.0..=100.0).contains(v)));
+        // Recompute on sampling only. A gap is neither zero load nor a reading.
+        let mut valid = self.samples.iter().flatten().copied();
+        self.summary = if let Some(first) = valid.next() {
+            let (mut low, mut sum, mut high, mut count) = (first, first, first, 1);
+            for v in valid {
+                low = low.min(v);
+                sum += v;
+                high = high.max(v);
+                count += 1;
+            }
+            let avg = sum / f64::from(count);
+            format!("Min %{low:.1}    Ort %{avg:.1}    Maks %{high:.1}    ·    {count} ölçüm")
+                .replace('.', ",")
+        } else {
+            String::new()
+        };
     }
 
     fn draw(&self, ui: &mut Ui<'_>, area: Rect, title: &str, detail: &str, color: Color) {
@@ -39,30 +58,45 @@ impl History {
             true,
             style.text,
         );
-        let [x, y, end, bottom] = [l + 18., t + 47., r - 18., b - 14.];
+        let stacked = r - l < 690.;
+        let stats = if stacked {
+            [l + 18., t + 33., r - 12., t + 54.]
+        } else {
+            [r - 455., t + 4., r - 106., t + 40.]
+        };
+        if !self.summary.is_empty() {
+            c.label(stats, &self.summary, 13., false, style.muted);
+        }
+        let plot_top = if stacked { 60. } else { 47. };
+        let [x, y, end, bottom] = [l + 18., t + plot_top, r - 18., b - 14.];
         let dx = (end - x) / (LIMIT - 1) as f32;
-        let start = LIMIT - self.0.len();
+        let start = LIMIT - self.samples.len();
         let hover = ui
             .input
             .pointer
             .filter(|_| contains(ui.input.pointer, [x, y, end, bottom]))
             .map(|[px, _]| ((px - x) / dx).round() as usize)
             .and_then(|slot| slot.checked_sub(start));
-        let index = hover.unwrap_or_else(|| self.0.len().saturating_sub(1));
-        let status = if hover.is_some() && index + 1 < self.0.len() {
-            format!("{} ölçüm önce", self.0.len() - index - 1)
+        let index = hover.unwrap_or_else(|| self.samples.len().saturating_sub(1));
+        let status = if hover.is_some() && index + 1 < self.samples.len() {
+            format!("{} ölçüm önce", self.samples.len() - index - 1)
         } else {
             detail.to_owned()
         };
         let value = self
-            .0
+            .samples
             .get(index)
             .copied()
             .flatten()
             .map(|v| format!("%{v:.1}").replace('.', ","))
             .unwrap_or_else(|| "—".into());
         c.label(
-            [l + 160., t + 4., r - 116., t + 40.],
+            [
+                l + 136.,
+                t + 4.,
+                if stacked { r - 116. } else { stats[0] - 6. },
+                t + 40.,
+            ],
             status,
             14.,
             false,
@@ -74,7 +108,7 @@ impl History {
             c.line([x, row], [end, row], 1., style.edge);
         }
         let mut prev = None;
-        for (idx, sample) in self.0.iter().enumerate() {
+        for (idx, sample) in self.samples.iter().enumerate() {
             let px = x + (idx + start) as f32 * dx;
             if Some(idx) == hover {
                 c.line([px, y], [px, bottom], 1., style.muted);
@@ -172,7 +206,7 @@ impl Monitor {
             self.since = Some(Instant::now());
             self.temperatures = [None; 2];
             for s in &mut self.series {
-                if !s.0.is_empty() {
+                if !s.samples.is_empty() {
                     s.push(None);
                 }
             }
@@ -302,12 +336,12 @@ mod tests {
         };
         m.update_sensors(10., reading(3.));
         assert_eq!(m.sensor_expiry, Some(11.));
-        assert_eq!(m.series[2].0.back(), Some(&Some(0.)));
+        assert_eq!(m.series[2].samples.back(), Some(&Some(0.)));
         m.update_sensors(11., reading(4.));
         assert_eq!(m.temperatures, [None; 2]);
-        assert_eq!(m.series[2].0.back(), Some(&None));
+        assert_eq!(m.series[2].samples.back(), Some(&None));
         m.update_sensors(12., None);
-        assert_eq!(m.series[2].0.len(), 2);
+        assert_eq!(m.series[2].samples.len(), 2);
     }
     #[test]
     fn power_toggle_preserves_baseline_without_prolonging_old_samples() {
@@ -357,10 +391,34 @@ mod tests {
         h.push(Some(0.));
         h.push(Some(f64::NAN));
         h.push(None);
-        assert_eq!(h.0.len(), LIMIT);
-        assert_eq!(h.0[LIMIT - 3], Some(0.));
-        assert_eq!(h.0[LIMIT - 2], None);
-        assert_eq!(h.0.back(), Some(&None));
+        assert_eq!(h.samples.len(), LIMIT);
+        assert_eq!(h.samples[LIMIT - 3], Some(0.));
+        assert_eq!(h.samples[LIMIT - 2], None);
+        assert_eq!(h.samples.back(), Some(&None));
+    }
+    #[test]
+    fn statistics_follow_visible_valid_readings_and_keep_zero() {
+        let mut h = History::default();
+        for sample in [None, Some(-1.), Some(f64::NAN), Some(101.)] {
+            h.push(sample);
+        }
+        assert!(h.summary.is_empty());
+        for sample in [Some(0.), None, Some(75.), Some(100.)] {
+            h.push(sample);
+        }
+        assert_eq!(
+            h.summary,
+            "Min %0,0    Ort %58,3    Maks %100,0    ·    3 ölçüm"
+        );
+        for _ in 0..LIMIT - 1 {
+            h.push(None);
+        }
+        assert_eq!(
+            h.summary,
+            "Min %100,0    Ort %100,0    Maks %100,0    ·    1 ölçüm"
+        );
+        h.push(None);
+        assert!(h.summary.is_empty());
     }
     #[test]
     fn leaving_invalidates_sampler_and_keeps_paused_graph() {
@@ -374,6 +432,7 @@ mod tests {
         m.leave();
         assert!(m.since.is_none() && m.paused);
         assert_eq!(m.due, 0.);
-        assert_eq!(m.series[0].0.back(), Some(&Some(42.)));
+        assert_eq!(m.series[0].samples.back(), Some(&Some(42.)));
+        assert!(m.series[0].summary.contains("Ort %42,0"));
     }
 }
