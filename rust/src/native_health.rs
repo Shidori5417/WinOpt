@@ -1,12 +1,33 @@
-//! Seven-day, read-only Windows event report for the native UI.
+//! Read-only Windows event reports for the native UI.
 use crate::{health_report::Report, jobs::Job};
 use winopt_ui::{
     Rect,
     controls::{Control, Ui},
 };
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Period {
+    Day = 1,
+    #[default]
+    Week = 7,
+    Month = 30,
+}
+
+impl Period {
+    fn request(self) -> Vec<String> {
+        vec![
+            "health".into(),
+            "--json".into(),
+            "--days".into(),
+            (self as u32).to_string(),
+        ]
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Health {
+    period: Period,
+    periods: [Control; 3],
     job: Option<Job>,
     report: Option<Report>,
     message: Option<&'static str>,
@@ -84,7 +105,7 @@ impl Health {
     }
 
     pub fn ids(&self) -> Vec<usize> {
-        let mut ids = vec![10];
+        let mut ids = vec![10, 15, 16, 17];
         if self.report.is_some() {
             ids.extend([11, 12]);
             if self.page > 0 {
@@ -105,24 +126,24 @@ impl Health {
         match result {
             Err(_) => self.message = Some("Windows günlükleri alınamadı. Yeniden deneyin."),
             Ok(raw) => match serde_json::from_str::<Report>(&raw) {
-                Ok(report) if report.days == 7 => {
+                Ok(report) if report.days == self.period as u32 => {
                     self.notes = summary(&report);
                     self.report = Some(report);
                     self.message = None;
                 }
-                _ => self.message = Some("Yedi günlük rapor okunamadı. Yeniden deneyin."),
+                _ => self.message = Some("Seçilen dönemin raporu okunamadı. Yeniden deneyin."),
             },
         }
     }
 
     fn start(&mut self) {
+        // Disconnect the previous worker before starting the replacement.
+        self.job = None;
         self.message = None;
         self.report = None;
         self.notes.clear();
         self.page = 0;
-        let args = ["health", "--json", "--days", "7"]
-            .map(String::from)
-            .to_vec();
+        let args = self.period.request();
         self.job = Some(Job::new(&Default::default(), args, false));
     }
 
@@ -155,6 +176,28 @@ impl Health {
             }
             ui.canvas.request_repaint_after(1);
         }
+        for (n, (period, label)) in [
+            (Period::Day, "1 gün"),
+            (Period::Week, "7 gün"),
+            (Period::Month, "30 gün"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = r - 248. + n as f32 * 84.;
+            if ui.menu_item(
+                &mut self.periods[n],
+                15 + n,
+                [x, t + 93., x + 80., t + 131.],
+                label,
+                self.period == period,
+            ) && self.period != period
+            {
+                self.period = period;
+                self.start();
+                ui.canvas.request_repaint_after(1);
+            }
+        }
         if let Some(result) = self.job.as_ref().and_then(Job::poll) {
             self.receive(result);
             ui.canvas.request_repaint_after(1);
@@ -166,7 +209,7 @@ impl Health {
             ui.canvas.label(
                 [l, t + 55., r, t + 98.],
                 self.message
-                    .unwrap_or("Son 7 günün Windows günlükleri okunuyor…"),
+                    .unwrap_or("Seçilen dönemin Windows günlükleri okunuyor…"),
                 16.,
                 false,
                 s.muted,
@@ -181,7 +224,7 @@ impl Health {
             .label([l, t + 49., r - 204., t + 84.], rating, 17., true, s.text);
         ui.canvas.label(
             [r - 192., t + 49., r, t + 84.],
-            format!("Son 7 gün   •   {}", report.captured),
+            format!("Son {} gün   •   {}", report.days, report.captured),
             14.,
             false,
             s.muted,
@@ -190,11 +233,11 @@ impl Health {
             .iter()
             .enumerate()
         {
-            let x = l + n as f32 * 154.;
+            let x = l + n as f32 * 86.;
             if ui.menu_item(
                 &mut self.tabs[n],
                 11 + n,
-                [x, t + 93., x + 144., t + 131.],
+                [x, t + 93., x + if n == 0 { 78. } else { 148. }, t + 131.],
                 name,
                 self.events == (n == 1),
             ) {
@@ -241,7 +284,7 @@ impl Health {
         ui.canvas.rounded_rect([l, top, r, end], 12., s.surface);
         if self.events && report.events.is_empty() {
             let label = if score(report).is_some() {
-                "Son 7 günde hata kaydı bulunmadı."
+                "Seçilen dönemde hata kaydı bulunmadı."
             } else {
                 "Eksik günlüklerde gösterilecek olay yok."
             };
@@ -342,14 +385,36 @@ mod tests {
         let mut r = sample();
         h.receive(Ok(serde_json::to_string(&r).unwrap()));
         assert_eq!(h.pages(), 2);
-        assert_eq!(h.ids(), [10, 11, 12, 14]);
+        assert_eq!(h.ids(), [10, 15, 16, 17, 11, 12, 14]);
         h.page = 1;
-        assert_eq!(h.ids(), [10, 11, 12, 13]);
+        assert_eq!(h.ids(), [10, 15, 16, 17, 11, 12, 13]);
         r.days = 1;
         h.receive(Ok(serde_json::to_string(&r).unwrap()));
-        assert_eq!(h.ids(), [10]);
+        assert_eq!(h.ids(), [10, 15, 16, 17]);
         assert!(h.report.is_none() && h.notes.is_empty() && h.message.is_some());
         h.receive(Err("raw command output".into()));
         assert!(!h.message.unwrap().contains("raw"));
+    }
+
+    #[test]
+    fn period_changes_keep_the_selected_tab_and_reject_old_reports() {
+        let mut h = Health {
+            events: true,
+            ..Default::default()
+        };
+        assert_eq!(h.period.request(), ["health", "--json", "--days", "7"]);
+        let mut r = sample();
+        for (period, days) in [(Period::Day, 1), (Period::Month, 30), (Period::Week, 7)] {
+            h.period = period;
+            assert_eq!(period.request()[3], days.to_string());
+            h.page = 2;
+            h.receive(Ok(serde_json::to_string(&r).unwrap()));
+            assert!(h.report.is_none() && h.notes.is_empty());
+            r.days = days;
+            h.receive(Ok(serde_json::to_string(&r).unwrap()));
+            assert_eq!(h.report.as_ref().unwrap().days, days);
+            assert!(h.events && h.message.is_none());
+            assert_eq!(h.page, 0);
+        }
     }
 }
