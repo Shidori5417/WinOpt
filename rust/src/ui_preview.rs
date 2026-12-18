@@ -79,6 +79,8 @@ struct Shell {
     group: usize,
     capacity: usize,
     tool_wheel: f32,
+    sort: Control,
+    alphabetical: bool,
     failed: bool,
 }
 fn launch(page: usize, key: Option<&str>) -> std::io::Result<()> {
@@ -89,6 +91,35 @@ fn launch(page: usize, key: Option<&str>) -> std::io::Result<()> {
     }
     cmd.spawn().map(|_| ())
 }
+fn tool_index(position: usize, alphabetical: bool) -> usize {
+    static SORTED: std::sync::LazyLock<Vec<usize>> = std::sync::LazyLock::new(|| {
+        let mut ids: Vec<_> = (0..crate::pages::PAGES.len()).collect();
+        ids.sort_by_cached_key(|&index| {
+            crate::pages::PAGES[index]
+                .name
+                .chars()
+                .map(|c| {
+                    let lower = match c {
+                        'I' => 'ı',
+                        'İ' => 'i',
+                        _ => c.to_ascii_lowercase(),
+                    };
+                    let lower = lower.to_lowercase().next().unwrap_or(lower);
+                    " abcçdefgğhıijklmnoöprstuüvyz"
+                        .find(lower)
+                        .unwrap_or(100 + lower as usize)
+                })
+                .collect::<Vec<_>>()
+        });
+        ids
+    });
+    if alphabetical {
+        SORTED[position]
+    } else {
+        position
+    }
+}
+
 impl Shell {
     fn draw(&mut self, ui: &mut Ui<'_>, left: f32, right: f32) {
         let s = ui.style;
@@ -111,13 +142,13 @@ impl Shell {
         self.group = self.group.min(groups - 1);
         let mut ids = match self.page {
             0 => vec![1, 2, 3],
-            1 => vec![10, 11],
+            1 => vec![10, 11, 12],
             2 => self.catalog.ids(),
             3 => self.profiles.ids(),
             5 => self.health.ids(),
             6 => self.hardware.ids(),
             _ => (200 + self.group * per..200 + count.min((self.group + 1) * per))
-                .chain([40, 41])
+                .chain([40, 41, 42])
                 .collect(),
         };
         ids.extend(100..100 + NAV.len());
@@ -217,6 +248,22 @@ impl Shell {
                     false,
                     s.muted,
                 );
+                if ui.button(
+                    &mut self.sort,
+                    42,
+                    [right - 142., 28., right, 68.],
+                    if self.alphabetical {
+                        "Varsayılan sıra"
+                    } else {
+                        "A–Z sırala"
+                    },
+                ) {
+                    self.alphabetical = !self.alphabetical;
+                    self.group = 0;
+                    self.tool_wheel = 0.;
+                    self.tools = Default::default();
+                    ui.canvas.request_repaint_after(1);
+                }
                 let back = ui.button(
                     &mut self.prev,
                     40,
@@ -265,12 +312,9 @@ impl Shell {
                 let mut request = None;
                 let dx = (right - left + 12.) / cols as f32;
                 let dy = ((h - 233.) / rows as f32).min(75.);
-                for (j, item) in crate::pages::PAGES
-                    .iter()
-                    .enumerate()
-                    .skip(self.group * per)
-                    .take(per)
-                {
+                for j in self.group * per..count.min((self.group + 1) * per) {
+                    let index = tool_index(j, self.alphabetical);
+                    let item = &crate::pages::PAGES[index];
                     let k = j % per;
                     let x = left + (k % cols) as f32 * dx;
                     let y = 120. + (k / cols) as f32 * dy;
@@ -281,7 +325,7 @@ impl Shell {
                         item.name,
                         false,
                     ) {
-                        request = Some(launch(j, None));
+                        request = Some(launch(index, None));
                     }
                 }
                 request
@@ -609,6 +653,17 @@ pub fn run(warp: bool) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alphabetical_tools_preserve_all_original_routes() {
+        let count = crate::pages::PAGES.len();
+        let mut sorted: Vec<_> = (0..count).map(|i| tool_index(i, true)).collect();
+        assert_eq!(crate::pages::PAGES[sorted[0]].name, "Ağ ayarları");
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            (0..count).map(|i| tool_index(i, false)).collect::<Vec<_>>()
+        );
+    }
     #[test]
     fn menu_hints_are_unique_and_leave_f5_for_refresh() {
         for (index, &(_, key, hint)) in NAV.iter().enumerate() {

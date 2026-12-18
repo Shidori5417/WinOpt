@@ -8,6 +8,10 @@ use winopt_ui::{
 };
 
 const LIMIT: usize = 60;
+fn current_request(since: Option<Instant>, requested: Instant) -> bool {
+    since.is_some_and(|start| requested >= start)
+}
+
 struct SensorSample {
     age: f64,
     load: Option<f64>,
@@ -133,6 +137,7 @@ impl History {
 
 #[derive(Default)]
 pub(super) struct Monitor {
+    reset: Control,
     pause: Control,
     paused: bool,
     power: Control,
@@ -169,10 +174,23 @@ impl Monitor {
     pub fn leave(&mut self) {
         // Disconnect both channels. Never wait for a slow driver on the UI thread.
         self.worker = None;
+        self.invalidate_sampling();
+    }
+
+    fn invalidate_sampling(&mut self) {
         self.due = 0.;
         self.sensors_due = 0.;
         self.sensor_expiry = None;
         self.since = None;
+    }
+
+    fn reset_history(&mut self) {
+        // Reuse the bounded worker even on repeated resets. The next tick establishes
+        // a new request cutoff before draining any in-flight sensor responses.
+        self.invalidate_sampling();
+        self.metrics = Metrics::default();
+        self.series = Default::default();
+        self.temperatures = [None; 2];
     }
 
     fn update_sensors(&mut self, now: f64, sample: Option<SensorSample>) {
@@ -217,12 +235,13 @@ impl Monitor {
         }
         // The shared worker needs a notification context. This renderer polls the
         // bounded result channel at the regular sampling deadline instead.
+        let since = self.since;
         let worker = self
             .worker
             .get_or_insert_with(|| Worker::new(&Default::default()));
         let sample = worker
             .read()
-            .filter(|result| Some(result.requested) >= self.since)
+            .filter(|result| current_request(since, result.requested))
             .map(|result| SensorSample {
                 age: result.requested.elapsed().as_secs_f64(),
                 load: result.usage,
@@ -238,10 +257,16 @@ impl Monitor {
 
     pub fn draw(&mut self, ui: &mut Ui<'_>, [l, t, r, b]: Rect) {
         let style = ui.style;
+        let narrow = r - l < 670.;
+        let reset_rect = if narrow {
+            [r - 148., t + 48., r, t + 80.]
+        } else {
+            [r - 484., t + 3., r - 336., t + 43.]
+        };
         ui.canvas.label(
-            [l, t, r - 330., t + 43.],
+            [l, t, if narrow { r - 330. } else { r - 490. }, t + 43.],
             "Canlı izleme",
-            27.,
+            if r - l < 500. { 22. } else { 27. },
             true,
             style.text,
         );
@@ -267,6 +292,10 @@ impl Monitor {
             self.reschedule(ui.now);
             ui.canvas.request_repaint_after(1);
         }
+        if ui.button(&mut self.reset, 12, reset_rect, "Geçmişi sıfırla") {
+            self.reset_history();
+            ui.canvas.request_repaint_after(1);
+        }
         if !self.paused {
             if ui.now >= self.due {
                 self.tick(ui.now);
@@ -281,9 +310,20 @@ impl Monitor {
         } else {
             "Son 60 ölçüm    /    CPU ve RAM 1 sn    /    GPU 2 sn"
         };
-        ui.canvas
-            .label([l, t + 44., r, t + 72.], caption, 14., false, style.muted);
-        let height = (b - t - 98.) / 3.;
+        let inset = if narrow { 10. } else { 0. };
+        let caption_rect = if narrow {
+            [l, t + 48., r - 154., t + 80.]
+        } else {
+            [l, t + 44., r, t + 72.]
+        };
+        ui.canvas.label(
+            caption_rect,
+            caption,
+            if narrow { 13. } else { 14. },
+            false,
+            style.muted,
+        );
+        let height = (b - t - 98. - inset) / 3.;
         let dark = ui.input.dark;
         let green = if dark {
             [0.34, 0.86, 0.72, 1.]
@@ -315,7 +355,7 @@ impl Monitor {
         .into_iter()
         .enumerate()
         {
-            let top = t + 78. + idx as f32 * (height + 10.);
+            let top = t + 78. + inset + idx as f32 * (height + 10.);
             self.series[idx].draw(ui, [l, top, r, top + height], name, &detail, color);
         }
     }
@@ -324,6 +364,52 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn late_sensor_replies_cannot_cross_the_reset_boundary() {
+        let old = Instant::now();
+        let new = old + std::time::Duration::from_millis(1);
+        assert!(!current_request(None, old));
+        assert!(!current_request(Some(new), old));
+        assert!(current_request(Some(new), new));
+    }
+    #[test]
+    fn resetting_discards_samples_and_deadlines_without_changing_preferences() {
+        for paused in [true, false] {
+            let mut m = Monitor {
+                paused,
+                low_power: true,
+                due: 21.,
+                sensors_due: 24.,
+                since: Some(Instant::now()),
+                ..Default::default()
+            };
+            m.metrics.memory = "8 / 16 GiB".into();
+            for series in &mut m.series {
+                series.push(None);
+                series.push(Some(0.));
+            }
+            m.update_sensors(
+                18.,
+                Some(SensorSample {
+                    age: 1.,
+                    load: Some(45.),
+                    temperatures: [Some(42.), None],
+                }),
+            );
+            m.reset_history();
+            m.update_sensors(40., None);
+            assert_eq!(m.paused, paused);
+            assert!(m.low_power && m.metrics.memory.is_empty());
+            assert!(m.since.is_none() && m.sensor_expiry.is_none());
+            assert_eq!((m.due, m.sensors_due), (0., 0.));
+            assert_eq!(m.temperatures, [None; 2]);
+            assert!(
+                m.series
+                    .iter()
+                    .all(|s| s.samples.is_empty() && s.summary.is_empty())
+            );
+        }
+    }
     #[test]
     fn readings_expire_from_request_and_do_not_create_repeated_gaps() {
         let mut m = Monitor::default();
