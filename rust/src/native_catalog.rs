@@ -6,19 +6,27 @@ use winopt_ui::{
 };
 
 const CATEGORIES: std::ops::Range<usize> = 2..8;
+const FILTERS: [&str; 4] = ["Tümü", "Eksikler", "Okunamadı", "Uygulanmış"];
+
+fn filter_rect(l: f32, t: f32, r: f32, idx: usize) -> Rect {
+    let columns = if r - l < 650. { 2 } else { 4 };
+    let width = (r - l + 10.) / columns as f32;
+    let x = l + width * (idx % columns) as f32;
+    let y = t + 84. + 46. * (idx / columns) as f32;
+    [x, y, x + width - 10., y + 38.]
+}
 
 #[derive(Default)]
 pub(super) struct Catalog {
     index: usize,
-    controls: [Control; 7],
+    controls: [Control; 8],
     source: Option<serde_json::Value>,
     job: Option<Job>,
     status: panels::State,
     first: usize,
     wheel: f32,
     filter: usize,
-    groups: [Vec<usize>; 3],
-    done: usize,
+    groups: [Vec<usize>; FILTERS.len()],
     review_opened: bool,
 }
 
@@ -38,7 +46,7 @@ fn state(row: &Row) -> &'static str {
 
 impl Catalog {
     pub fn ids(&self) -> Vec<usize> {
-        vec![10, 11, 14, 15, 16, 12, 13]
+        vec![10, 11, 14, 15, 16, 17, 12, 13]
     }
 
     fn reset_results(&mut self) {
@@ -46,7 +54,6 @@ impl Catalog {
         self.status = panels::State::default();
         self.first = 0;
         self.wheel = 0.;
-        self.done = 0;
         for indices in &mut self.groups {
             indices.clear();
         }
@@ -63,16 +70,29 @@ impl Catalog {
         for indices in &mut self.groups {
             indices.clear();
         }
-        self.done = 0;
         for (idx, item) in items.iter().enumerate() {
             self.groups[0].push(idx);
             match item["id"].as_str().and_then(|id| rows.get(id)) {
                 Some(row) if row.pending() => self.groups[1].push(idx),
-                Some(row) if row.available() && row.applied == row.total => self.done += 1,
+                Some(row) if row.available() && row.applied == row.total => {
+                    self.groups[3].push(idx)
+                }
                 Some(row) if row.error.is_none() && row.applied <= row.total => {}
                 _ => self.groups[2].push(idx),
             }
         }
+    }
+
+    fn summary(&self) -> String {
+        let [all, missing, failed, applied] = self.groups.each_ref().map(Vec::len);
+        let eligible = missing + applied;
+        let unsupported = all - eligible - failed;
+        let status = if eligible == 0 {
+            "Uygun ayar yok".into()
+        } else {
+            format!("{applied}/{eligible} uygulanmış")
+        };
+        format!("{status}   ·   {failed} okunamadı   ·   {unsupported} desteklenmiyor")
     }
 
     fn select(&mut self, filter: usize) {
@@ -183,9 +203,7 @@ impl Catalog {
         if self.job.is_some() {
             ui.canvas.request_repaint_after(80);
         }
-        let width = (r - l + 10.) / 3.;
-        for (idx, label) in ["Tümü", "Eksikler", "Okunamadı"].into_iter().enumerate() {
-            let x = l + width * idx as f32;
+        for (idx, label) in FILTERS.into_iter().enumerate() {
             let title = if self.status.audit.is_some() {
                 format!("{label}  ({})", self.groups[idx].len())
             } else {
@@ -194,7 +212,7 @@ impl Catalog {
             if ui.menu_item(
                 &mut self.controls[idx + 4],
                 idx + 14,
-                [x, t + 84., x + width - 10., t + 122.],
+                filter_rect(l, t, r, idx),
                 &title,
                 self.filter == idx,
             ) {
@@ -202,7 +220,7 @@ impl Catalog {
                 ui.canvas.request_repaint_after(1);
             }
         }
-        let top = t + 135.;
+        let top = filter_rect(l, t, r, FILTERS.len() - 1)[3] + 13.;
         let height = b - 56. - top;
         let visible = ((height / 44.).floor() as usize).max(1);
         let count = self.groups[self.filter].len();
@@ -210,13 +228,7 @@ impl Catalog {
         let summary = if self.review_opened {
             "Değişikliklerden sonra Yenile ile tekrar denetleyin.".into()
         } else if self.status.audit.is_some() {
-            let done = self.done;
-            let pending = self.groups[1].len();
-            let failed = self.groups[2].len();
-            format!(
-                "{done} uygulanmış   ·   {pending} eksik veya kısmi   ·   {} desteklenmiyor",
-                self.groups[0].len().saturating_sub(done + pending + failed)
-            )
+            self.summary()
         } else if self.status.audit_error.is_some() {
             "Denetim başarısız. Yeniden taramak için Yenile’yi seçin.".into()
         } else {
@@ -351,15 +363,22 @@ mod tests {
             .collect(),
         );
         c.index_results();
-        assert_eq!(c.done, 1);
-        assert_eq!(c.groups, [vec![0, 1, 2, 3, 4, 5], vec![1], vec![2, 4, 5]]);
+        assert_eq!(
+            c.groups,
+            [vec![0, 1, 2, 3, 4, 5], vec![1], vec![2, 4, 5], vec![0]]
+        );
+        assert_eq!(
+            c.summary(),
+            "1/2 uygulanmış   ·   3 okunamadı   ·   1 desteklenmiyor"
+        );
         c.first = 5;
         c.wheel = 0.5;
-        c.select(2);
+        c.select(3);
+        assert_eq!(c.groups[c.filter], [0]);
         assert_eq!((c.first, c.wheel), (0, 0.));
         c.reset_results();
         assert!(c.status.audit.is_none() && c.groups.iter().all(Vec::is_empty));
-        assert_eq!(c.done, 0);
+        assert!(c.summary().starts_with("Uygun ayar yok"));
     }
     #[test]
     fn incomplete_audit_has_no_successful_empty_filter() {
@@ -369,7 +388,27 @@ mod tests {
         c.source = Some(source);
         c.index_results();
         assert!(c.status.audit.is_none() && c.status.audit_error.is_some());
-        assert_eq!(c.done, 0);
+        assert!(c.groups[3].is_empty());
+    }
+    #[test]
+    fn applied_filter_wraps_and_is_keyboard_reachable() {
+        let mut focus = winopt_ui::controls::Focus::default();
+        let ids = Catalog::default().ids();
+        for _ in 0..6 {
+            focus.navigate(
+                winopt_ui::Input {
+                    key: Some(9),
+                    ..Default::default()
+                },
+                &ids,
+            );
+        }
+        assert_eq!(focus.current(), Some(17));
+        for width in [480., 649., 650., 900.] {
+            let last = filter_rect(0., 0., width, 3);
+            assert!(last[2] <= width && last[2] - last[0] >= 150.);
+            assert_eq!(last[1] > filter_rect(0., 0., width, 1)[3], width < 650.);
+        }
     }
     #[test]
     fn audit_actions_are_read_only() {
