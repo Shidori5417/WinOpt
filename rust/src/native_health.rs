@@ -24,6 +24,26 @@ impl Period {
     }
 }
 
+const FILTERS: [(&str, &str); 5] = [
+    ("", "Tümü"),
+    ("critical", "Kritik"),
+    ("system", "Sistem"),
+    ("crash", "Çökme"),
+    ("hang", "Donma"),
+];
+
+fn index_events(report: &Report, filter: usize, visible: &mut Vec<usize>) {
+    visible.clear();
+    let kind = FILTERS[filter].0;
+    visible.extend(
+        report
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, event)| (kind.is_empty() || event.kind == kind).then_some(i)),
+    );
+}
+
 #[derive(Default)]
 pub(super) struct Health {
     period: Period,
@@ -33,6 +53,9 @@ pub(super) struct Health {
     message: Option<&'static str>,
     notes: Vec<String>,
     events: bool,
+    filter: usize,
+    filters: [Control; FILTERS.len()],
+    visible: Vec<usize>,
     page: usize,
     rows: usize,
     refresh: Control,
@@ -94,7 +117,7 @@ fn summary(report: &Report) -> Vec<String> {
 impl Health {
     fn count(&self) -> usize {
         if self.events {
-            self.report.as_ref().map_or(0, |r| r.events.len())
+            self.visible.len()
         } else {
             self.notes.len()
         }
@@ -108,6 +131,9 @@ impl Health {
         let mut ids = vec![10, 15, 16, 17];
         if self.report.is_some() {
             ids.extend([11, 12]);
+            if self.events {
+                ids.extend(18..18 + FILTERS.len());
+            }
             if self.page > 0 {
                 ids.push(13);
             }
@@ -123,11 +149,13 @@ impl Health {
         self.page = 0;
         self.report = None;
         self.notes.clear();
+        self.visible.clear();
         match result {
             Err(_) => self.message = Some("Windows günlükleri alınamadı. Yeniden deneyin."),
             Ok(raw) => match serde_json::from_str::<Report>(&raw) {
                 Ok(report) if report.days == self.period as u32 => {
                     self.notes = summary(&report);
+                    index_events(&report, self.filter, &mut self.visible);
                     self.report = Some(report);
                     self.message = None;
                 }
@@ -142,6 +170,7 @@ impl Health {
         self.message = None;
         self.report = None;
         self.notes.clear();
+        self.visible.clear();
         self.page = 0;
         let args = self.period.request();
         self.job = Some(Job::new(&Default::default(), args, false));
@@ -246,7 +275,27 @@ impl Health {
                 ui.canvas.request_repaint_after(1);
             }
         }
-        let top = t + 144.;
+        let mut top = t + 144.;
+        if self.events {
+            let width = (r - l + 4.) / FILTERS.len() as f32;
+            for (n, &(_, label)) in FILTERS.iter().enumerate() {
+                let x = l + n as f32 * width;
+                if ui.menu_item(
+                    &mut self.filters[n],
+                    18 + n,
+                    [x, top, x + width - 4., top + 36.],
+                    label,
+                    self.filter == n,
+                ) && n != self.filter
+                {
+                    self.filter = n;
+                    self.page = 0;
+                    index_events(report, n, &mut self.visible);
+                    ui.canvas.request_repaint_after(1);
+                }
+            }
+            top += 46.;
+        }
         let end = b - 55.;
         let height = if self.events { 54. } else { 34. };
         self.rows = (((end - top - 10.) / height) as usize).max(1);
@@ -274,16 +323,17 @@ impl Health {
             self.page += 1;
             ui.canvas.request_repaint_after(1);
         }
-        ui.canvas.label(
-            [l, b - 40., r - 240., b],
-            format!("Sayfa {} / {}", self.page + 1, pages),
-            14.,
-            false,
-            s.muted,
-        );
+        let mut page_label = format!("Sayfa {} / {}", self.page + 1, pages);
+        if self.events {
+            page_label.push_str(&format!("   •   {} olay", self.visible.len()));
+        }
+        ui.canvas
+            .label([l, b - 40., r - 240., b], page_label, 14., false, s.muted);
         ui.canvas.rounded_rect([l, top, r, end], 12., s.surface);
-        if self.events && report.events.is_empty() {
-            let label = if score(report).is_some() {
+        if self.events && self.visible.is_empty() {
+            let label = if self.filter != 0 {
+                "Okunan kayıtlarda bu türde olay bulunmadı."
+            } else if score(report).is_some() {
                 "Seçilen dönemde hata kaydı bulunmadı."
             } else {
                 "Eksik günlüklerde gösterilecek olay yok."
@@ -300,7 +350,7 @@ impl Health {
         for (i, index) in (start..self.count()).take(self.rows).enumerate() {
             let y = top + 5. + i as f32 * height;
             if self.events {
-                let event = &report.events[index];
+                let event = &report.events[self.visible[index]];
                 let kind = match event.kind.as_str() {
                     "critical" => "Kritik",
                     "system" => "Sistem",
@@ -322,7 +372,7 @@ impl Health {
                     false,
                     s.muted,
                 );
-                if i + 1 < self.rows && index + 1 < report.events.len() {
+                if i + 1 < self.rows && index + 1 < self.visible.len() {
                     ui.canvas
                         .line([l + 16., y + 53.], [r - 16., y + 53.], 1., s.edge);
                 }
@@ -385,15 +435,40 @@ mod tests {
         let mut r = sample();
         h.receive(Ok(serde_json::to_string(&r).unwrap()));
         assert_eq!(h.pages(), 2);
-        assert_eq!(h.ids(), [10, 15, 16, 17, 11, 12, 14]);
+        assert_eq!(h.ids(), [10, 15, 16, 17, 11, 12, 18, 19, 20, 21, 22, 14]);
         h.page = 1;
-        assert_eq!(h.ids(), [10, 15, 16, 17, 11, 12, 13]);
+        assert_eq!(h.ids(), [10, 15, 16, 17, 11, 12, 18, 19, 20, 21, 22, 13]);
         r.days = 1;
         h.receive(Ok(serde_json::to_string(&r).unwrap()));
         assert_eq!(h.ids(), [10, 15, 16, 17]);
         assert!(h.report.is_none() && h.notes.is_empty() && h.message.is_some());
         h.receive(Err("raw command output".into()));
         assert!(!h.message.unwrap().contains("raw"));
+    }
+
+    #[test]
+    fn event_filters_preserve_order_and_refresh_without_reusing_stale_indices() {
+        let mut r = sample();
+        r.events[0].kind = "unknown".into();
+        r.events[2].kind = "system".into();
+        let mut h = Health {
+            events: true,
+            rows: 1,
+            filter: 4,
+            ..Default::default()
+        };
+        h.receive(Ok(serde_json::to_string(&r).unwrap()));
+        assert_eq!(h.visible, [1, 3]);
+        assert_eq!(h.pages(), 2);
+        h.page = 1;
+        r.events.truncate(1);
+        h.receive(Ok(serde_json::to_string(&r).unwrap()));
+        assert!(h.visible.is_empty());
+        assert_eq!((h.page, h.pages()), (0, 1));
+        index_events(&r, 0, &mut h.visible);
+        assert_eq!(h.visible, [0]);
+        h.receive(Err(String::new()));
+        assert!(h.visible.is_empty());
     }
 
     #[test]
