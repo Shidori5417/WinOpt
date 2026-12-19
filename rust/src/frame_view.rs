@@ -5,7 +5,7 @@ use crate::{
     reports::{self, CaptureTarget, Metrics, Report},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 #[derive(Default)]
 pub struct Frames {
     pub history_tab: bool,

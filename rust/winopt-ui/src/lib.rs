@@ -1,6 +1,7 @@
 //! WinOpt UI uses device-independent pixels and straight RGBA colors.
 pub mod controls;
 mod gpu;
+pub use gpu::mesh::Painter;
 mod host;
 pub mod motion;
 mod shapes;
@@ -8,19 +9,19 @@ mod text;
 pub use host::{run, run_with_theme};
 use windows::{Win32::Foundation::HWND, core::Result};
 
-struct Renderer {
+pub struct Renderer {
     text: text::TextRenderer,
     gpu: gpu::Gpu,
     canvas: Canvas,
 }
 impl Renderer {
-    fn new(hwnd: HWND, w: u32, h: u32, dpi: f32, force_warp: bool) -> Result<Self> {
-        let gpu = gpu::Gpu::new(hwnd, w, h, force_warp)?;
+    pub fn new(hwnd: HWND, w: u32, h: u32, dpi: f32, force_warp: bool) -> Result<Self> {
+        let gpu = gpu::Gpu::new(hwnd, w, h, force_warp, false)?;
         let text = text::TextRenderer::new(&gpu.surface()?, dpi)?;
         let canvas = Canvas::new(w as f32 * 96. / dpi, h as f32 * 96. / dpi, gpu.is_warp());
         Ok(Self { text, gpu, canvas })
     }
-    fn frame(&mut self, input: Input, app: &mut dyn FnMut(&mut Canvas, Input)) -> Result<()> {
+    pub fn frame(&mut self, input: Input, app: &mut dyn FnMut(&mut Canvas, Input)) -> Result<()> {
         self.canvas.reset();
         app(&mut self.canvas, input);
         self.gpu.draw(self.canvas.clear, &self.canvas.vertices)?;
@@ -93,7 +94,7 @@ impl Canvas {
     pub fn request_repaint_after(&mut self, ms: u32) {
         self.repaint_ms = Some(ms.max(1).min(self.repaint_ms.unwrap_or(u32::MAX)));
     }
-    fn delay(&self, reduced_motion: bool) -> Option<u32> {
+    pub fn delay(&self, reduced_motion: bool) -> Option<u32> {
         if self.animate && !reduced_motion {
             Some(self.repaint_ms.unwrap_or(16).min(16))
         } else {

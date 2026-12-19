@@ -1,5 +1,5 @@
 use crate::theme::*;
-use eframe::egui::*;
+use egui::*;
 use std::collections::VecDeque;
 use windows_sys::Win32::{
     Foundation::FILETIME,

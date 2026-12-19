@@ -201,7 +201,7 @@ impl Profiles {
                     "--json".into(),
                 ];
                 // The native host polls the shared worker; egui has no window here.
-                self.job = Some(Job::new(&eframe::egui::Context::default(), args, false));
+                self.job = Some(Job::new(&egui::Context::default(), args, false));
             }
         }
         ui.canvas.label(

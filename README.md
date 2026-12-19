@@ -5,11 +5,15 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.8.0
+## WinOpt UI · 1.9.0
 
-F4 ile aynı hızlı öneriyi almak için `winopt analysis oyun --brief --json` kullanın. Sistem özeti için `--brief` seçeneğini kaldırın. Klasik arayüzdeki analizlerin başlangıç, iptal ve yanıt durumları yerel `%LOCALAPPDATA%\WinOpt\Rust\session.log` dosyasına kaydedilir. Profil adı ve rapor içeriği kayda girmez.
+Bu dalda **winopt.exe** doğrudan WinOpt’un Direct3D 11 motoruyla açılır. 34 ekranın tamamında aynı pencereyi kullanın. **Ctrl+K** ile ekran veya ayar arayın. Grafik sürücüsü kullanılamadığında yazılımsal çizim (WARP) devreye girer.
 
-Bu dalı derledikten sonra **Genel bakış → WinOpt UI** ile yeni arayüzü açın. Aynı düğme **Ayarlar ve sürüm** ekranında da bulunur. Doğrudan açmak için `winopt.exe --ui` kullanabilirsiniz. Eski `--ui-preview` komutu da çalışır.
+### Hızlı görünüm
+
+**F12** ile tam arayüz ve hızlı görünüm arasında geçin. **Genel bakış** veya **Ayarlar ve sürüm** ekranındaki **Hızlı görünüm** düğmesini de kullanabilirsiniz. İşlem veya onay beklerken geçiş kapalıdır. Hızlı görünümde başlamak için `winopt.exe --ui` veya `winopt.exe --ui-preview` kullanın.
+
+F4 ile aynı hızlı öneriyi almak için `winopt analysis oyun --brief --json` kullanın. Sistem özeti için `--brief` seçeneğini kaldırın. Tam arayüzdeki analizlerin başlangıç, iptal ve yanıt durumları yerel `%LOCALAPPDATA%\WinOpt\Rust\session.log` dosyasına kaydedilir. Profil adı ve rapor içeriği kayda girmez.
 
 | Ekran | İşlev |
 | --- | --- |
@@ -17,15 +21,15 @@ Bu dalı derledikten sonra **Genel bakış → WinOpt UI** ile yeni arayüzü a�
 | **F2** Canlı izleme | CPU, RAM ve GPU yükünün son 60 ölçümünü ve erişilebilen sıcaklıkları gösterir. **Geçmişi sıfırla** ile duraklatma ve güç tercihlerini koruyarak yeni ölçüme başlayın. Düşük güç modunda işlemci ve bellek 3, GPU 6 saniyede bir ölçülür. |
 | **F3** Ayar denetimi | Altı kategoriyi tarar. Uygulanmış, eksik ve okunamayan ayarları ayrı listeleyebilirsiniz. Sağ ve sol oklarla kategori değiştirebilirsiniz. |
 | **F4** Profiller | Kaynak ölçümünü beklemeden kullanım amacınıza uygun bir profil önerir. Eksik analizleri ve atlanan ayarları açıklar. Oklarla önerilerin risk ve izin ayrıntılarını inceleyin. |
-| **F6** Tüm araçlar | Klasik arayüzün 34 ekranına erişim sağlar. **A–Z sırala** ile araçları Türkçe alfabetik sıraya koyun. Sayfa değiştirmek için tekerleği veya Page Up ve Page Down tuşlarını kullanın. Sayfa numarasına basarak doğrudan geçin. |
+| **F6** Tüm araçlar | 34 ekranın tamamına erişim sağlar. **A–Z sırala** ile araçları Türkçe alfabetik sıraya koyun. Sayfa değiştirmek için tekerleği veya Page Up ve Page Down tuşlarını kullanın. Sayfa numarasına basarak doğrudan geçin. |
 | **F7** Sistem sağlığı | Son 1, 7 veya 30 günün olaylarını özetler. Olayları kritik, sistem, çökme veya donma türüne göre filtreleyin. Kısmi raporlarda puan göstermez. |
 | **F8** Donanım | Sekiz bileşen kategorisini listeler. Uzun değerler pencereye göre satırlara bölünür. Oklarla kategori ve satır değiştirin. |
 
-**Ayarları yönet** ve **Profili incele** sizi klasik arayüzde ilgili ekrana götürür. Bu geçiş ayarları otomatik uygulamaz. Değişiklikleri önizleyip onaylamanız gerekir. Normal başlatmada klasik arayüz açılır.
+**Ayarları yönet** ve **Profili incele** aynı pencerede ilgili ekranı açar. Bu geçiş ayarları otomatik uygulamaz. Değişiklikleri önizleyip onaylamanız gerekir.
 
-Başlangıçta klasik arayüzün tema ve düşük güç tercihleri kullanılır. **T** açık pencerenin temasını değiştirir. **F5** genel bakış, ayar denetimi, sistem sağlığı ve donanım ekranlarını yeniler. **Tab** ve **Shift + Tab** ile odağı taşıyın, **Enter** veya **Boşluk** ile seçin.
+Başlangıçta tam arayüzün tema ve düşük güç tercihleri kullanılır. **T** açık pencerenin temasını değiştirir. **F5** genel bakış, ayar denetimi, sistem sağlığı ve donanım ekranlarını yeniler. **Tab** ve **Shift + Tab** ile odağı taşıyın, **Enter** veya **Boşluk** ile seçin.
 
-[WinOpt UI](rust/winopt-ui) çizim için Direct3D 11, metinler için DirectWrite ve Direct2D kullanır. Windows animasyonları kapalıyken de canlı veriler yenilenir. Aşağıdaki indirme bağlantıları son kararlı sürüme gider.
+[WinOpt UI](rust/winopt-ui) tam arayüzde egui yerleşimlerini dokulu üçgenler halinde çizer. Hızlı görünümde metinler DirectWrite ve Direct2D ile çizilir. İki görünüm de aynı Direct3D 11 altyapısını kullanır. Windows animasyonları kapalıyken de canlı veriler yenilenir. Aşağıdaki indirme bağlantıları son kararlı sürüme gider.
 
 ## Windows x64 için kararlı sürüm
 
@@ -54,12 +58,14 @@ cargo build --manifest-path rust/Cargo.toml --locked --bins
 
 Rust başlatıcısı **`rust\winopt.cmd`** dosyasıdır. Depo kökündeki `winopt.cmd` C# sürümünü açar.
 
-WinOpt UI arayüzünü doğrudan çalıştırmak için şu komutlardan birini kullanın.
+Doğrudan çalıştırma seçenekleri
 
 ```powershell
+.\rust\target\debug\winopt.exe
+# Hızlı görünüm
 .\rust\target\debug\winopt.exe --ui
 # Yazılımsal çizim (WARP)
-.\rust\target\debug\winopt.exe --ui --warp
+.\rust\target\debug\winopt.exe --warp
 ```
 
 ## İlk deneme

@@ -1,5 +1,5 @@
 //! Optional screenshot harness. Never built into the portable distribution.
-use eframe::egui::*;
+use egui::*;
 pub fn app_history() -> String {
     let rows=[
         ("Video.Editor","upgrade","Unverified","WinGet işlem sonucu doğrulanamadı."),
@@ -87,6 +87,7 @@ pub fn step(
     let compact = std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some();
     let driver = std::env::var_os("WINOPT_TEST_DRIVER").is_some();
     let journals = std::env::var_os("WINOPT_TEST_JOURNALS").is_some();
+    let all = std::env::var_os("WINOPT_TEST_ALL_PAGES").is_some();
     let next = [
         (1, compact),
         (26, compact),
@@ -125,6 +126,9 @@ pub fn step(
     ]
     .into_iter()
     .filter(|(id, _)| {
+        if all {
+            return true;
+        }
         if std::env::var_os("WINOPT_TEST_REDESIGN").is_some() {
             matches!(*id, 0 | 2 | 18)
         } else if std::env::var_os("WINOPT_TEST_FRAME_PICKER").is_some() {
@@ -188,13 +192,15 @@ pub fn step(
         }
     })
     .find(|(page, _)| !dir.join(format!("screen-{page}.png")).exists());
-    let Some((page, light)) = next.filter(|_| elapsed < 45.) else {
+    let Some((page, light)) = next.filter(|_| elapsed < if all { 120. } else { 45. }) else {
         ctx.send_viewport_cmd(ViewportCommand::Close);
         return None;
     };
     let last =
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
-    let delay = if page == 0 && std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
+    let delay = if all {
+        0.45
+    } else if page == 0 && std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
         if std::env::var_os("WINOPT_TEST_EARLY_CLOSE").is_some() {
             0.8
         } else if overview_ready {

@@ -4,7 +4,7 @@ use crate::{
     panels::{fold, pick},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 
 #[derive(Default)]
 pub struct Journals {

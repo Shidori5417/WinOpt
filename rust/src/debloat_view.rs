@@ -1,5 +1,5 @@
 use crate::{debloat_report::*, panels::fold, theme::*};
-use eframe::egui::*;
+use egui::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]

@@ -4,7 +4,7 @@ use crate::{
     pages::PAGES,
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 use serde::de::DeserializeOwned;
 use std::time::{Duration, Instant};
 

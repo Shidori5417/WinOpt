@@ -81,15 +81,7 @@ struct Shell {
     tool_wheel: f32,
     sort: Control,
     alphabetical: bool,
-    failed: bool,
-}
-fn launch(page: usize, key: Option<&str>) -> std::io::Result<()> {
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.arg("--desktop-page").arg(page.to_string());
-    if let Some(value) = key {
-        cmd.arg(value);
-    }
-    cmd.spawn().map(|_| ())
+    target: Option<(usize, Option<String>)>,
 }
 fn tool_index(position: usize, alphabetical: bool) -> usize {
     static SORTED: std::sync::LazyLock<Vec<usize>> = std::sync::LazyLock::new(|| {
@@ -198,7 +190,7 @@ impl Shell {
             *ui.focus = Focus::default();
             self.tool_wheel = 0.;
             self.page = target;
-            self.failed = false;
+            self.target = None;
             ui.input.key = None;
             ui.input.click = None;
             ui.canvas.request_repaint_after(1);
@@ -206,7 +198,7 @@ impl Shell {
         ui.canvas.line([22., h - 98.], [162., h - 98.], 1., s.edge);
         ui.canvas.label(
             [26., h - 88., 174., h - 57.],
-            "T    Temayı değiştir",
+            "T  Tema    F12  Dön",
             14.,
             false,
             s.muted,
@@ -225,7 +217,7 @@ impl Shell {
                 self.monitor.draw(ui, area);
                 None
             }
-            2 => self.catalog.draw(ui, area).map(|page| launch(page, None)),
+            2 => self.catalog.draw(ui, area).map(|page| (page, None)),
             5 => {
                 self.health.draw(ui, area);
                 None
@@ -234,16 +226,13 @@ impl Shell {
                 self.hardware.draw(ui, area);
                 None
             }
-            3 => self
-                .profiles
-                .draw(ui, area)
-                .map(|key| launch(22, Some(&key))),
+            3 => self.profiles.draw(ui, area).map(|key| (22, Some(key))),
             _ => {
                 ui.canvas
                     .label([left, 25., right, 71.], "Tüm araçlar", 30., true, s.text);
                 ui.canvas.label(
                     [left, 73., right, 104.],
-                    "Seçtiğiniz araç klasik arayüzde ayrı bir pencerede açılır.",
+                    "Aracı bu pencerede açın. Hızlı görünüme F12 ile dönün.",
                     15.,
                     false,
                     s.muted,
@@ -325,22 +314,18 @@ impl Shell {
                         item.name,
                         false,
                     ) {
-                        request = Some(launch(index, None));
+                        request = Some((index, None));
                     }
                 }
                 request
             }
         };
-        if let Some(outcome) = result {
-            self.failed = outcome.is_err();
-        }
-        let hint = if self.failed {
-            "Pencere açılamadı. Tekrar deneyin."
-        } else {
+        self.target = result;
+        let hint = {
             match self.page {
                 1 => "Grafiklerde önceki ölçümleri görmek için imleci çizgiye taşıyın.",
                 2 => "←  →    Kategori değiştir       /       F5   Yenile",
-                3 => "Profil, klasik arayüzde ayrı bir pencerede açılır.",
+                3 => "Seçtiğiniz profili uygulamadan önce inceleyebilirsiniz.",
                 5 => "←  →    Sayfa değiştir       /       F5   Yenile",
                 6 => "←  →    Bileşen değiştir       /       ↑  ↓    Ayrıntılarda gezin",
                 _ => "1–9   Sayfa seç     /     ←  → veya tekerlek   Sayfa değiştir",
@@ -639,17 +624,27 @@ fn gib(v: u64) -> String {
     format!("{:.1}", v as f64 / 1073741824.).replace('.', ",")
 }
 
-pub fn run(warp: bool) -> windows::core::Result<()> {
-    let mut s = Snapshot::read();
-    let mut view = View::default();
-    let start = std::time::Instant::now();
-    let (light, slow) = crate::desktop::native_appearance();
-    view.shell.monitor = crate::native_monitor::Monitor::with_power_saver(slow);
-    winopt_ui::run_with_theme("WinOpt UI", warp, !light, move |c, i| {
-        view.draw(c, i, &mut s, start.elapsed().as_secs_f64())
-    })
+pub struct Quick {
+    view: View,
+    snapshot: Snapshot,
+    start: std::time::Instant,
 }
-
+impl Quick {
+    pub fn new(slow: bool) -> Self {
+        let mut view = View::default();
+        view.shell.monitor = crate::native_monitor::Monitor::with_power_saver(slow);
+        Self {
+            view,
+            snapshot: Snapshot::read(),
+            start: std::time::Instant::now(),
+        }
+    }
+    pub fn draw(&mut self, c: &mut Canvas, i: Input) -> Option<(usize, Option<String>)> {
+        self.view
+            .draw(c, i, &mut self.snapshot, self.start.elapsed().as_secs_f64());
+        self.view.shell.target.take()
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

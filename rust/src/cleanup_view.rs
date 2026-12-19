@@ -1,5 +1,5 @@
 use crate::{cleanup_report::*, panels::fold, theme::*};
-use eframe::egui::*;
+use egui::*;
 use std::collections::BTreeSet;
 pub const MAX_SUGGESTED: usize = 100;
 pub fn suggest(files: &[Candidate], shown: &[usize], now: i64) -> Vec<usize> {

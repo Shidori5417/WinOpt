@@ -4,7 +4,7 @@ use crate::{
     panels::fold,
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 use std::collections::BTreeMap;
 const PAGE: usize = 8;
 const FILTERS: [&str; 5] = ["Tümü", "Kritik", "Sistem", "Çökme", "Donma"];

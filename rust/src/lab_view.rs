@@ -1,5 +1,5 @@
 use crate::{baseline::Baseline, theme::*};
-use eframe::egui::*;
+use egui::*;
 
 struct Test {
     group: usize,

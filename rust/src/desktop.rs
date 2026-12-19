@@ -6,7 +6,7 @@ use crate::{
     panels::{State, catalog, fold},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 mod caption;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -62,24 +62,6 @@ impl Settings {
         };
         (light, self.slow)
     }
-}
-pub(crate) fn native_appearance() -> (bool, bool) {
-    let settings: Settings = prefs()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let light = settings
-        .system_theme
-        .then(|| {
-            winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-                .ok()?
-                .get_value::<u32, _>("AppsUseLightTheme")
-                .ok()
-                .map(|n| n != 0)
-        })
-        .flatten();
-    settings.appearance(light)
 }
 const SESSION_LOG_LIMIT: usize = 32 * 1024;
 const SESSION_LOG_TRIM_TARGET: usize = 16 * 1024;
@@ -1054,6 +1036,7 @@ fn quick_access_columns(available_width: f32) -> usize {
     if available_width >= 820.0 { 3 } else { 2 }
 }
 struct App {
+    compact_requested: bool,
     programs: crate::installed_view::Programs,
     transfer: crate::transfer_view::Transfer,
     upgrades: crate::upgrade_view::Updates,
@@ -1252,11 +1235,9 @@ impl App {
                     .unwrap_or_default();
                 initial_theme(&legacy)
             });
-        if settings.system_theme
-            && let Some(theme) = ctx.system_theme()
-        {
-            settings.light = theme == Theme::Light;
-        }
+        settings.light = settings
+            .appearance(ctx.system_theme().map(|t| t == Theme::Light))
+            .0;
         settings.stars.retain(|i| *i < PAGES.len());
         let cats = catalogs();
         settings.recent.retain(|i| *i < PAGES.len());
@@ -1279,6 +1260,7 @@ impl App {
         metrics.sample();
         let now = Instant::now();
         let mut app = Self {
+            compact_requested: false,
             overview: Default::default(),
             health: Default::default(),
             scans: Default::default(),
@@ -2818,15 +2800,11 @@ impl App {
     }
 
     fn native_button(&mut self, ui: &mut Ui, p: Palette) {
-        if p.button(ui, "WinOpt UI", false)
-            .on_hover_text(
-                "Sistem özeti, canlı izleme, ayar denetimi ve profilleri ayrı pencerede aç",
-            )
+        if p.button(ui, "Hızlı görünüm", false)
+            .on_hover_text("F12 ile aynı pencerede görünümler arasında geçiş yapın")
             .clicked()
-            && let Err(err) = std::env::current_exe()
-                .and_then(|exe| std::process::Command::new(exe).arg("--ui").spawn())
         {
-            self.notice = format!("WinOpt UI açılamadı • {err}");
+            self.compact_requested = true;
         }
     }
     fn dashboard(&mut self, ui: &mut Ui, p: Palette) {
@@ -3625,6 +3603,7 @@ impl App {
                     ui.selectable_value(&mut mode, 1, "Açık");
                     ui.selectable_value(&mut mode, 2, "Koyu");
                 });
+
                 let a = old != mode;
                 if a {
                     self.settings.system_theme = mode == 0;
@@ -4150,13 +4129,14 @@ impl App {
         }
     }
 }
-impl eframe::App for App {
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+mod runtime;
+impl App {
+    fn on_exit(&mut self) {
         self.analysis_trace
             .finish(&self.session_log, SessionEvent::AnalysisCancel);
         self.session_log.record(self.page, SessionEvent::OnExit);
     }
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context) {
         self.motion.refresh_if_needed(ctx);
         if self.settings.system_theme
             && !cfg!(feature = "image")
@@ -4395,7 +4375,12 @@ impl eframe::App for App {
         caption::resize_edges(ctx);
     }
 }
-pub fn run(resume: Option<String>, target: Option<(usize, Option<&'static str>)>) {
+pub fn run(
+    resume: Option<String>,
+    target: Option<(usize, Option<&'static str>)>,
+    compact: bool,
+    warp: bool,
+) {
     let session_log = SessionLog::from_env();
     session_log.record(0, SessionEvent::Startup);
     let mut viewport = ViewportBuilder::default()
@@ -4425,32 +4410,21 @@ pub fn run(resume: Option<String>, target: Option<(usize, Option<&'static str>)>
         };
         viewport = viewport.with_inner_size(size * factor);
     }
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/WinOpt.png")) {
-        viewport = viewport.with_icon(icon)
+    if let Ok(icon) = image::load_from_memory(include_bytes!("../assets/WinOpt.png")) {
+        let rgba = icon.to_rgba8();
+        viewport = viewport.with_icon(IconData {
+            width: rgba.width(),
+            height: rgba.height(),
+            rgba: rgba.into_raw(),
+        });
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        centered: true,
-        ..Default::default()
-    };
-    let app_log = session_log.clone();
-    if let Err(e) = eframe::run_native(
-        "WinOpt",
-        options,
-        Box::new(move |cc| {
-            let mut app = if target.is_some() {
-                App::start_desktop(&cc.egui_ctx, resume, app_log, false)
-            } else {
-                App::new_with_log(&cc.egui_ctx, resume, app_log)
-            };
-            if let Some((page, preset)) = target {
-                app.open(page);
-                if let Some(key) = preset {
-                    app.states[22].load_preset(key);
-                }
-            }
-            Ok(Box::new(app))
-        }),
+    if let Err(e) = runtime::run(
+        viewport.with_title("WinOpt"),
+        resume,
+        target,
+        session_log.clone(),
+        compact,
+        warp,
     ) {
         session_log.record(0, SessionEvent::RunError);
         let msg=format!("Arayüz başlatılamadı. Grafik sürücüsünü kontrol edin. Komut satırı için winopt-cli.exe kullanılabilir.\n{e}\0").encode_utf16().collect::<Vec<_>>();
@@ -5493,7 +5467,7 @@ mod tests {
             app.handle_close_request(ctx);
         });
 
-        <App as eframe::App>::on_exit(&mut app, None);
+        app.on_exit();
 
         assert_eq!(
             read_events(),

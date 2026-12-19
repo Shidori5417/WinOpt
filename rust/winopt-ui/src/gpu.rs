@@ -1,4 +1,5 @@
 //! D3D11 triangle batch on a BGRA surface shared with the text pass.
+pub mod mesh;
 use crate::Vertex;
 use std::{mem::offset_of, sync::OnceLock};
 use windows::{
@@ -24,14 +25,14 @@ Varying vs(float2 position : POSITION, float4 color : COLOR) {
 float4 ps(Varying v) : SV_TARGET { return v.color; }
 "#;
 
-fn compile(entry: PCSTR, profile: PCSTR) -> Result<Vec<u8>> {
+fn compile(source: &str, entry: PCSTR, profile: PCSTR) -> Result<Vec<u8>> {
     let mut blob = None;
     // SAFETY: the only callers pass string literals. Copy the returned blob
     // while its COM reference is still live.
     unsafe {
         D3DCompile(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
+            source.as_ptr().cast(),
+            source.len(),
             PCSTR::null(),
             None,
             None,
@@ -53,7 +54,7 @@ fn compile(entry: PCSTR, profile: PCSTR) -> Result<Vec<u8>> {
 pub struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
-    target: ID3D11RenderTargetView,
+    target: Option<ID3D11RenderTargetView>,
     chain: IDXGISwapChain,
     buffer: Option<ID3D11Buffer>,
     capacity: u32,
@@ -61,28 +62,23 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    pub fn new(hwnd: HWND, width: u32, height: u32, force_warp: bool) -> Result<Self> {
+    pub fn new(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        force_warp: bool,
+        indexed: bool,
+    ) -> Result<Self> {
         if hwnd.0.is_null() || width == 0 || height == 0 {
             return Err(E_INVALIDARG.into());
         }
-        if !force_warp && let Ok(gpu) = Self::create(hwnd, width, height, false) {
+        if !force_warp && let Ok(gpu) = Self::create(hwnd, width, height, false, indexed) {
             return Ok(gpu);
         }
-        Self::create(hwnd, width, height, true)
+        Self::create(hwnd, width, height, true, indexed)
     }
 
-    fn create(hwnd: HWND, width: u32, height: u32, warp: bool) -> Result<Self> {
-        // Keep shader bytecode across device resets and window resizes.
-        static VS: OnceLock<Result<Vec<u8>>> = OnceLock::new();
-        static PS: OnceLock<Result<Vec<u8>>> = OnceLock::new();
-        let vs = VS
-            .get_or_init(|| compile(s!("vs"), s!("vs_4_0")))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let ps = PS
-            .get_or_init(|| compile(s!("ps"), s!("ps_4_0")))
-            .as_ref()
-            .map_err(Clone::clone)?;
+    fn create(hwnd: HWND, width: u32, height: u32, warp: bool, indexed: bool) -> Result<Self> {
         let desc = DXGI_SWAP_CHAIN_DESC {
             BufferDesc: DXGI_MODE_DESC {
                 Width: width,
@@ -136,68 +132,82 @@ impl Gpu {
             let texture: ID3D11Texture2D = chain.GetBuffer(0)?;
             let mut target = None;
             device.CreateRenderTargetView(&texture, None, Some(&mut target))?;
-            let mut vertex = None;
-            let mut pixel = None;
-            let mut layout = None;
-            device.CreateVertexShader(vs, None, Some(&mut vertex))?;
-            device.CreatePixelShader(ps, None, Some(&mut pixel))?;
-            device.CreateInputLayout(
-                &[
-                    D3D11_INPUT_ELEMENT_DESC {
-                        SemanticName: s!("POSITION"),
-                        Format: DXGI_FORMAT_R32G32_FLOAT,
-                        AlignedByteOffset: offset_of!(Vertex, pos) as u32,
-                        ..Default::default()
-                    },
-                    D3D11_INPUT_ELEMENT_DESC {
-                        SemanticName: s!("COLOR"),
-                        Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-                        AlignedByteOffset: offset_of!(Vertex, color) as u32,
-                        ..Default::default()
-                    },
-                ],
-                vs,
-                Some(&mut layout),
-            )?;
-            let mut blend = None;
-            let mut state = D3D11_BLEND_DESC::default();
-            state.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
-                BlendEnable: true.into(),
-                SrcBlend: D3D11_BLEND_SRC_ALPHA,
-                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
-                BlendOp: D3D11_BLEND_OP_ADD,
-                SrcBlendAlpha: D3D11_BLEND_ONE,
-                DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
-                BlendOpAlpha: D3D11_BLEND_OP_ADD,
-                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
-            };
-            device.CreateBlendState(&state, Some(&mut blend))?;
-            let mut raster = None;
-            device.CreateRasterizerState(
-                &D3D11_RASTERIZER_DESC {
-                    FillMode: D3D11_FILL_SOLID,
-                    CullMode: D3D11_CULL_NONE,
-                    DepthClipEnable: true.into(),
-                    ..Default::default()
-                },
-                Some(&mut raster),
-            )?;
-            context.RSSetState(raster.as_ref());
             context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: width as f32,
                 Height: height as f32,
                 MaxDepth: 1.,
                 ..Default::default()
             }]));
-            context.OMSetBlendState(blend.as_ref(), None, u32::MAX);
-            context.IASetInputLayout(layout.as_ref());
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context.VSSetShader(vertex.as_ref(), None);
-            context.PSSetShader(pixel.as_ref(), None);
+            if !indexed {
+                // Keep shader bytecode across device resets and window resizes.
+                static VS: OnceLock<Result<Vec<u8>>> = OnceLock::new();
+                static PS: OnceLock<Result<Vec<u8>>> = OnceLock::new();
+                let vs = VS
+                    .get_or_init(|| compile(SOURCE, s!("vs"), s!("vs_4_0")))
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let ps = PS
+                    .get_or_init(|| compile(SOURCE, s!("ps"), s!("ps_4_0")))
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let mut vertex = None;
+                let mut pixel = None;
+                let mut layout = None;
+                device.CreateVertexShader(vs, None, Some(&mut vertex))?;
+                device.CreatePixelShader(ps, None, Some(&mut pixel))?;
+                device.CreateInputLayout(
+                    &[
+                        D3D11_INPUT_ELEMENT_DESC {
+                            SemanticName: s!("POSITION"),
+                            Format: DXGI_FORMAT_R32G32_FLOAT,
+                            AlignedByteOffset: offset_of!(Vertex, pos) as u32,
+                            ..Default::default()
+                        },
+                        D3D11_INPUT_ELEMENT_DESC {
+                            SemanticName: s!("COLOR"),
+                            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                            AlignedByteOffset: offset_of!(Vertex, color) as u32,
+                            ..Default::default()
+                        },
+                    ],
+                    vs,
+                    Some(&mut layout),
+                )?;
+                let mut blend = None;
+                let mut state = D3D11_BLEND_DESC::default();
+                state.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                    BlendEnable: true.into(),
+                    SrcBlend: D3D11_BLEND_SRC_ALPHA,
+                    DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOp: D3D11_BLEND_OP_ADD,
+                    SrcBlendAlpha: D3D11_BLEND_ONE,
+                    DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                    RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+                };
+                device.CreateBlendState(&state, Some(&mut blend))?;
+                let mut raster = None;
+                device.CreateRasterizerState(
+                    &D3D11_RASTERIZER_DESC {
+                        FillMode: D3D11_FILL_SOLID,
+                        CullMode: D3D11_CULL_NONE,
+                        DepthClipEnable: true.into(),
+                        ..Default::default()
+                    },
+                    Some(&mut raster),
+                )?;
+                context.RSSetState(raster.as_ref());
+                context.OMSetBlendState(blend.as_ref(), None, u32::MAX);
+                context.IASetInputLayout(layout.as_ref());
+
+                context.VSSetShader(vertex.as_ref(), None);
+                context.PSSetShader(pixel.as_ref(), None);
+            }
             Ok(Self {
                 device,
                 context,
-                target: target.ok_or(E_FAIL)?,
+                target,
                 chain,
                 buffer: None,
                 capacity: 0,
@@ -236,7 +246,7 @@ impl Gpu {
                 self.capacity = capacity;
             }
             let ctx = &self.context;
-            ctx.ClearRenderTargetView(&self.target, &clear);
+            ctx.ClearRenderTargetView(self.target.as_ref().ok_or(E_FAIL)?, &clear);
             if bytes > 0 {
                 let buffer = self.buffer.as_ref().ok_or(E_FAIL)?;
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -254,7 +264,7 @@ impl Gpu {
                     Some(&(size_of::<Vertex>() as u32)),
                     Some(&0),
                 );
-                ctx.OMSetRenderTargets(Some(&[Some(self.target.clone())]), None);
+                ctx.OMSetRenderTargets(Some(std::slice::from_ref(&self.target)), None);
                 ctx.Draw(vertices.len() as u32, 0);
                 ctx.OMSetRenderTargets(None, None);
             }
@@ -268,5 +278,62 @@ impl Gpu {
     }
     pub fn is_warp(&self) -> bool {
         self.warp
+    }
+}
+
+impl Gpu {
+    fn resize(&mut self, [w, h]: [u32; 2]) -> Result<()> {
+        unsafe {
+            self.context.OMSetRenderTargets(None, None);
+            self.target = None;
+            self.chain
+                .ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
+            let back: ID3D11Texture2D = self.chain.GetBuffer(0)?;
+            self.device
+                .CreateRenderTargetView(&back, None, Some(&mut self.target))?;
+            self.context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                Width: w as f32,
+                Height: h as f32,
+                MaxDepth: 1.,
+                ..Default::default()
+            }]));
+        }
+        Ok(())
+    }
+    #[cfg(feature = "capture")]
+    fn capture(&self, [w, h]: [u32; 2]) -> Result<egui::ColorImage> {
+        let mut pixels = vec![0u8; w as usize * h as usize * 4];
+        unsafe {
+            let back: ID3D11Texture2D = self.chain.GetBuffer(0)?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            back.GetDesc(&mut desc);
+            desc.BindFlags = 0;
+            desc.MiscFlags = 0;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            let mut staging = None;
+            self.device
+                .CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let stage = staging.ok_or(E_FAIL)?;
+            self.context.CopyResource(&stage, &back);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&stage, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            for (row, line) in pixels.chunks_exact_mut(w as usize * 4).enumerate() {
+                std::ptr::copy_nonoverlapping(
+                    map.pData.cast::<u8>().add(row * map.RowPitch as usize),
+                    line.as_mut_ptr(),
+                    line.len(),
+                );
+            }
+            self.context.Unmap(&stage, 0);
+        }
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p.swap(0, 2)
+        }
+        Ok(egui::ColorImage::from_rgba_premultiplied(
+            [w as usize, h as usize],
+            &pixels,
+        ))
     }
 }

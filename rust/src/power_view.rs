@@ -2,7 +2,7 @@ use crate::{
     power_report::{Diagnostic, Power},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 
 #[derive(Default)]
 pub struct PowerView {

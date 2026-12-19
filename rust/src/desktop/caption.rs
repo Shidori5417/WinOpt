@@ -1,6 +1,6 @@
 //! Window controls share the page header and its theme.
 use super::{Palette, anim_factor, blend, rgb};
-use eframe::egui::*;
+use egui::*;
 
 const CELL: f32 = 38.;
 const DIVIDER: f32 = 16.;

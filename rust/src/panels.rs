@@ -3,7 +3,7 @@ use crate::{
     pages::{PAGES, arguments},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 #[derive(Default)]

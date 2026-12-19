@@ -7,8 +7,12 @@ if not exist "%WINOPT_DIR%winopt-cli.exe" (
   echo cargo build --manifest-path "%~dp0Cargo.toml" --bins
   exit /b 1
 )
+if /i "%~1"=="--ui" goto gui
+if /i "%~1"=="--ui-preview" goto gui
+if /i "%~1"=="--warp" goto gui
 if not "%~1"=="" goto cli
-start "" "%WINOPT_DIR%winopt.exe"
+:gui
+start "" "%WINOPT_DIR%winopt.exe" %*
 exit /b
 :cli
 chcp 65001 >nul

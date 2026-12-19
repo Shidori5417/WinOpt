@@ -1,5 +1,5 @@
 use crate::{panels::fold, theme::*};
-use eframe::egui::*;
+use egui::*;
 use std::path::Path;
 
 #[derive(serde::Deserialize)]

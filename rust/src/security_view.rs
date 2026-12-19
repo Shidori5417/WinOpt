@@ -1,5 +1,5 @@
 use crate::{security_report::Item, theme::*};
-use eframe::egui::*;
+use egui::*;
 #[derive(Default)]
 pub struct SecurityView {
     pub refresh: bool,

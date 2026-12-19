@@ -1,5 +1,5 @@
 use crate::{advice::Advice, theme::*};
-use eframe::egui::*;
+use egui::*;
 use std::collections::BTreeSet;
 const PURPOSES: [(&str, &str); 4] = [
     ("auto", "Otomatik"),

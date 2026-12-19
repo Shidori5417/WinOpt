@@ -2,7 +2,7 @@ use crate::{
     installed_report::{Inventory, fold, matches},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 const KINDS: [&str; 4] = ["Tümü", "Win32", "MSI", "Store"];
 const PAGE: usize = 6;
 #[derive(Default)]

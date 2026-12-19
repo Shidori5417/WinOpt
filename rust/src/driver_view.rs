@@ -5,7 +5,7 @@ use crate::{
     panels::{fold, pick},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 use std::collections::BTreeSet;
 
 #[cfg(test)]

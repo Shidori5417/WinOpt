@@ -369,7 +369,7 @@ pub struct Job {
     rx: Receiver<Report>,
 }
 impl Job {
-    pub fn new(ctx: &eframe::egui::Context, args: Vec<String>, write: bool) -> Self {
+    pub fn new(ctx: &egui::Context, args: Vec<String>, write: bool) -> Self {
         let copy = args.clone();
         if args.first().is_some_and(|cmd| cmd == "maintenance") {
             // Servicing can exceed the scan deadline. Never interrupt it, even during verification.
@@ -388,14 +388,14 @@ impl Job {
         let v = self.progress.load(Ordering::Relaxed);
         (v <= 100).then_some(v)
     }
-    pub fn save_text(ctx: &eframe::egui::Context, path: String, body: String) -> Self {
+    pub fn save_text(ctx: &egui::Context, path: String, body: String) -> Self {
         Self::save_report(ctx, path, body, "frames", "txt")
     }
-    pub fn save_network(ctx: &eframe::egui::Context, path: String, body: String) -> Self {
+    pub fn save_network(ctx: &egui::Context, path: String, body: String) -> Self {
         Self::save_report(ctx, path, body, "traffic", "json")
     }
     fn save_report(
-        ctx: &eframe::egui::Context,
+        ctx: &egui::Context,
         path: String,
         body: String,
         module: &str,
@@ -422,7 +422,7 @@ impl Job {
         )
     }
     pub(crate) fn spawn(
-        ctx: &eframe::egui::Context,
+        ctx: &egui::Context,
         args: Vec<String>,
         write: bool,
         op: impl FnOnce(&AtomicBool, &Arc<AtomicU8>) -> Report + Send + 'static,
@@ -507,7 +507,7 @@ mod tests {
     }
     #[test]
     fn windows_servicing_is_protected_even_for_checks() {
-        let ctx = eframe::egui::Context::default();
+        let ctx = egui::Context::default();
         // Unsupported operation cannot launch a servicing tool, even in elevated CI.
         let job = Job::new(&ctx, vec!["maintenance".into(), "invalid".into()], false);
         job.stop();

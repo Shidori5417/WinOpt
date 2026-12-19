@@ -1,5 +1,5 @@
 use crate::{panels, theme::*};
-use eframe::egui::*;
+use egui::*;
 
 pub enum Action {
     Read(Vec<String>),

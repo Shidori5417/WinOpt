@@ -1,5 +1,5 @@
 use crate::theme::*;
-use eframe::egui::*;
+use egui::*;
 type Item = (String, Vec<String>, bool);
 #[derive(Default)]
 pub struct Hardware {

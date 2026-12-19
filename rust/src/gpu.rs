@@ -35,7 +35,7 @@ pub struct Worker {
     rx: Receiver<Reading>,
 }
 impl Worker {
-    pub fn new(ctx: &eframe::egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context) -> Self {
         let (send, requests) = mpsc::sync_channel(1);
         let (results, rx) = mpsc::sync_channel(1);
         let ctx = ctx.clone();

@@ -2,7 +2,7 @@ use crate::{
     dns_report::{DnsRun, Report},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 pub enum Action {
     Run(Vec<String>),
     Clear,

@@ -5,7 +5,7 @@ use crate::{
     interfaces::{addresses, choose, interfaces, rate, text},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 use std::{
     sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},

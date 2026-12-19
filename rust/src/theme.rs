@@ -1,4 +1,4 @@
-use eframe::egui::*;
+use egui::*;
 
 const PRIMARY_COBALT_IDLE: Color32 = rgb(0x1f5cd6);
 const PRIMARY_COBALT_HOVER: Color32 = rgb(0x2b6ae3);

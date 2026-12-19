@@ -6,7 +6,7 @@ use crate::{
     panels::{fold, pick, save_path},
     theme::*,
 };
-use eframe::egui::*;
+use egui::*;
 use std::{
     cmp::Reverse,
     ops::Range,

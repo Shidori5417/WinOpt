@@ -69,7 +69,7 @@ Kart verilerini komut satırında almak için `winopt audit --catalog gaming --j
 
 | Alan | Rust sürümündeki durum |
 | --- | --- |
-| Arayüz | egui ve eframe ile 34 Türkçe ekran, sistem teması, açık ve koyu tema, arama, favoriler, sürükleyip bırakma, arka planda çalışan komutlar |
+| Arayüz | WinOpt UI (Direct3D 11) ile 34 Türkçe ekran, egui yerleşimleri, F12 ile hızlı görünüm, sistem teması, açık ve koyu tema, arama, favoriler, sürükleyip bırakma, arka planda çalışan komutlar |
 | Ayarlar | Altı JSON kataloğu, denetim, önizleme, uygulama, geri alma, kullanıcı ayarı yedekleri ve sekiz profil |
 | Sistem | Canlı CPU, RAM ve GPU grafikleri, olay filtreleme, sistem analizi, test merkezi, pil, güvenlik, sürücü yedeği ve güncellemeleri, Windows onarımı ve kurtarma |
 | Yönetim | Toplu başlangıç ve servis tercihleri, WinGet paketleri, yüklü programlar, kaldırma önizlemesi, Debloat kataloğu, düzenlenebilir profiller ve geçmiş |

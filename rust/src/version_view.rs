@@ -2,7 +2,7 @@ use crate::{
     theme::*,
     version::{self, Update},
 };
-use eframe::egui::*;
+use egui::*;
 pub enum Action {
     Check(Vec<String>),
     Confirm {

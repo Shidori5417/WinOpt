@@ -1,5 +1,5 @@
 use crate::{jobs::Job, maintenance::TASKS, theme::*};
-use eframe::egui::*;
+use egui::*;
 use serde::Deserialize;
 
 pub enum Action {

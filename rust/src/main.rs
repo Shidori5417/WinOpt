@@ -336,7 +336,7 @@ fn main() {
             std::process::exit(2)
         };
         install_panic_hook();
-        desktop::run(None, Some(target));
+        desktop::run(None, Some(target), false, false);
         jobs::finish_overview();
         return;
     }
@@ -345,22 +345,19 @@ fn main() {
         .is_some_and(|a| a == "--ui-preview" || a == "--ui")
     {
         install_panic_hook();
-        if let Err(e) = ui_preview::run(std::env::args_os().nth(2).is_some_and(|a| a == "--warp")) {
-            use windows_sys::Win32::UI::WindowsAndMessaging::*;
-            let message: Vec<_> = format!("Çizim önizlemesi açılamadı. {e}")
-                .encode_utf16()
-                .chain([0])
-                .collect();
-            unsafe {
-                MessageBoxW(
-                    std::ptr::null_mut(),
-                    message.as_ptr(),
-                    windows_sys::w!("WinOpt UI"),
-                    MB_ICONERROR,
-                );
-            }
-            std::process::exit(1);
-        }
+        desktop::run(
+            None,
+            None,
+            true,
+            std::env::args_os().nth(2).is_some_and(|a| a == "--warp"),
+        );
+        jobs::finish_overview();
+        return;
+    }
+    if std::env::args_os().len() == 2 && std::env::args_os().nth(1).is_some_and(|a| a == "--warp") {
+        install_panic_hook();
+        desktop::run(None, None, false, true);
+        jobs::finish_overview();
         return;
     }
     let mut args = std::env::args_os().skip(1);
@@ -386,7 +383,7 @@ fn main() {
         None
     };
     install_panic_hook();
-    desktop::run(token, None);
+    desktop::run(token, None, false, false);
     jobs::finish_overview();
 }
 #[cfg(test)]

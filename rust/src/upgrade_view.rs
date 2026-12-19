@@ -1,5 +1,5 @@
 use crate::{panels::fold, theme::*, upgrade_report::Upgrade};
-use eframe::egui::*;
+use egui::*;
 use std::collections::BTreeSet;
 type Report = Result<String, String>;
 #[derive(Default)]

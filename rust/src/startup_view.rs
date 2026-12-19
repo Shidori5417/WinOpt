@@ -1,5 +1,5 @@
 use crate::{panels::fold, startup_report::Record, theme::*};
-use eframe::egui::*;
+use egui::*;
 use std::collections::BTreeSet;
 
 const PAGE: usize = 7;

@@ -1,5 +1,5 @@
 use crate::{library::Library, panels::fold, theme::*};
-use eframe::egui::*;
+use egui::*;
 #[derive(Default)]
 pub struct Games {
     pub refresh: bool,
