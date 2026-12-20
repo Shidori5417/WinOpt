@@ -250,7 +250,8 @@ fn fastest(run: &DnsRun) -> Option<usize> {
         .enumerate()
         .filter_map(|(i, t)| {
             let median = t.median?;
-            (t.failures as f64 / (t.attempts as f64) < 0.1).then_some((i, median))
+            (t.attempts >= 3 && t.failures as f64 / (t.attempts as f64) < 0.1)
+                .then_some((i, median))
         })
         .min_by(|(_, a), (_, b)| a.total_cmp(b))
         .map(|(i, _)| i)
@@ -272,6 +273,9 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
             format!("{}  ·  {} alan adı  ·  ms", stamp(run), run.domains),
         );
     });
+    if let Some(kind) = &run.gateway_kind {
+        ui.colored_label(p.muted, format!("Ağ geçidi bağlantısı • {kind}"));
+    }
     if run.vpn {
         let names = live
             .map(|report| report.vpn_adapters.join(", "))
@@ -326,8 +330,8 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
                         "Medyan",
                         "Süre",
                         if live.is_some() { "İlk tur" } else { "Fark" },
-                        "P90",
-                        "Hata",
+                        "P90 / P95",
+                        "Hata · Yanıt",
                     ] {
                         ui.colored_label(p.muted, label);
                     }
@@ -390,7 +394,7 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
                         } else {
                             ui.label("—");
                         }
-                        ui.label(ms(t.p90));
+                        ui.label(format!("{} / {}", ms(t.p90), ms(t.p95)));
                         if live.is_some() && t.median.is_none() && t.failures == t.attempts {
                             ui.colored_label(p.warn, format!("{} • Atlandı", t.attempts))
                                 .on_hover_text(format!(
@@ -398,7 +402,12 @@ fn table(ui: &mut Ui, p: Palette, run: &DnsRun, live: Option<&Report>, old: Opti
                                     t.attempts
                                 ));
                         } else {
-                            ui.label(format!("{}/{}", t.failures, t.attempts));
+                            ui.label(format!(
+                                "{}/{} · %{:.1}",
+                                t.failures,
+                                t.attempts,
+                                100. * (t.attempts - t.failures) as f64 / t.attempts as f64
+                            ));
                         }
                         ui.end_row();
                     }

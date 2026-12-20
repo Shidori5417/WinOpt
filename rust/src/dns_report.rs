@@ -6,6 +6,8 @@ pub struct Timing {
     pub label: String,
     pub median: Option<f64>,
     pub p90: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p95: Option<f64>,
     pub failures: usize,
     pub attempts: usize,
 }
@@ -16,6 +18,8 @@ pub struct DnsRun {
     pub time: String,
     pub rounds: usize,
     pub domains: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_kind: Option<String>,
     pub vpn: bool,
     pub intercepted: bool,
     pub timings: Vec<Timing>,
@@ -30,6 +34,7 @@ impl DnsRun {
                 !t.label.is_empty()
                     && t.attempts > 0
                     && t.failures <= t.attempts
+                    && t.p95.is_none_or(|v| t.p90.is_some_and(|p| v >= p))
                     && match (t.median, t.p90) {
                         (None, None) => true,
                         (Some(m), Some(p)) => m >= 0. && p >= 0.,
@@ -40,6 +45,8 @@ impl DnsRun {
     pub fn delta(&self, t: &Timing, old: &Self) -> Option<f64> {
         if self.vpn
             || old.vpn
+            || self.gateway_kind != old.gateway_kind
+            || self.gateway_kind.as_deref() == Some("Karma")
             || self.intercepted
             || old.intercepted
             || self.rounds != old.rounds

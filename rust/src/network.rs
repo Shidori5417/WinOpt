@@ -32,6 +32,7 @@ const CATALOG: &str = include_str!("../../catalogs/ag.json");
 
 #[derive(Default)]
 struct Interfaces {
+    gateway_kind: Option<&'static str>,
     dns: Vec<Ipv4Addr>,
     gateway: Option<Ipv4Addr>,
     vpn: Vec<String>,
@@ -127,6 +128,15 @@ fn interfaces() -> Result<Interfaces, String> {
                 while let Some(entry) = gateway.as_ref() {
                     if let Some(ip) = ipv4(entry.Address) {
                         result.gateway.get_or_insert(ip);
+                        let kind = match adapter.IfType {
+                            IF_TYPE_ETHERNET_CSMACD => "Ethernet",
+                            IF_TYPE_IEEE80211 => "Wi-Fi",
+                            _ => "Diğer",
+                        };
+                        result.gateway_kind = Some(match result.gateway_kind {
+                            Some(prev) if prev != kind => "Karma",
+                            _ => kind,
+                        });
                         if !choices.contains(&ip) {
                             choices.push(ip);
                         }
@@ -416,7 +426,10 @@ fn recommend(sorted: &[Server], intercepted: bool, vpn: bool) -> (String, Option
             None,
         );
     }
-    let good: Vec<_> = sorted.iter().filter(|s| s.samples.reliable()).collect();
+    let good: Vec<_> = sorted
+        .iter()
+        .filter(|s| s.samples.sent >= 3 && s.samples.reliable())
+        .collect();
     if good.is_empty() {
         return ("Hiçbir DNS sunucusu güvenilir yanıt vermedi.".into(), None);
     }
@@ -712,6 +725,7 @@ impl DnsRun {
                     label,
                     median: s.samples.percentile(0.5),
                     p90: s.samples.percentile(0.9),
+                    p95: s.samples.percentile(0.95),
                     failures: s.samples.sent - s.samples.times.len(),
                     attempts: s.samples.sent,
                 }
@@ -721,6 +735,7 @@ impl DnsRun {
             time,
             rounds,
             domains: DOMAINS.len(),
+            gateway_kind: None,
             vpn,
             intercepted,
             timings,
@@ -740,7 +755,11 @@ impl DnsRun {
         );
         for t in &self.timings {
             let result = match t.median {
-                Some(m) => format!("medyan {m:.1} ms • P90 {} ms", ms(t.p90)),
+                Some(m) => format!(
+                    "medyan {m:.1} ms • P90 {} ms • P95 {} ms",
+                    ms(t.p90),
+                    ms(t.p95)
+                ),
                 None => "yanıt yok".to_string(),
             };
             let delta = previous
@@ -953,18 +972,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut pings = Vec::new();
     if !json {
         println!(
-            "{:<26} {:<16}  Medyan    İlk tur     P90  En kötü   Hata (ms)",
+            "{:<26} {:<16}  Medyan    İlk tur     P90     P95  En kötü   Hata (ms)",
             "Sunucu", "IP"
         );
         for s in &servers {
             let t = &s.samples;
             println!(
-                "{:<26} {:<16} {:>7} {:>10} {:>7} {:>8} {:>3}/{}{}",
+                "{:<26} {:<16} {:>7} {:>10} {:>7} {:>7} {:>8} {:>3}/{}{}",
                 s.name,
                 s.ip,
                 ms(t.percentile(0.5)),
                 ms(s.cold),
                 ms(t.percentile(0.9)),
+                ms(t.percentile(0.95)),
                 ms(t.percentile(1.0)),
                 t.sent - t.times.len(),
                 t.sent,
@@ -1015,13 +1035,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
         }
     }
-    let run = DnsRun::from_servers(
+    let mut run = DnsRun::from_servers(
         &servers,
         rounds,
         !adapters.vpn.is_empty(),
         intercepted,
         started,
     );
+    run.gateway_kind = adapters.gateway_kind.map(str::to_owned);
     if json {
         let save_error = if save_history {
             save(Some(run.clone())).err()
@@ -1238,6 +1259,10 @@ mod tests {
         let run = DnsRun::from_servers(&servers, 3, false, false, stamp.into());
         let serialized = serde_json::to_string(&run).unwrap();
         assert!(!serialized.contains("192.168.0.1"));
+        assert_eq!(run.timings[0].p95, Some(12.));
+        let mut wifi = run.clone();
+        wifi.gateway_kind = Some("Wi-Fi".into());
+        assert_eq!(wifi.delta(&wifi.timings[1], &run), None);
         let mut old: DnsRun = serde_json::from_str(&serialized).unwrap();
         assert!(old.valid());
         assert_eq!(run.delta(&run.timings[0], &old), None);
@@ -1316,6 +1341,11 @@ mod tests {
         assert!(list[0].id.is_none());
         list[0].samples.add(Some(22.));
         list[1].samples.add(Some(10.));
+        assert!(recommend(&list, false, false).1.is_none());
+        for _ in 0..2 {
+            list[0].samples.add(Some(22.));
+            list[1].samples.add(Some(10.));
+        }
         list.sort_by(|a, b| a.median().total_cmp(&b.median()));
         assert!(recommend(&list, false, false).1.is_some());
         assert!(recommend(&list, true, false).1.is_none());
