@@ -197,6 +197,57 @@ fn is_safe_session_base(base: &Path) -> bool {
         })
 }
 
+fn pending_game_session(base: &Path) -> bool {
+    let root = base.join("WinOpt");
+    let dir = root.join("game-sessions");
+    if ![base, root.as_path(), dir.as_path()]
+        .into_iter()
+        .all(is_safe_session_base)
+    {
+        return false;
+    }
+    let path = root.join("game-watch.lock");
+    let _guard = match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.file_attributes() & SESSION_FILE_ATTRIBUTE_REPARSE_POINT == 0 => {
+            let Ok(file) = std::fs::File::open(path) else {
+                return false;
+            };
+            if file.try_lock_shared().is_err() {
+                return false;
+            }
+            Some(file)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        _ => return false,
+    };
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.take(128).flatten().any(|e| {
+            e.path().extension().is_some_and(|ext| ext == "json")
+                && e.metadata().is_ok_and(|m| {
+                    m.is_file() && m.file_attributes() & SESSION_FILE_ATTRIBUTE_REPARSE_POINT == 0
+                })
+        })
+    })
+}
+#[test]
+fn game_recovery_hint_ignores_active_watchers_and_never_opens_journals() {
+    let base = std::env::temp_dir().join(format!("winopt-session-hint-{}", std::process::id()));
+    let root = base.join("WinOpt");
+    let dir = root.join("game-sessions");
+    std::fs::create_dir(&base).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(!pending_game_session(&base));
+    let journal = dir.join("session.json");
+    std::fs::write(&journal, b"sample").unwrap();
+    assert!(pending_game_session(&base));
+    let lock = std::fs::File::create_new(root.join("game-watch.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(!pending_game_session(&base));
+    drop(lock);
+    assert!(pending_game_session(&base));
+    assert_eq!(std::fs::read(journal).unwrap(), b"sample");
+    std::fs::remove_dir_all(base).unwrap();
+}
 fn ensure_safe_session_dir(path: &Path) -> std::io::Result<()> {
     match std::fs::create_dir(path) {
         Ok(()) => {}
@@ -1181,6 +1232,7 @@ struct App {
     after: Option<Request>,
     admin: bool,
     notice: String,
+    recovery_hint: bool,
     completed_pages: Vec<usize>,
     system: (String, String),
     monitor_error: String,
@@ -1348,7 +1400,9 @@ impl App {
         settings.recent.retain(|i| *i < PAGES.len());
         settings.recent.truncate(4);
         let admin = unsafe { IsUserAnAdmin() != 0 };
-        let auto = check_updates
+        // Unit tests may read real UI preferences but must never trigger downloads.
+        let auto = !cfg!(test)
+            && check_updates
             && resume.is_none()
             && !admin
             && cfg!(target_arch = "x86_64")
@@ -1429,6 +1483,10 @@ impl App {
             after: None,
             admin,
             notice: String::new(),
+            recovery_hint: session_log
+                .base
+                .as_deref()
+                .is_some_and(pending_game_session),
             completed_pages: Vec::new(),
             system: facts(),
             monitor_error: String::new(),
@@ -2930,6 +2988,13 @@ impl App {
         }
         ui.add_space(6.0);
 
+        if self.recovery_hint {
+            ui.horizontal_wrapped(|ui|{
+                ui.colored_label(p.warn,"Açılışta oyun oturumu kaydı bulundu. Durumu kontrol edip gerekirse Oturumu kurtar’ı seçin.");
+                if ui.button("Oyun kitaplığı").clicked(){self.recovery_hint=false; self.open(17);}
+                if ui.button("Gizle").clicked(){self.recovery_hint=false;}
+            });
+        }
         if !self.notice.is_empty() {
             let light = p.bg.r() > 128;
             Frame::new()
@@ -4291,6 +4356,8 @@ impl App {
             16=>"Dosyalar Geri Dönüşüm Kutusu’na taşınmadan kalıcı olarak silinir. Çökme dökümleri tanı için gerekebilir. DirectX önbelleği yeniden oluşturulurken oyunlar kısa süreli takılabilir.",
             12|31=>"Kaldırılan öğeler WinOpt üzerinden geri yüklenemez.",
             10|11|32 if matches!(arg1,Some("install"|"upgrade"|"import"))=>"WinGet kaynak ve paket lisansları kabul edilir. Windows yönetici izni isteyebilir.",
+            17 if arg1==Some("--recover")=>"Bekleyen oyun oturumundaki profil değişiklikleri geri alınmaya çalışılır. İzleme sürüyorsa işlem durur.",
+            17 if arg1==Some("--stop")=>"Etkin izleme durdurulur. Sonucu Durum düğmesinden kontrol edin.",
             17 if arg1==Some("--save")=>"Profil kaydedilecek. İzleme başlatılana kadar sistem ayarları değişmez.",
             17 if arg1==Some("--forget")=>"Yalnızca kayıtlı profil silinecek. Oyun dosyaları korunur.",
             17 if arg1==Some("--watch")=>"İzleme arka planda sürer. Oyun başladığında profil uygulanır ve oyun kapandığında değişiklikler geri alınır.",
@@ -4303,6 +4370,11 @@ impl App {
             25 if arg1==Some("update-install")=>"Sürüm ayrı klasöre indirilecek. Kurulu kopyada yeni sürüm bir sonraki açılışta kullanılacak.",
             _=>"Devam etmeden önce işlemi ve hedefleri inceleyin."
         });
+        if catalog || (r.args.first().is_some_and(|s|s=="profiles") && arg1==Some("apply")){
+            let point=self.admin && !r.args.iter().any(|a|a=="--no-restore-point");
+            ui.label(if point{"Windows geri yükleme noktası istenecek. Oluşturma hata verirse işlem durur."}else{"Bu işlemde Windows geri yükleme noktası oluşturulmayacak."});
+            ui.colored_label(p.muted,"WinOpt geri alma kaydı yalnızca değiştirilen ayarların önceki değerlerini tutar. Ayar yedeği ayrı oluşturulur.");
+        }
         if let Some(warning)=r.preview.as_deref().and_then(|s|s.lines().find(|line|line.starts_with(crate::tweak_report::ADAPTER_WARNING))){
             ui.label(bold(warning,15.).color(p.warn));
         }
@@ -5034,7 +5106,7 @@ mod tests {
     fn pending_modal_suppresses_page_refresh_repaints() {
         let ctx = Context::default();
         let mut app = App::new(&ctx, None);
-        app.task = None;
+        assert!(app.task.is_none());
         app.settings.slow = true;
         sync_motion_and_scroll(&ctx, true);
         for (page, setup) in [
