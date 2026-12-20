@@ -668,6 +668,11 @@ pub(crate) fn suggestions(tweaks: &[Value], report: &mut crate::advice::Advice) 
                 let risk = field(t, "risk");
                 if !allowed_suggestion(risk, admin, privileged) {
                     report.skipped += 1;
+                    if allowed_suggestion(risk, false, true) {
+                        report.skipped_admin += 1;
+                    } else {
+                        report.skipped_risk += 1;
+                    }
                     continue;
                 }
                 report.pending.push(crate::advice::Suggestion {

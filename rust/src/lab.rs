@@ -331,14 +331,85 @@ fn resource_report(seconds: u32, quick: bool) -> Result<String> {
     }
     Ok(String::new())
 }
+fn decide(
+    purpose: Option<&str>,
+    used: f64,
+    total: f64,
+    confirm: impl FnOnce() -> Option<(f64, f64)>,
+    battery: impl FnOnce() -> Option<bool>,
+) -> (&str, String) {
+    if let Some(key) = purpose {
+        return (key, "Kullanım amacını siz seçtiniz.".into());
+    }
+    if total <= 8. {
+        return (
+            "dusuk",
+            format!("Kullanılabilir RAM kapasitesi {total:.1} GiB (eşik 8 GiB)."),
+        );
+    }
+    let mut memory = "RAM kullanımı %85 altında.".to_string();
+    if used / total >= 0.85 {
+        match confirm() {
+            Some((second, capacity)) if capacity == total && second / total >= 0.85 => {
+                return (
+                    "dusuk",
+                    format!(
+                        "İki ölçümde de RAM kullanımı yüksek (%{:.1} ve %{:.1}).",
+                        used / total * 100.,
+                        second / total * 100.
+                    ),
+                );
+            }
+            Some((_, capacity)) if capacity == total => {
+                memory = "RAM kullanımı %85 altına indi.".into()
+            }
+            _ => memory = "RAM yükü doğrulanamadı.".into(),
+        }
+    }
+    let power = battery();
+    let note = match power {
+        Some(true) => "Pil algılandı.",
+        Some(false) => "Pil algılanmadı.",
+        None => "Pil bilgisi okunamadı.",
+    };
+    (
+        if power == Some(true) {
+            "dizustu"
+        } else {
+            "dengeli"
+        },
+        format!("{memory} {note}"),
+    )
+}
+#[cfg(test)]
 fn recommendation(purpose: Option<&str>, used: f64, total: f64, battery: bool) -> &str {
-    purpose.unwrap_or(if total > 0. && (total <= 8. || used / total >= 0.85) {
+    decide(
+        purpose,
+        used,
+        total,
+        || Some((used, total)),
+        || Some(battery),
+    )
+    .0
+}
+#[test]
+fn automatic_analysis_confirms_pressure_and_handles_missing_data() {
+    assert_eq!(
+        decide(Some("oyun"), 0., 0., || panic!(), || panic!()).0,
+        "oyun"
+    );
+    assert_eq!(decide(None, 5., 8., || panic!(), || panic!()).0, "dusuk");
+    assert_eq!(
+        decide(None, 17., 20., || Some((18., 20.)), || panic!()).0,
         "dusuk"
-    } else if battery {
+    );
+    assert_eq!(
+        decide(None, 17., 20., || Some((16., 20.)), || Some(true)).0,
         "dizustu"
-    } else {
-        "dengeli"
-    })
+    );
+    let (key, reason) = decide(None, 17., 20., || None, || None);
+    assert_eq!(key, "dengeli");
+    assert!(reason.contains("doğrulanamadı") && reason.contains("okunamadı"));
 }
 #[test]
 fn purpose_precedes_memory_pressure_and_battery() {
@@ -371,32 +442,49 @@ fn analysis_args<'a>(args: &[&'a str]) -> Result<(Option<&'a str>, AnalysisMode)
     };
     Ok((profile, mode))
 }
-fn emit_advice(profile: Option<&str>, name: &str, summary: Vec<String>) -> Result {
+fn emit_advice(
+    profile: Option<&str>,
+    name: &str,
+    reason: String,
+    sampled_at: String,
+    summary: Vec<String>,
+) -> Result {
     let mut report = crate::advice::Advice {
         purpose: profile.unwrap_or("auto").into(),
+        reason,
+        sampled_at,
         summary,
         ..Default::default()
     };
     crate::profiles::suggestions(name, &mut report)?;
     serde_json::to_writer(std::io::stdout().lock(), &report).map_err(|e| e.to_string())
 }
-fn has_battery() -> bool {
-    wmi::query("Win32_Battery", &["Name"]).is_ok_and(|rows| !rows.is_empty())
+fn has_battery() -> Option<bool> {
+    wmi::query("Win32_Battery", &["Name"])
+        .ok()
+        .map(|rows| !rows.is_empty())
 }
 pub(super) fn analysis(args: &[&str]) -> Result {
     let (profile, mode) = analysis_args(args)?;
-    // The native panel only renders suggestions. Explicit purposes need no system survey.
+    let sampled_at = chrono::Local::now().format("%d.%m.%Y %H:%M:%S").to_string();
+    let (used, total) = if mode == AnalysisMode::Brief && profile.is_some() {
+        (0., 0.)
+    } else {
+        ram()?
+    };
+    let (name, reason) = decide(
+        profile,
+        used,
+        total,
+        || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            ram().ok()
+        },
+        has_battery,
+    );
     if mode == AnalysisMode::Brief {
-        let name = match profile {
-            Some(name) => name,
-            None => {
-                let (used, total) = ram()?;
-                recommendation(None, used, total, has_battery())
-            }
-        };
-        return emit_advice(profile, name, Vec::new());
+        return emit_advice(profile, name, reason, sampled_at, Vec::new());
     }
-    let (used, total) = ram()?;
     let mut summary = vec![format!("RAM {used:.1} / {total:.1} GiB")];
     match disk_space() {
         Ok((available, capacity)) if capacity > 0 => {
@@ -428,18 +516,18 @@ pub(super) fn analysis(args: &[&str]) -> Result {
             intel::read(false).unwrap_or_else(|| "Intel Resizable BAR bilgisi okunamadı.".into()),
         );
     }
-    let name = recommendation(profile, used, total, has_battery());
+
     summary.push(
         crate::startup::enabled_summary()
             .unwrap_or_else(|_| "Başlangıç kayıtları okunamadı.".into()),
     );
     if mode == AnalysisMode::Full {
         summary.push(resource_report(1, true).unwrap_or_else(|_| "Süreç örneği alınamadı.".into()));
-        return emit_advice(profile, name, summary);
+        return emit_advice(profile, name, reason, sampled_at, summary);
     }
     println!("{}", summary.join("\n"));
     resources(1)?;
-    println!("Önerilen profil • {name}");
+    println!("Önerilen profil • {name}  ·  {sampled_at}\n{reason}");
     crate::profiles::run(&["preview".into(), name.into()])
 }
 pub(super) fn run(args: &[&str]) -> Result {

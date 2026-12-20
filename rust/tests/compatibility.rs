@@ -482,10 +482,21 @@ fn smart_scan_accounts_for_the_entire_game_preset() {
     );
     let mut expected = data;
     expected["summary"] = serde_json::json!([]);
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&quick.stdout).unwrap(),
-        expected
-    );
+    let mut actual: serde_json::Value = serde_json::from_slice(&quick.stdout).unwrap();
+    for report in [&mut actual, &mut expected] {
+        assert_eq!(
+            report["skipped"].as_u64().unwrap(),
+            report["skipped_admin"].as_u64().unwrap() + report["skipped_risk"].as_u64().unwrap()
+        );
+        assert!(report["reason"].as_str().unwrap().contains("seçtiniz"));
+        chrono::NaiveDateTime::parse_from_str(
+            report["sampled_at"].as_str().unwrap(),
+            "%d.%m.%Y %H:%M:%S",
+        )
+        .unwrap();
+        report.as_object_mut().unwrap().remove("sampled_at");
+    }
+    assert_eq!(actual, expected);
     for args in [
         &["analysis", "oyun", "--brief"][..],
         &["analysis", "unknown", "--brief", "--json"],
