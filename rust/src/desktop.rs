@@ -48,12 +48,21 @@ struct Settings {
     light: bool,
     system_theme: bool,
     stars: BTreeSet<usize>,
+    collapsed: BTreeSet<String>,
     slow: bool,
 }
 fn prefs() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"WinOpt\Rust\ui.json"))
 }
 impl Settings {
+    fn reveal_page(&mut self, page: usize) {
+        if page > 1
+            && page != 25
+            && let Some((group, _)) = GROUPS.iter().find(|(_, pages)| pages.contains(&page))
+        {
+            self.collapsed.remove(*group);
+        }
+    }
     fn appearance(&self, system_light: Option<bool>) -> (bool, bool) {
         let light = if self.system_theme {
             system_light.unwrap_or(self.light)
@@ -63,6 +72,67 @@ impl Settings {
         (light, self.slow)
     }
 }
+fn group_heading(
+    ui: &mut Ui,
+    p: Palette,
+    name: &str,
+    collapsed: bool,
+    searching: bool,
+    time: f32,
+) -> bool {
+    let (rect, r) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if searching { 20. } else { 30. }),
+        if searching {
+            Sense::hover()
+        } else {
+            Sense::click()
+        },
+    );
+    let id = ui.make_persistent_id(("navigation-group", name));
+    let active = !searching && (r.hovered() || r.has_focus());
+    if active {
+        ui.painter().rect_filled(rect, 6., p.sub);
+    }
+    if r.has_focus() {
+        ui.painter()
+            .rect_stroke(rect, 6., Stroke::new(1.5_f32, p.accent), StrokeKind::Inside);
+    }
+    if r.gained_focus() {
+        r.scroll_to_me(None);
+    }
+    let ink = if active { p.fg } else { p.muted };
+    ui.painter().text(
+        pos2(rect.left() + 9., rect.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::new(11., FontFamily::Name("bold".into())),
+        ink,
+    );
+    if searching {
+        return false;
+    }
+    r.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            true,
+            format!("{name} grubunu {}", if collapsed { "aç" } else { "daralt" }),
+        )
+    });
+    let t = anim_factor(ui.ctx(), id, !collapsed, time);
+    let axis = Vec2::angled(t * std::f32::consts::FRAC_PI_2);
+    let center = pos2(rect.right() - 15., rect.center().y);
+    let side = axis.rot90() * 4.;
+    ui.painter().line(
+        vec![
+            center - axis * 2. - side,
+            center + axis * 2.,
+            center - axis * 2. + side,
+        ],
+        Stroke::new(1.5_f32, ink),
+    );
+    r.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
 const SESSION_LOG_LIMIT: usize = 32 * 1024;
 const SESSION_LOG_TRIM_TARGET: usize = 16 * 1024;
 const SESSION_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -1432,6 +1502,7 @@ impl App {
         }
     }
     fn change(&mut self, i: usize) {
+        self.settings.reveal_page(i);
         if matches!(i, 2..=8 | 22) {
             self.ensure_catalogs();
             if i == 22 && self.cats[22].is_none() {
@@ -1921,6 +1992,7 @@ impl App {
         }
     }
     fn sidebar(&mut self, ctx: &Context, p: Palette) {
+        let mut save_groups = false;
         let anim_time = self.anim_time();
         let reduced_motion = self.effective_reduced_motion();
         let active_task_page = self.task.as_ref().map(|(page, _)| *page);
@@ -2240,6 +2312,27 @@ impl App {
                         }
                         ui.add_space(4.0);
 
+                        if q.is_empty() {
+                            for i in [0, 1] {
+                                if sidebar_nav_item(
+                                    ui,
+                                    p,
+                                    ("pinned", i),
+                                    ICONS[i],
+                                    PAGES[i].name,
+                                    self.page == i,
+                                    self.settings.stars.contains(&i),
+                                    active_task_page == Some(i),
+                                    false,
+                                    anim_time,
+                                )
+                                .clicked()
+                                {
+                                    target = Some((i, None));
+                                }
+                            }
+                            ui.separator();
+                        }
                         let footer_reserve = 48.0;
                         ui.scope(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.5;
@@ -2249,8 +2342,13 @@ impl App {
                                 .animated(!reduced_motion)
                                 .max_height((ui.available_height() - footer_reserve).max(140.0))
                                 .show(ui, |ui| {
-                                    let fav =
-                                        self.settings.stars.iter().copied().collect::<Vec<_>>();
+                                    let fav = self
+                                        .settings
+                                        .stars
+                                        .iter()
+                                        .copied()
+                                        .filter(|i| !matches!(i, 0 | 1 | 25))
+                                        .collect::<Vec<_>>();
                                     let mut first = None;
                                     let mut any_group_shown = false;
                                     for &(name, group) in
@@ -2259,6 +2357,9 @@ impl App {
                                     {
                                         let mut shown = false;
                                         for &i in group {
+                                            if q.is_empty() && matches!(i, 0 | 1 | 25) {
+                                                continue;
+                                            }
                                             let page = &PAGES[i];
                                             if !q.is_empty()
                                                 && (name == "FAVORİLER"
@@ -2272,28 +2373,32 @@ impl App {
                                             }
                                             if !shown {
                                                 if any_group_shown {
-                                                    ui.add_space(9.0);
+                                                    ui.add_space(4.0);
                                                 }
-                                                let (hdr_rect, _) = ui.allocate_exact_size(
-                                                    vec2(ui.available_width(), 16.0),
-                                                    Sense::hover(),
-                                                );
-                                                ui.painter().text(
-                                                    pos2(
-                                                        hdr_rect.left() + 8.0,
-                                                        hdr_rect.center().y,
-                                                    ),
-                                                    Align2::LEFT_CENTER,
+                                                let collapsed =
+                                                    self.settings.collapsed.contains(name);
+                                                if group_heading(
+                                                    ui,
+                                                    p,
                                                     name,
-                                                    FontId::new(
-                                                        10.5,
-                                                        FontFamily::Name("bold".into()),
-                                                    ),
-                                                    p.muted,
-                                                );
-                                                ui.add_space(2.0);
+                                                    collapsed,
+                                                    !q.is_empty(),
+                                                    anim_time,
+                                                ) {
+                                                    if !self.settings.collapsed.remove(name) {
+                                                        self.settings
+                                                            .collapsed
+                                                            .insert(name.to_owned());
+                                                    }
+                                                    save_groups = true;
+                                                }
                                                 shown = true;
                                                 any_group_shown = true;
+                                                if q.is_empty()
+                                                    && self.settings.collapsed.contains(name)
+                                                {
+                                                    break;
+                                                }
                                             }
                                             let is_first = first.is_none();
                                             first.get_or_insert((i, None));
@@ -2431,6 +2536,9 @@ impl App {
                     self.open(i);
                 }
             });
+        if save_groups {
+            self.save_ui(ctx);
+        }
     }
     fn header(&mut self, ui: &mut Ui, p: Palette, transition_t: f32) {
         let ctx = ui.ctx().clone();
@@ -4525,6 +4633,22 @@ mod tests {
             .unwrap();
         assert_eq!(hit.page, 2);
         assert!(hit.key.contains(&fold("TELEMETRY.TASKS.OFF")));
+    }
+    #[test]
+    fn collapsed_groups_persist_and_navigation_reveals_only_the_target() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(s.collapsed.is_empty());
+        s.collapsed
+            .extend(GROUPS.iter().map(|(name, _)| name.to_string()));
+        let mut restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        for pinned in [0, 1, 25] {
+            restored.reveal_page(pinned);
+        }
+        assert_eq!(restored.collapsed, s.collapsed);
+        restored.reveal_page(22);
+        assert!(!restored.collapsed.contains("OPTİMİZASYON"));
+        assert_eq!(restored.collapsed.len(), GROUPS.len() - 1);
     }
     #[test]
     fn routes() {
