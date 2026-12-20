@@ -5,7 +5,9 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.9.4
+## WinOpt UI · 1.9.5
+
+**Profiller → Analiz et** önerinin nedenini ve ölçüm saatini gösterir. Otomatik modda 8 GiB üzerindeki sistemlerde RAM kullanımı %85’e ulaşırsa WinOpt yarım saniye sonra yeniden ölçer.
 
 Bu dalda **winopt.exe** doğrudan WinOpt’un Direct3D 11 motoruyla açılır. 34 ekranın tamamında aynı pencereyi kullanın. **Ctrl+K** ile ekran veya ayar arayın. Grafik sürücüsü kullanılamadığında yazılımsal çizim (WARP) devreye girer.
 
