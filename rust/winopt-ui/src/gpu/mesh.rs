@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use windows::Win32::Foundation::RECT;
 
 const SHADER: &str = r#"
+cbuffer Projection:register(b0) { float4 transform; };
 struct V { float4 position:SV_POSITION; float2 uv:TEXCOORD; float4 color:COLOR; };
 V vs(float2 p:POSITION,float2 uv:TEXCOORD,float4 c:COLOR){
- V v; v.position=float4(p,0,1); v.uv=uv; v.color=c; return v;
+ V v; v.position=float4(p*transform.xy+transform.zw,0,1); v.uv=uv; v.color=c; return v;
 }
 Texture2D atlas:register(t0);
 SamplerState linearClamp:register(s0);
@@ -133,6 +134,8 @@ impl Stream {
 
 struct Pass {
     gpu: Gpu,
+    projection: ID3D11Buffer,
+    transform: Option<[f32; 4]>,
     vertices: Stream,
     indices: Stream,
 }
@@ -156,6 +159,7 @@ impl Pass {
         let mut sampler = None;
         let mut raster = None;
         let mut blend = None;
+        let mut projection = None;
         let mut state = D3D11_BLEND_DESC::default();
         state.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
             BlendEnable: true.into(),
@@ -225,11 +229,24 @@ impl Pass {
             c.RSSetState(raster.as_ref());
             c.IASetInputLayout(layout.as_ref());
             c.VSSetShader(vertex.as_ref(), None);
+            d.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: size_of::<[f32; 4]>() as u32,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut projection),
+            )?;
+            c.VSSetConstantBuffers(0, Some(std::slice::from_ref(&projection)));
             c.PSSetShader(pixel.as_ref(), None);
             c.PSSetSamplers(0, Some(&[sampler]));
         }
         Ok(Self {
             gpu,
+            projection: projection.ok_or(E_FAIL)?,
+            transform: None,
             vertices: Stream::default(),
             indices: Stream::default(),
         })
@@ -278,8 +295,6 @@ impl Painter {
         self.points.clear();
         self.indices.clear();
         self.batches.clear();
-        let sx = 2. * scale / self.size[0] as f32;
-        let sy = 2. * scale / self.size[1] as f32;
         for item in items {
             let Some(rect) = clip(item.clip_rect, scale, self.size) else {
                 continue;
@@ -297,10 +312,7 @@ impl Painter {
                 count: m.indices.len() as u32,
                 base: self.points.len() as i32,
             });
-            self.points.extend(m.vertices.iter().map(|v| Point {
-                pos: egui::pos2(v.pos.x * sx - 1., 1. - v.pos.y * sy),
-                ..*v
-            }));
+            self.points.extend_from_slice(&m.vertices);
             self.indices.extend_from_slice(&m.indices);
         }
         Ok(())
@@ -370,22 +382,31 @@ impl Painter {
             }
         }
         self.prepare(scale, items)?;
-        if self.render(hwnd, warp, capture).is_err() {
+        if self.render(hwnd, warp, capture, scale).is_err() {
             self.release();
-            self.render(hwnd, true, capture)?;
+            self.render(hwnd, true, capture, scale)?;
         }
         for id in delta.free {
             self.textures.remove(&id);
         }
         Ok(())
     }
-    fn render(&mut self, hwnd: HWND, warp: bool, _capture: bool) -> Result<()> {
+    fn render(&mut self, hwnd: HWND, warp: bool, _capture: bool, scale: f32) -> Result<()> {
         let [w, h] = self.size;
         if self.pass.is_none() {
             self.pass = Some(Pass::new(Gpu::new(hwnd, w, h, warp, true)?)?)
         }
         let p = self.pass.as_mut().ok_or(E_FAIL)?;
         let g = &p.gpu;
+        let transform = [2. * scale / w as f32, -2. * scale / h as f32, -1., 1.];
+        if p.transform != Some(transform) {
+            // The complete 16-byte buffer is copied before UpdateSubresource returns.
+            unsafe {
+                g.context
+                    .UpdateSubresource(&p.projection, 0, None, transform.as_ptr().cast(), 0, 0)
+            };
+            p.transform = Some(transform);
+        }
         for t in self.textures.values_mut() {
             if t.view.is_none() {
                 t.upload(g)?
@@ -432,6 +453,116 @@ impl Painter {
 mod tests {
     use super::*;
     use egui::{Color32, Rect, epaint::Mesh, pos2};
+    #[test]
+    #[ignore = "manual release timing, no GPU or presentation"]
+    fn measure_prepare() {
+        let mut mesh = Mesh::default();
+        for i in 0..250 {
+            mesh.add_colored_rect(
+                Rect::from_min_size(pos2(i as f32, 12.), egui::vec2(4., 8.)),
+                Color32::WHITE,
+            );
+        }
+        let items = vec![
+            ClippedPrimitive {
+                clip_rect: Rect::EVERYTHING,
+                primitive: Primitive::Mesh(mesh),
+            };
+            64
+        ];
+        let mut p = Painter {
+            size: [1920, 1080],
+            ..Default::default()
+        };
+        let mut samples = Vec::new();
+        for i in 0..1100 {
+            let start = std::time::Instant::now();
+            p.prepare(1.25, std::hint::black_box(&items)).unwrap();
+            std::hint::black_box(&p);
+            if i >= 100 {
+                samples.push(start.elapsed().as_nanos());
+            }
+        }
+        samples.sort_unstable();
+        println!(
+            "64k vertices prepare ns median={} p95={}",
+            samples[499], samples[949]
+        );
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    #[ignore = "requires a Windows desktop and hardware D3D11"]
+    fn verify_projection_pixels() {
+        use windows::{Win32::UI::WindowsAndMessaging::*, core::w};
+        // The test owns this hidden window and drops both swap chains before destruction.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("WinOpt test"),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                120,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        for warp in [false, true] {
+            let mut p = Painter::default();
+            let mut mesh = Mesh::default();
+            mesh.add_colored_rect(
+                Rect::from_min_max(pos2(8., 8.), pos2(48., 40.)),
+                Color32::RED,
+            );
+            let items = [ClippedPrimitive {
+                clip_rect: Rect::from_min_max(pos2(16., 0.), pos2(64., 64.)),
+                primitive: Primitive::Mesh(mesh),
+            }];
+            let mut delta = TexturesDelta::default();
+            delta.set.push((
+                TextureId::Managed(0),
+                egui::epaint::ImageDelta::full(
+                    ColorImage::filled([1, 1], Color32::WHITE),
+                    egui::TextureOptions::LINEAR,
+                ),
+            ));
+            for (size, scale) in [
+                ([128, 96], 1.),
+                ([128, 96], 1.25),
+                ([160, 112], 1.5),
+                ([160, 112], 2.),
+            ] {
+                unsafe {
+                    p.paint(
+                        hwnd,
+                        size,
+                        scale,
+                        &items,
+                        std::mem::take(&mut delta),
+                        (warp, true),
+                    )
+                }
+                .unwrap();
+                assert_eq!(p.pass.as_ref().unwrap().gpu.is_warp(), warp);
+                let frame = p.screenshot.take().unwrap();
+                for (i, pixel) in frame.pixels.iter().enumerate() {
+                    let x = (i % frame.width()) as f32 / scale;
+                    let y = (i / frame.width()) as f32 / scale;
+                    assert_eq!(
+                        *pixel == Color32::RED,
+                        (16.0..48.0).contains(&x) && (8.0..40.0).contains(&y)
+                    );
+                }
+            }
+        }
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
     #[test]
     fn dpi_clipping_rounds_shared_edges_and_skips_empty_regions() {
         let a = Rect::from_min_max(pos2(-20., 0.), pos2(11., 100.));
@@ -489,7 +620,7 @@ mod tests {
         assert_eq!(p.batches[1].base, 4);
         assert_eq!(p.batches[1].start, 6);
         assert_eq!(p.indices[..6], p.indices[6..]);
-        assert_eq!(p.points[0].pos, pos2(-1., 1.));
+        assert_eq!(p.points[0].pos, pos2(0., 0.));
         let ptr = p.points.as_ptr();
         p.prepare(2., &items).unwrap();
         assert_eq!(p.points.as_ptr(), ptr);
