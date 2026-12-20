@@ -249,6 +249,23 @@ fn path_target(raw: &std::ffi::OsStr) -> Option<String> {
         .map(|exe| exe.display().to_string())
 }
 
+// Reporting only. Registration and removal retain their exact ownership checks.
+fn same_status_target(a: &str, b: &str) -> bool {
+    if same(a, b) {
+        return true;
+    }
+    let local = |s: &str| {
+        let p = Path::new(s.trim().trim_matches('"'));
+        if !p.is_absolute()
+            || !matches!(p.components().next(),Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::Disk(_)))
+        {
+            return None;
+        }
+        p.canonicalize().ok()
+    };
+    matches!((local(a),local(b)),(Some(left),Some(right)) if left==right)
+}
+
 fn status(
     hkcu: &RegKey,
     current: &Path,
@@ -279,7 +296,7 @@ fn status(
         ),
     ] {
         let text = match target {
-            Ok(path) if same(&path, &current) => "Bu kopya".to_owned(),
+            Ok(path) if same_status_target(&path, &current) => "Bu kopya".to_owned(),
             Ok(path) => {
                 differs = true;
                 path
@@ -363,6 +380,26 @@ mod tests {
         );
         assert!(menu.join("WinOpt Rust.lnk").metadata().unwrap().len() > 0);
         let exe = b.join("winopt.exe");
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
+        let mut buf = vec![0u16; 32768];
+        // SAFETY: NUL-terminated source, destination length in UTF-16 code units.
+        let len = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+                wide.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        } as usize;
+        if len > 0 && len < buf.len() {
+            let short = String::from_utf16(&buf[..len]).unwrap();
+            assert!(same_status_target(&short, exe.to_str().unwrap()));
+            assert!(!same_status_target(
+                &short,
+                a.join("winopt.exe").to_str().unwrap()
+            ));
+        }
+        assert!(!same_status_target("missing.exe", "another.exe"));
         let paths = std::env::join_paths([&a, &b]).unwrap();
         let stale = status(&base, &exe, Ok(menu.clone()), &paths);
         assert!(stale.contains("Başlat • Bu kopya"), "{stale}");
