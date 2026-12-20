@@ -5,7 +5,7 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 2.0.0
+## WinOpt UI · 2.0.1
 
 [**Windows x64 kurulumunu indir**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Setup.exe) · [Taşınabilir ZIP](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Rust-win-x64.zip) · [Doğrulama ve dağıtım](rust/DAGITIM.md)
 
