@@ -2623,7 +2623,7 @@ dependencies = [
 
 [[package]]
 name = "winopt"
-version = "1.9.8"
+version = "1.9.9"
 dependencies = [
  "base64",
  "chrono",
@@ -2646,7 +2646,7 @@ dependencies = [
 
 [[package]]
 name = "winopt-ui"
-version = "1.9.8"
+version = "1.9.9"
 dependencies = [
  "bytemuck",
  "egui",
