@@ -5,7 +5,9 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.9.6
+## WinOpt UI · 1.9.7
+
+**DNS testi** yanıt oranı ve P95 gecikmesini gösterir. **Disk temizliği** geçmişinde kategori bazında sonucu, **Donanım** ekranında önceki başarılı taramaya göre değişen bileşen bilgilerini inceleyebilirsiniz.
 
 **Kare süreleri → Tekrarlı ölçümler** aynı kaynak ve kayıt türündeki üçer koşunun medyanlarını karşılaştırır. Sahne ve çözünürlüğü kontrol ettikten sonra ayrı bir seri raporu kaydedebilirsiniz.
 
