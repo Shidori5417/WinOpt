@@ -53,8 +53,57 @@ fn run(verify: bool) -> Result<()> {
     }
     Ok(())
 }
+fn matches_archive(path: &std::path::Path, expected: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == expected.len() as u64)
+    {
+        return false;
+    }
+    let mut buffer = [0; 65536];
+    for part in expected.chunks(buffer.len()) {
+        let slice = &mut buffer[..part.len()];
+        if file.read_exact(slice).is_err() || slice != part {
+            return false;
+        }
+    }
+    matches!(file.read(&mut buffer[..1]), Ok(0))
+}
+#[test]
+fn archive_verification_detects_same_size_changes_and_truncation() {
+    let path = std::env::temp_dir().join(format!("winopt-package-test-{}.zip", std::process::id()));
+    let mut data = vec![42u8; 65537];
+    use std::io::Write;
+    std::fs::File::create_new(&path)
+        .unwrap()
+        .write_all(&data)
+        .unwrap();
+    assert!(matches_archive(&path, &data));
+    data[65536] = 0;
+    assert!(!matches_archive(&path, &data));
+    assert!(!matches_archive(&path, &data[..65536]));
+    std::fs::remove_file(path).unwrap();
+}
 fn main() {
-    let verify = std::env::args_os().nth(1).is_some_and(|v| v == "--verify");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let verify = match args.as_slice() {
+        [] => false,
+        [flag] if flag == "--verify" => true,
+        [flag, path] if flag == "--verify-against" => {
+            if !matches_archive(
+                std::path::Path::new(path),
+                include_bytes!(concat!(env!("OUT_DIR"), "/payload.zip")),
+            ) {
+                std::process::exit(1)
+            }
+            true
+        }
+        _ => std::process::exit(2),
+    };
     if let Err(e) = run(verify) {
         if !verify {
             dialog(&e, MB_OK | MB_ICONERROR);

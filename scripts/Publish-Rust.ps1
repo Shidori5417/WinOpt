@@ -98,7 +98,12 @@ try {
 }
 $setup = Join-Path $out 'WinOpt-Setup.exe'
 Copy-Item -LiteralPath "$target\release\winopt-setup.exe" -Destination $setup
-$probe = Start-Process -FilePath $setup -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
+$info = (Get-Item -LiteralPath $setup).VersionInfo
+if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version -or
+    $info.OriginalFilename -ne 'winopt-setup.exe' -or $info.ProductName -ne 'WinOpt Rust') {
+    throw 'Incorrect setup metadata'
+}
+$probe = Start-Process -FilePath $setup -ArgumentList @('--verify-against', ('"' + $zip + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($probe.ExitCode -ne 0) { throw 'Embedded package verification failed' }
 ((Get-FileHash $setup -Algorithm SHA256).Hash + '  WinOpt-Setup.exe') | Set-Content "$setup.sha256" -Encoding ASCII
 Write-Output $zip
