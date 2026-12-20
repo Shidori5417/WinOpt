@@ -208,6 +208,37 @@ impl Scan {
                     action = Some(Action::Inspect(report.key.clone()));
                 }
             });
+            if !report.reason.is_empty() {
+                ui.colored_label(
+                    p.muted,
+                    format!("{}  ·  {}", report.sampled_at, report.reason),
+                );
+            }
+            if manual {
+                ui.label(format!(
+                    "{} öneri  ·  {} etkin  ·  {} uyumsuz  ·  {} okunamadı",
+                    report.pending.len(),
+                    report.active,
+                    report.unsupported,
+                    report.failed
+                ));
+            }
+            if report.skipped > 0 {
+                if report.skipped_risk.checked_add(report.skipped_admin) == Some(report.skipped) {
+                    ui.colored_label(
+                        p.warn,
+                        format!(
+                            "Öneri dışında kalanlar  ·  {} risk düzeyi  ·  {} yönetici izni",
+                            report.skipped_risk, report.skipped_admin
+                        ),
+                    );
+                } else {
+                    ui.colored_label(
+                        p.warn,
+                        format!("{} ayar yetki veya risk nedeniyle atlandı.", report.skipped),
+                    );
+                }
+            }
             if !manual {
                 for line in &report.summary {
                     ui.colored_label(p.muted, line);
@@ -220,10 +251,7 @@ impl Scan {
                     report.unsupported,
                     report.failed
                 );
-                ui.label(format!(
-                    "{counts}  ·  {} yetki veya risk nedeniyle atlandı",
-                    report.skipped
-                ));
+                ui.label(counts);
                 if report.pending.is_empty() {
                     ui.colored_label(p.muted, "Bu profil için uygulanabilir yeni öneri yok.");
                 }

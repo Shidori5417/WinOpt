@@ -251,7 +251,18 @@ impl Profiles {
                 let x = l + 18.;
                 let end = r - 16.;
                 ui.canvas.label(
-                    [x, t + 189., end, t + 219.],
+                    [
+                        x,
+                        t + 189.,
+                        if report.sampled_at.is_empty() || end - x <= 350. {
+                            end
+                        } else if end - x > 510. {
+                            end - 164.
+                        } else {
+                            end - 74.
+                        },
+                        t + 219.,
+                    ],
                     if report.failed > 0 {
                         format!("Eksik analiz   /   {}", report.title)
                     } else {
@@ -261,6 +272,25 @@ impl Profiles {
                     true,
                     s.accent,
                 );
+                if !report.sampled_at.is_empty() && end - x > 350. {
+                    let stamp = if end - x > 510. {
+                        &report.sampled_at
+                    } else {
+                        report.sampled_at.split_whitespace().last().unwrap_or("")
+                    };
+                    ui.canvas.label(
+                        [
+                            end - if end - x > 510. { 158. } else { 68. },
+                            t + 189.,
+                            end,
+                            t + 219.,
+                        ],
+                        stamp,
+                        13.,
+                        false,
+                        s.muted,
+                    );
+                }
                 if let Some(item) = self
                     .detail
                     .checked_sub(1)
@@ -312,7 +342,15 @@ impl Profiles {
                 } else {
                     ui.canvas.label(
                         [x, t + 222., end, t + 249.],
-                        excerpt(&report.description, end - x, 14.),
+                        excerpt(
+                            if report.reason.is_empty() {
+                                &report.description
+                            } else {
+                                &report.reason
+                            },
+                            end - x,
+                            14.,
+                        ),
                         14.,
                         false,
                         s.text,
@@ -329,10 +367,19 @@ impl Profiles {
                     );
                     ui.canvas.label(
                         [x, t + 276., end, t + 301.],
-                        format!(
-                            "{} okunamadı   ·   {} atlandı",
-                            report.failed, report.skipped
-                        ),
+                        if report.skipped_admin.checked_add(report.skipped_risk)
+                            == Some(report.skipped)
+                        {
+                            format!(
+                                "{} okunamadı   ·   Atlanan   {} risk   /   {} yetki",
+                                report.failed, report.skipped_risk, report.skipped_admin
+                            )
+                        } else {
+                            format!(
+                                "{} okunamadı   ·   {} atlandı",
+                                report.failed, report.skipped
+                            )
+                        },
                         14.,
                         report.failed > 0,
                         if report.failed > 0 { s.text } else { s.muted },
