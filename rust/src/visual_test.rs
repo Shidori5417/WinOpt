@@ -23,6 +23,25 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
+fn ready_for_capture(page: usize, overview: bool, audited: Option<usize>) -> bool {
+    match page {
+        0 => overview,
+        2..=7 => audited == Some(page),
+        _ => true,
+    }
+}
+
+#[test]
+fn capture_requires_results_from_the_requested_page() {
+    assert!(!ready_for_capture(0, false, None));
+    assert!(ready_for_capture(0, true, None));
+    for page in 2..=7 {
+        assert!(!ready_for_capture(page, true, Some(page - 1)));
+        assert!(ready_for_capture(page, false, Some(page)));
+    }
+    assert!(ready_for_capture(22, false, None));
+}
+
 pub fn step(
     ctx: &Context,
     files_ready: bool,
@@ -198,6 +217,18 @@ pub fn step(
     };
     let last =
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
+    // Let the first completed frame reach the swap chain before capturing it.
+    // Early-close tests intentionally exercise an unfinished overview scan.
+    let ready = !all || ready_for_capture(page, overview_ready, audited);
+    let was_ready = ctx.data_mut(|d| {
+        let flag = d.get_temp_mut_or_insert_with(Id::new(("ready", page)), || false);
+        std::mem::replace(flag, ready)
+    });
+    if !ready && elapsed - last > 40. {
+        eprintln!("Visual test timed out waiting for page {page}");
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+        return None;
+    }
     let delay = if all {
         0.45
     } else if page == 0 && std::env::var_os("WINOPT_TEST_OVERVIEW").is_some() {
@@ -224,6 +255,8 @@ pub fn step(
         1.
     };
     if (page != 15 || files_ready || std::env::var_os("WINOPT_TEST_FILES").is_none())
+        && ready
+        && was_ready
         && elapsed - last > delay
         && ctx.input(|i| {
             i.viewport().minimized != Some(true)
