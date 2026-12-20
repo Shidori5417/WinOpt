@@ -5,17 +5,14 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.9.9
+## WinOpt UI · 2.0.0
 
-**Profil testi** paketli analiz motorunda dört kullanım amacı için iptal ve yeniden deneme döngülerini kapsar. Görsel test, Profiller ekranını kaydetmeden önce analiz yanıtını bekleyebilir.
+[**Windows x64 kurulumunu indir**](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Setup.exe) · [Taşınabilir ZIP](https://github.com/Shidori5417/WinOpt/releases/latest/download/WinOpt-Rust-win-x64.zip) · [Doğrulama ve dağıtım](rust/DAGITIM.md)
 
-**Oyun oturumu kurtarma** için WinOpt açılırken bekleyen kayıtları kontrol eder. Uyarıdan Oyun kitaplığına gidip Durum ve Oturumu kurtar seçeneklerini kullanabilirsiniz.
-
-**DNS testi** yanıt oranı ve P95 gecikmesini gösterir. **Disk temizliği** geçmişinde kategori bazında sonucu, **Donanım** ekranında önceki başarılı taramaya göre değişen bileşen bilgilerini inceleyebilirsiniz.
-
-**Kare süreleri → Tekrarlı ölçümler** aynı kaynak ve kayıt türündeki üçer koşunun medyanlarını karşılaştırır. Sahne ve çözünürlüğü kontrol ettikten sonra ayrı bir seri raporu kaydedebilirsiniz.
-
-**Profiller → Analiz et** önerinin nedenini ve ölçüm saatini gösterir. Otomatik modda 8 GiB üzerindeki sistemlerde RAM kullanımı %85’e ulaşırsa WinOpt yarım saniye sonra yeniden ölçer.
+- **Profiller** önerinin nedenini, ölçüm zamanını ve atlanan ayarları gösterir. Önerilen profili seçip değişiklikleri önizleyin.
+- **Kare süreleri** aynı koşullardaki üçer ölçümün medyanlarını karşılaştırır.
+- **DNS testi** yanıt oranı ve P95 gecikmesini, **Disk temizliği** kategori bazında sonucu gösterir.
+- **Oyun kitaplığı** bekleyen oyun oturumlarını incelemenizi ve onayınızla geri almanızı sağlar.
 
 Bu dalda **winopt.exe** doğrudan WinOpt’un Direct3D 11 motoruyla açılır. 34 ekranın tamamında aynı pencereyi kullanın. **Ctrl+K** ile ekran veya ayar arayın. Grafik sürücüsü kullanılamadığında yazılımsal çizim (WARP) devreye girer.
 
