@@ -8,6 +8,50 @@ pub struct Hardware {
     time: String,
     error: Option<String>,
     copied: bool,
+    changes: Vec<String>,
+}
+fn changes(old: &[Item], new: &[Item]) -> Vec<String> {
+    use std::collections::BTreeMap;
+    fn collect(rows: &[Item]) -> BTreeMap<&str, Vec<&Vec<String>>> {
+        let mut map = BTreeMap::new();
+        for (name, values, ok) in rows {
+            if *ok && !values.is_empty() {
+                map.entry(name.as_str())
+                    .or_insert_with(Vec::new)
+                    .push(values);
+            }
+        }
+        for values in map.values_mut() {
+            values.sort();
+        }
+        map
+    }
+    let previous = collect(old);
+    collect(new)
+        .into_iter()
+        .filter(|(k, v)| {
+            previous.get(k).is_some_and(|p| p != v)
+                && !old
+                    .iter()
+                    .chain(new)
+                    .any(|(label, parts, ok)| label == k && (!ok || parts.is_empty()))
+        })
+        .map(|(k, _)| k.to_string())
+        .collect()
+}
+#[test]
+fn compare_only_complete_groups() {
+    let mut before = vec![
+        ("Bellek".into(), vec!["8".into()], true),
+        ("Bellek".into(), vec!["16".into()], true),
+    ];
+    let mut after = before.clone();
+    after.reverse();
+    assert!(changes(&before, &after).is_empty());
+    after.pop();
+    assert_eq!(changes(&before, &after), ["Bellek"]);
+    before[0].2 = false;
+    assert!(changes(&before, &after).is_empty());
 }
 impl Hardware {
     pub fn receive(&mut self, result: Result<String, String>) {
@@ -17,6 +61,7 @@ impl Hardware {
                 .map_err(|e| format!("Donanım yanıtı okunamadı • {e}"))
         }) {
             Ok(rows) if rows.iter().any(|r| r.2 && !r.1.is_empty()) => {
+                self.changes = changes(&self.rows, &rows);
                 self.rows = rows;
                 self.time = chrono::Local::now().format("%H:%M:%S").to_string();
                 self.error = None;
@@ -54,6 +99,15 @@ impl Hardware {
                 ui.colored_label(p.muted, format!("Son tarama  ·  {}", self.time));
             }
         });
+        if self.error.is_none() && !self.changes.is_empty() {
+            ui.colored_label(
+                p.accent,
+                format!(
+                    "Önceki başarılı taramaya göre bilgisi değişenler • {}",
+                    self.changes.join(", ")
+                ),
+            );
+        }
         if let Some(e) = &self.error {
             ui.colored_label(p.warn, e);
             if !self.rows.is_empty() {
