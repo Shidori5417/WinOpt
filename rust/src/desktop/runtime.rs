@@ -174,7 +174,8 @@ impl ApplicationHandler<Instant> for Host {
             return;
         }
         if let WindowEvent::KeyboardInput { event: k, .. } = &event
-            && k.physical_key == PhysicalKey::Code(KeyCode::F12)
+            && (k.physical_key == PhysicalKey::Code(KeyCode::F12)
+                || (l.dashboard.is_some() && k.physical_key == PhysicalKey::Code(KeyCode::Escape)))
             && k.state.is_pressed()
             && !k.repeat
         {
@@ -460,7 +461,11 @@ impl Dashboard {
                 if k.repeat
                     && matches!(
                         code,
-                        KeyCode::Space | KeyCode::Enter | KeyCode::KeyT | KeyCode::F5
+                        KeyCode::Space
+                            | KeyCode::Enter
+                            | KeyCode::NumpadEnter
+                            | KeyCode::KeyT
+                            | KeyCode::F5
                     )
                 {
                     return false;
@@ -476,9 +481,7 @@ impl Dashboard {
             _ => return false,
         }
         if i.key.is_some() || i.click.is_some() || i.wheel != 0. {
-            if self.pending.len() < 128 {
-                self.pending.push_back(*i)
-            }
+            queue_input(&mut self.pending, *i);
             i.key = None;
             if i.click.take().is_some() {
                 i.press_origin = None
@@ -488,6 +491,42 @@ impl Dashboard {
         true
     }
 }
+const MAX_PENDING: usize = 128;
+
+fn queue_input(queue: &mut std::collections::VecDeque<Input>, input: Input) {
+    let scroll = |i: &Input| i.click.is_none() && i.key.is_none();
+    if scroll(&input) {
+        if !input.wheel.is_finite() || input.wheel == 0. {
+            return;
+        }
+        // A direction change can hit a scroll boundary. Pointer position determines
+        // the scroll target, so neither should be merged across events.
+        if let Some(last) = queue.back_mut()
+            && scroll(last)
+            && last.pointer == input.pointer
+            && last.shift == input.shift
+            && last.press_origin == input.press_origin
+            && last.dark == input.dark
+            && last.wheel.signum() == input.wheel.signum()
+            && (last.wheel + input.wheel).abs() <= 4096.
+        {
+            last.wheel += input.wheel;
+            return;
+        }
+    }
+    if queue.len() >= MAX_PENDING {
+        if scroll(&input) {
+            return;
+        }
+        // Preserve the order of discrete actions, including keyboard focus changes.
+        let Some(index) = queue.iter().position(scroll) else {
+            return;
+        };
+        queue.remove(index);
+    }
+    queue.push_back(input);
+}
+
 fn key(code: KeyCode) -> Option<u32> {
     use KeyCode::*;
     Some(match code {
@@ -521,4 +560,66 @@ fn key(code: KeyCode) -> Option<u32> {
         Digit9 | Numpad9 => 57,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    fn wheel(value: f32) -> Input {
+        Input {
+            wheel: value,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn merges_fractional_scroll_only_for_the_same_target_and_direction() {
+        let mut q = Default::default();
+        for _ in 0..400 {
+            queue_input(&mut q, wheel(0.25));
+        }
+        queue_input(&mut q, wheel(-1.));
+        queue_input(
+            &mut q,
+            Input {
+                pointer: Some([10., 20.]),
+                ..wheel(-1.)
+            },
+        );
+        queue_input(&mut q, wheel(f32::NAN));
+        assert_eq!(
+            q.iter().map(|i| i.wheel).collect::<Vec<_>>(),
+            [100., -1., -1.]
+        );
+    }
+
+    #[test]
+    fn saturated_scroll_preserves_single_click_and_keyboard_order() {
+        let mut q = Default::default();
+        let tab = Input {
+            key: key(KeyCode::Tab),
+            ..Default::default()
+        };
+        queue_input(&mut q, tab);
+        for _ in 0..MAX_PENDING {
+            queue_input(&mut q, wheel(1.));
+            queue_input(&mut q, wheel(-1.));
+        }
+        let point = Some([15., 30.]);
+        queue_input(
+            &mut q,
+            Input {
+                click: point,
+                press_origin: point,
+                ..Default::default()
+            },
+        );
+        queue_input(&mut q, tab);
+        assert_eq!(q.len(), MAX_PENDING);
+        assert_eq!(q[0].key, Some(9));
+        assert_eq!(q.iter().filter(|i| i.click.is_some()).count(), 1);
+        assert_eq!(q[MAX_PENDING - 2].click, point);
+        assert_eq!(q[MAX_PENDING - 1].key, Some(9));
+    }
 }
