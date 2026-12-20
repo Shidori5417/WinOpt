@@ -640,13 +640,38 @@ fn sidebar_nav_item(
     let icon_color = blend(blend(p.muted, p.fg, hover_t), p.accent, active_t);
     let text_color = blend(p.muted, p.fg, hover_t.max(active_t));
 
-    painter.text(
-        pos2(rect.left() + 20.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        code,
-        icon(code, 15.0),
-        icon_color,
-    );
+    let center = pos2(rect.left() + 20.0, rect.center().y);
+    if code == '\u{1f514}' {
+        let line = Stroke::new(1.3_f32, icon_color);
+        painter.line(
+            [
+                (-6., 4.),
+                (-4.5, 1.),
+                (-4.5, -2.),
+                (-4., -4.),
+                (-2., -6.),
+                (0., -6.5),
+                (2., -6.),
+                (4., -4.),
+                (4.5, -2.),
+                (4.5, 1.),
+                (6., 4.),
+                (-6., 4.),
+            ]
+            .map(|(x, y)| center + vec2(x, y))
+            .to_vec(),
+            line,
+        );
+        painter.line_segment([center + vec2(-1.5, 6.5), center + vec2(1.5, 6.5)], line);
+    } else {
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            code,
+            icon(code, 15.0),
+            icon_color,
+        );
+    }
 
     let right_reserve = if enter_hint {
         26.0
@@ -1156,6 +1181,7 @@ struct App {
     after: Option<Request>,
     admin: bool,
     notice: String,
+    completed_pages: Vec<usize>,
     system: (String, String),
     monitor_error: String,
     motion: MotionPolicy,
@@ -1403,6 +1429,7 @@ impl App {
             after: None,
             admin,
             notice: String::new(),
+            completed_pages: Vec::new(),
             system: facts(),
             monitor_error: String::new(),
             motion,
@@ -1502,6 +1529,7 @@ impl App {
         }
     }
     fn change(&mut self, i: usize) {
+        self.completed_pages.retain(|page| *page != i);
         self.settings.reveal_page(i);
         if matches!(i, 2..=8 | 22) {
             self.ensure_catalogs();
@@ -1879,9 +1907,7 @@ impl App {
                 self.states[i].result = Some(r);
             }
             self.task = None;
-            if i != self.page {
-                self.notice = format!("{} ekranında sonuç hazır.", PAGES[i].name);
-            }
+            self.note_completion(i);
         }
         if ctx.input(|i| i.viewport().minimized == Some(true)) || self.paused {
             self.suspended = true;
@@ -1991,6 +2017,13 @@ impl App {
             );
         }
     }
+    fn note_completion(&mut self, page: usize) {
+        if self.page != page {
+            self.completed_pages.retain(|p| *p != page);
+            self.completed_pages.insert(0, page);
+        }
+    }
+
     fn sidebar(&mut self, ctx: &Context, p: Palette) {
         let mut save_groups = false;
         let anim_time = self.anim_time();
@@ -2333,7 +2366,7 @@ impl App {
                             }
                             ui.separator();
                         }
-                        let footer_reserve = 48.0;
+                        let footer_reserve = 92.0;
                         ui.scope(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.5;
                             ScrollArea::vertical()
@@ -2508,6 +2541,51 @@ impl App {
                             Stroke::new(1.0_f32, p.border),
                         );
                         ui.add_space(6.0);
+                        let count = self.completed_pages.len();
+                        let title = if count == 0 {
+                            "Bildirimler".to_owned()
+                        } else {
+                            format!("Bildirimler  ·  {count}")
+                        };
+                        let inbox = sidebar_nav_item(
+                            ui,
+                            p,
+                            "inbox",
+                            '\u{1f514}',
+                            &title,
+                            false,
+                            false,
+                            count > 0,
+                            false,
+                            anim_time,
+                        );
+                        Popup::menu(&inbox).width(260.).show(|ui| {
+                            ui.set_min_width(240.);
+                            ui.label(bold("Arka plan sonuçları", 15.));
+                            ui.separator();
+                            if count == 0 {
+                                ui.colored_label(p.muted, "Bekleyen bildirim yok.");
+                            } else {
+                                ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                                    for &page in &self.completed_pages {
+                                        if ui
+                                            .add_sized(
+                                                [ui.available_width(), 32.],
+                                                Button::new(PAGES[page].name),
+                                            )
+                                            .clicked()
+                                        {
+                                            target = Some((page, None));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                if ui.button("Bildirimleri temizle").clicked() {
+                                    self.completed_pages.clear();
+                                    ui.close();
+                                }
+                            }
+                        });
                         if sidebar_nav_item(
                             ui,
                             p,
@@ -2515,7 +2593,7 @@ impl App {
                             '',
                             "Ayarlar ve sürüm",
                             self.page == 25,
-                            false,
+                            self.settings.stars.contains(&25),
                             active_task_page == Some(25),
                             false,
                             anim_time,
@@ -2884,6 +2962,9 @@ impl App {
                 });
             ui.add_space(6.0);
         }
+    }
+
+    fn task_strip(&mut self, ui: &mut Ui, p: Palette) {
         if let Some((i, j)) = &self.task {
             let reduced_motion = self.effective_reduced_motion();
             Frame::new()
@@ -3161,6 +3242,10 @@ impl App {
     fn page(&mut self, ui: &mut Ui, p: Palette) {
         let i = self.page;
         let page = &PAGES[i];
+        if i == 22 {
+            ui.label(bold(page.name, 24.));
+            ui.colored_label(p.muted, page.hint);
+        }
         if matches!(i, 22 | 26) {
             use crate::advice_view::Action;
             let busy = self.task.is_some() || self.pending.is_some();
@@ -3651,38 +3736,40 @@ impl App {
             self.dashboard(ui, p);
             return;
         }
-        ui.horizontal(|ui| {
-            ui.label(bold(page.name, 24.));
-            if matches!(i, 1 | 9) {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if p.button(ui, if self.paused { "Devam et" } else { "Duraklat" }, false)
-                        .clicked()
-                    {
-                        self.paused = !self.paused;
-                        self.monitor_error.clear();
-                        self.net.suspend();
-                        self.suspended = true;
-                        self.fallback = [None; 3];
-                        self.fallback_due = Instant::now();
-                        ui.ctx().request_repaint();
-                    }
-                    if i == 1 {
-                        let (label, command) = page.actions[0];
-                        if ui
-                            .add_enabled_ui(self.task.is_none(), |ui| p.button(ui, label, true))
-                            .inner
+        if i != 22 {
+            ui.horizontal(|ui| {
+                ui.label(bold(page.name, 24.));
+                if matches!(i, 1 | 9) {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if p.button(ui, if self.paused { "Devam et" } else { "Duraklat" }, false)
                             .clicked()
                         {
-                            self.action(ui.ctx(), label, command);
+                            self.paused = !self.paused;
+                            self.monitor_error.clear();
+                            self.net.suspend();
+                            self.suspended = true;
+                            self.fallback = [None; 3];
+                            self.fallback_due = Instant::now();
+                            ui.ctx().request_repaint();
                         }
-                    }
-                });
+                        if i == 1 {
+                            let (label, command) = page.actions[0];
+                            if ui
+                                .add_enabled_ui(self.task.is_none(), |ui| p.button(ui, label, true))
+                                .inner
+                                .clicked()
+                            {
+                                self.action(ui.ctx(), label, command);
+                            }
+                        }
+                    });
+                }
+            });
+            if i != 1 {
+                ui.colored_label(p.muted, page.hint);
             }
-        });
-        if i != 1 {
-            ui.colored_label(p.muted, page.hint);
+            ui.add_space(5.);
         }
-        ui.add_space(5.);
         if i == 1 {
             self.metrics.monitor(
                 ui,
@@ -3970,10 +4057,15 @@ impl App {
                         } else {
                             t == page.actions[0].1
                         };
-                        let enabled = !(2..=7).contains(&i)
-                            || !t.starts_with("apply ")
-                            || (self.states[i].audit.is_some()
-                                && !self.states[i].selected.is_empty());
+                        let enabled = if i == 22 {
+                            t.starts_with("profiles inspect ")
+                                || !self.states[i].selected.is_empty()
+                        } else {
+                            !(2..=7).contains(&i)
+                                || !t.starts_with("apply ")
+                                || (self.states[i].audit.is_some()
+                                    && !self.states[i].selected.is_empty())
+                        };
                         if ui
                             .add_enabled_ui(enabled, |ui| p.button(ui, label, primary))
                             .inner
@@ -4009,7 +4101,13 @@ impl App {
         if let Some((label, t)) = action {
             self.action(ui.ctx(), label, t)
         }
-        if !matches!(i, 2..=9 | 17 | 18) {
+        if i == 22 && self.states[i].selected.is_empty() {
+            ui.colored_label(
+                p.muted,
+                "Önizlemek, uygulamak veya kaydetmek için bir profil ya da ayar seçin.",
+            );
+        }
+        if !matches!(i, 2..=9 | 17 | 18 | 22) {
             self.links(ui, i);
         }
         if i == 18
@@ -4397,6 +4495,16 @@ impl App {
         self.poll(ctx);
         let p = Palette::get(self.settings.light);
         self.sidebar(ctx, p);
+        if self.task.is_some() {
+            TopBottomPanel::bottom("active-task")
+                .resizable(false)
+                .frame(
+                    Frame::new()
+                        .fill(p.bg)
+                        .inner_margin(Margin::symmetric(20, 4)),
+                )
+                .show(ctx, |ui| self.task_strip(ui, p));
+        }
         if self.pending.is_none()
             && self.access.is_none()
             && let Some(path) =
@@ -4536,6 +4644,7 @@ pub fn run(
         let factor = match scale.as_str() {
             "125" => 1.25,
             "150" => 1.5,
+            "200" => 2.,
             _ => 1.,
         };
         let size = if std::env::var_os("WINOPT_TEST_HEALTH_COMPACT").is_some() {
@@ -4633,6 +4742,19 @@ mod tests {
             .unwrap();
         assert_eq!(hit.page, 2);
         assert!(hit.key.contains(&fold("TELEMETRY.TASKS.OFF")));
+    }
+    #[test]
+    fn background_results_are_unique_and_preserve_warnings() {
+        let ctx = Context::default();
+        let mut app = App::start_desktop(&ctx, None, SessionLog::disabled(), false);
+        app.notice = "Uyarı".into();
+        for page in [25, 30, 25, 0] {
+            app.note_completion(page);
+        }
+        assert_eq!(app.completed_pages, [25, 30]);
+        assert_eq!(app.notice, "Uyarı");
+        app.open(25);
+        assert_eq!(app.completed_pages, [30]);
     }
     #[test]
     fn collapsed_groups_persist_and_navigation_reveals_only_the_target() {

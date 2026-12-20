@@ -54,6 +54,7 @@ pub fn step(
         let factor = match scale.as_str() {
             "125" => 1.25,
             "150" => 1.5,
+            "200" => 2.,
             _ => 1.,
         };
         if ctx.zoom_factor() != factor {
@@ -148,7 +149,9 @@ pub fn step(
         if all {
             return true;
         }
-        if std::env::var_os("WINOPT_TEST_REDESIGN").is_some() {
+        if std::env::var_os("WINOPT_TEST_PROFILES").is_some() {
+            *id == 22
+        } else if std::env::var_os("WINOPT_TEST_REDESIGN").is_some() {
             matches!(*id, 0 | 2 | 18)
         } else if std::env::var_os("WINOPT_TEST_FRAME_PICKER").is_some() {
             *id == 18
