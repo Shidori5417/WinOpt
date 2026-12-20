@@ -1107,6 +1107,9 @@ fn tweak_links(cats: &[Option<Value>]) -> Vec<TweakLink> {
             continue;
         };
         for row in rows {
+            if row["exclusiveGroup"] == "gaming.gpu" {
+                continue;
+            }
             if let (Some(id), Some(title)) = (row["id"].as_str(), row["title"].as_str()) {
                 links.push(TweakLink {
                     page,
@@ -1120,10 +1123,16 @@ fn tweak_links(cats: &[Option<Value>]) -> Vec<TweakLink> {
     links
 }
 fn catalogs() -> Vec<Option<Value>> {
-    let mut cats: Vec<_> = (0..PAGES.len()).map(catalog).collect();
+    (0..PAGES.len()).map(catalog).collect()
+}
+fn profile_catalog(cats: &[Option<Value>]) -> Value {
     let mut combined = Vec::new();
     for c in cats[2..=7].iter().flatten() {
         for row in c["tweaks"].as_array().into_iter().flatten() {
+            // Per-game cards depend on a local executable and are never profile entries.
+            if row["exclusiveGroup"] == "gaming.gpu" {
+                continue;
+            }
             let mut entry = serde_json::json!({});
             for key in [
                 "id",
@@ -1139,8 +1148,9 @@ fn catalogs() -> Vec<Option<Value>> {
             combined.push(entry);
         }
     }
-    cats[22] = Some(serde_json::json!({"tweaks":combined}));
-    cats
+    let mut profile = serde_json::json!({});
+    profile["tweaks"] = Value::Array(combined);
+    profile
 }
 fn dns_suggestion<'a>(id: &str, network: &'a Value) -> Option<&'a str> {
     network["tweaks"]
@@ -1239,7 +1249,6 @@ impl App {
             .appearance(ctx.system_theme().map(|t| t == Theme::Light))
             .0;
         settings.stars.retain(|i| *i < PAGES.len());
-        let cats = catalogs();
         settings.recent.retain(|i| *i < PAGES.len());
         settings.recent.truncate(4);
         let admin = unsafe { IsUserAnAdmin() != 0 };
@@ -1287,8 +1296,8 @@ impl App {
             driver_scan: false,
             page: 0,
             states: (0..PAGES.len()).map(State::new).collect(),
-            finder: tweak_links(&cats),
-            cats,
+            finder: Vec::new(),
+            cats: Vec::new(),
             query: String::new(),
             settings,
             prev: Vec::new(),
@@ -1333,6 +1342,7 @@ impl App {
             elevating: false,
         };
         if let Some(token) = resume {
+            app.ensure_catalogs();
             if let Some(page) = catalog_session::restore(&token, &mut app.cats, &mut app.states) {
                 app.change(page);
                 app.notice =
@@ -1416,7 +1426,18 @@ impl App {
         }
         self.notice = "Arayüz tercihleri diske kaydedilemedi.".into();
     }
+    fn ensure_catalogs(&mut self) {
+        if self.cats.is_empty() {
+            self.cats = catalogs();
+        }
+    }
     fn change(&mut self, i: usize) {
+        if matches!(i, 2..=8 | 22) {
+            self.ensure_catalogs();
+            if i == 22 && self.cats[22].is_none() {
+                self.cats[22] = Some(profile_catalog(&self.cats));
+            }
+        }
         if (2..=7).contains(&i) {
             self.states[i].scan_due = true;
         }
@@ -2211,6 +2232,12 @@ impl App {
                         }
 
                         let q = fold(self.query.trim());
+                        if !q.is_empty() && self.finder.is_empty() {
+                            if self.cats.is_empty() {
+                                self.cats = catalogs();
+                            }
+                            self.finder = tweak_links(&self.cats);
+                        }
                         ui.add_space(4.0);
 
                         let footer_reserve = 48.0;
@@ -3670,7 +3697,7 @@ impl App {
             self.links(ui, i);
             return;
         }
-        let cat = self.cats[i].is_some();
+        let cat = self.cats.get(i).is_some_and(Option::is_some);
         if (2..=7).contains(&i) {
             if self.states[i].scan_due
                 && self.task.is_none()
@@ -3889,7 +3916,7 @@ impl App {
             }
             self.states[i].output(ui, p, i);
         }
-        if let Some(cat) = &self.cats[i] {
+        if let Some(Some(cat)) = self.cats.get(i) {
             self.states[i].catalog(ui, p, cat, i);
         }
     }
@@ -4459,15 +4486,36 @@ mod tests {
         assert!(old.light && !old.system_theme);
     }
     #[test]
+    fn overview_defers_catalogs_and_transient_gpu_rows_stay_local() {
+        let ctx = Context::default();
+        let mut app = App::start_desktop(&ctx, None, SessionLog::disabled(), false);
+        assert!(app.cats.is_empty() && app.finder.is_empty());
+        app.open(8);
+        assert!(app.cats[7].is_some() && app.cats[22].is_none());
+        app.open(4);
+        app.states[4].select_game(app.cats[4].as_mut().unwrap(), Some(r"C:\Game.exe".into()));
+        assert_eq!(tweak_links(&app.cats).len(), 106);
+        app.open(22);
+        let entries = |app: &App| {
+            app.cats[22].as_ref().unwrap()["tweaks"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(entries(&app), 106);
+        let ptr = app.cats.as_ptr();
+        app.open(0);
+        app.open(22);
+        assert_eq!(ptr, app.cats.as_ptr());
+        assert_eq!(entries(&app), 106);
+    }
+    #[test]
     fn finder_indexes_each_setting_once_in_its_own_catalog() {
         let cats = catalogs();
         let links = tweak_links(&cats);
         assert_eq!(
             links.len(),
-            cats[22].as_ref().unwrap()["tweaks"]
-                .as_array()
-                .unwrap()
-                .len()
+            profile_catalog(&cats)["tweaks"].as_array().unwrap().len()
         );
         let unique: BTreeSet<_> = links.iter().map(|l| &l.id).collect();
         assert_eq!(unique.len(), links.len());
@@ -4502,7 +4550,8 @@ mod tests {
     #[test]
     fn custom_profile_roundtrip_uses_selected_ids() {
         let cats = catalogs();
-        let items = cats[22].as_ref().unwrap()["tweaks"].as_array().unwrap();
+        let profile = profile_catalog(&cats);
+        let items = profile["tweaks"].as_array().unwrap();
         assert_eq!(items.len(), 106);
         for preset in crate::presets::PRESETS {
             let mut s = State::new(22);
@@ -5189,7 +5238,7 @@ mod tests {
         app.admin = false;
         app.settings.light = false;
         app.settings.slow = true;
-        app.page = 2;
+        app.change(2);
         app.states[2].scan_due = false;
         let p = Palette::get(false);
         let output = ctx.run(
