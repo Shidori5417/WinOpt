@@ -59,6 +59,8 @@ fn volumes() -> Vec<Volume> {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct History {
+    #[serde(default)]
+    categories: Vec<CleanupCategory>,
     time: String,
     days: i32,
     groups: Vec<String>,
@@ -67,6 +69,25 @@ struct History {
     skipped: u64,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct CleanupCategory {
+    name: String,
+    planned: u64,
+    deleted: u64,
+    skipped: u64,
+}
+impl CleanupCategory {
+    fn show(&self) {
+        println!(
+            "{} • Planlanan {} • Silinen dosya boyutu {} • {} dosya atlandı",
+            self.name,
+            size(self.planned),
+            size(self.deleted),
+            self.skipped
+        );
+    }
+}
 fn record(json: &str) -> Option<(DateTime<FixedOffset>, History)> {
     let h: History = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
     let time = DateTime::parse_from_rfc3339(&h.time).ok()?;
@@ -119,6 +140,9 @@ fn history(root: &Path) -> Result<(), String> {
             size(h.bytes),
             h.skipped
         );
+        for category in h.categories {
+            category.show();
+        }
     }
     Ok(())
 }
@@ -579,6 +603,7 @@ fn cleanup(
     }
     let (mut log, _) = new_log("CleanupHistory")?;
     let mut result = History {
+        categories: Vec::new(),
         time: Local::now().to_rfc3339(),
         days: days as i32,
         groups: Vec::new(),
@@ -588,9 +613,16 @@ fn cleanup(
     };
     let mut checked_at = std::time::Instant::now();
     for (group, scan) in groups {
-        if !scan.files.is_empty() {
-            result.groups.push(group);
+        if scan.files.is_empty() {
+            continue;
         }
+        result.groups.push(group.clone());
+        let mut category = CleanupCategory {
+            name: group,
+            planned: scan.files.iter().map(|f| f.meta.len()).sum(),
+            deleted: 0,
+            skipped: 0,
+        };
         for item in scan.files {
             if browsers && checked_at.elapsed() >= Duration::from_millis(500) {
                 active.extend(active_browsers());
@@ -599,10 +631,13 @@ fn cleanup(
             if delete_candidate(local, &item, cutoff, browsers.then_some(&active)).is_some() {
                 result.deleted += 1;
                 result.bytes += item.meta.len();
+                category.deleted += item.meta.len();
             } else {
                 result.skipped += 1;
+                category.skipped += 1;
             }
         }
+        result.categories.push(category);
     }
     println!(
         "{} silindi • {} • {} atlandı",
@@ -611,6 +646,10 @@ fn cleanup(
         result.skipped
     );
     save_log(&mut log, &result)?;
+    for category in &result.categories {
+        category.show();
+    }
+    println!("Silinen dosyaların toplam boyutu, diskte açılan boş alandan farklı olabilir.");
     if result.skipped != 0 {
         return Err(
             "Bazı dosyalar değişti veya kullanımda. Ayrıntılar için geçmişi inceleyin.".into(),
@@ -1304,7 +1343,17 @@ mod tests {
     #[test]
     fn history_accepts_csharp_records_only_when_valid() {
         let row = r#"{"Time":"2026-12-12T20:12:10.4445556+00:00","Days":14,"Groups":["Önbellek"],"Deleted":1,"Bytes":13,"Skipped":0}"#;
-        assert_eq!(record(row).unwrap().1.bytes, 13);
+        let mut history = record(row).unwrap().1;
+        assert_eq!(history.bytes, 13);
+        assert!(history.categories.is_empty());
+        history.categories.push(CleanupCategory {
+            name: "Önbellek".into(),
+            planned: 17,
+            deleted: 13,
+            skipped: 1,
+        });
+        let saved = serde_json::to_string(&history).unwrap();
+        assert_eq!(record(&saved).unwrap().1.categories[0].planned, 17);
         assert!(record(&row.replace(":13", ":-1")).is_none());
         assert!(record(&row.replace("[\"Önbellek\"]", "[]")).is_none());
     }
