@@ -286,7 +286,9 @@ impl Live {
             let scale = self.window.scale_factor() as f32;
             let dims = (size.width, size.height, scale);
             if d.dimensions != dims {
-                d.renderer = None;
+                d.renderer = d.renderer.take().and_then(|renderer| {
+                    renderer.resize(size.width, size.height, scale * 96.).ok()
+                });
                 d.dimensions = dims;
             }
             if d.renderer.is_none() {

@@ -21,6 +21,19 @@ impl Renderer {
         let canvas = Canvas::new(w as f32 * 96. / dpi, h as f32 * 96. / dpi, gpu.is_warp());
         Ok(Self { text, gpu, canvas })
     }
+    /// Consume the old surface so a failed resize cannot leave a half-valid renderer.
+    pub fn resize(mut self, w: u32, h: u32, dpi: f32) -> Result<Self> {
+        if w == 0 || h == 0 || !dpi.is_finite() || dpi <= 0. {
+            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+        }
+        // Direct2D retains the back buffer until its render target is dropped.
+        drop(self.text);
+        self.gpu.resize([w, h])?;
+        self.text = text::TextRenderer::new(&self.gpu.surface()?, dpi)?;
+        self.canvas.width = (w as f32 * 96. / dpi).max(1.);
+        self.canvas.height = (h as f32 * 96. / dpi).max(1.);
+        Ok(self)
+    }
     pub fn frame(&mut self, input: Input, app: &mut dyn FnMut(&mut Canvas, Input)) -> Result<()> {
         self.canvas.reset();
         app(&mut self.canvas, input);
@@ -30,6 +43,47 @@ impl Renderer {
     }
 }
 pub type Color = [f32; 4];
+
+#[test]
+#[ignore = "requires a Windows desktop and hardware D3D11"]
+fn resize_quick_view_surfaces() {
+    use windows::{Win32::UI::WindowsAndMessaging::*, core::w};
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            w!("STATIC"),
+            w!("WinOpt resize"),
+            WS_POPUP,
+            0,
+            0,
+            400,
+            240,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+    for warp in [false, true] {
+        let mut renderer = Renderer::new(hwnd, 320, 200, 96., warp).unwrap();
+        assert_eq!(renderer.gpu.is_warp(), warp);
+        for i in 0..100 {
+            let width = 320 + i % 20;
+            let dpi = [96., 120., 144., 192.][i as usize % 4];
+            renderer = renderer.resize(width, 200, dpi).unwrap();
+            renderer
+                .frame(Input::default(), &mut |c, _| {
+                    assert_eq!(c.width, width as f32 * 96. / dpi);
+                    assert_eq!(c.height, 200. * 96. / dpi);
+                    c.rect([0., 0., 100., 40.], [0., 0., 1., 1.]);
+                    c.label([0., 0., 100., 40.], "Ölçüm", 14., false, [1.; 4]);
+                })
+                .unwrap();
+        }
+    }
+    unsafe { DestroyWindow(hwnd) }.unwrap();
+}
 pub type Rect = [f32; 4];
 
 #[derive(Clone, Copy, Default)]

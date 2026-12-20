@@ -282,7 +282,7 @@ impl Gpu {
 }
 
 impl Gpu {
-    fn resize(&mut self, [w, h]: [u32; 2]) -> Result<()> {
+    pub(crate) fn resize(&mut self, [w, h]: [u32; 2]) -> Result<()> {
         unsafe {
             self.context.OMSetRenderTargets(None, None);
             self.target = None;
