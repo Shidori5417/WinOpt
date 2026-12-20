@@ -98,8 +98,37 @@ pub struct State {
     pub audit_error: Option<String>,
     pub scan_due: bool,
     pub game_exe: Option<String>,
+    search: SearchMatches,
     scroll_to_game: bool,
     pub pending_only: bool,
+}
+// A State owns one catalog for its lifetime. Only select_game replaces rows.
+// Keep just the last query and its matches. Audit and selection filters stay live.
+#[derive(Default)]
+struct SearchMatches {
+    query: String,
+    hits: Vec<bool>,
+}
+impl SearchMatches {
+    fn update(&mut self, query: &str, list: &[Value]) {
+        if query.is_empty() {
+            self.query.clear();
+            self.hits.clear();
+            return;
+        }
+        if self.query == query && self.hits.len() == list.len() {
+            return;
+        }
+        query.clone_into(&mut self.query);
+        let needle = fold(query);
+        self.hits.clear();
+        self.hits.extend(list.iter().map(|item| {
+            let text = ["id", "title", "description", "category"]
+                .map(|key| field(item, key))
+                .join(" ");
+            fold(&text).contains(&needle)
+        }));
+    }
 }
 pub fn fold(s: &str) -> String {
     s.replace('İ', "i")
@@ -147,6 +176,7 @@ impl State {
             items.splice(0..0, crate::tweak_report::gpu_cards(path));
         }
         self.game_exe = exe;
+        self.search = SearchMatches::default();
         self.audit = None;
         self.audit_error = None;
         self.result = None;
@@ -940,10 +970,14 @@ impl State {
                     .on_hover_text(path);
             });
         }
-        let search = fold(&self.query);
+        self.search.update(&self.query, list);
         let visible: Vec<&Value> = list
             .iter()
-            .filter(|item| {
+            .enumerate()
+            .filter(|(index, item)| {
+                if !self.query.is_empty() && !self.search.hits[*index] {
+                    return false;
+                }
                 let id = field(item, "id");
                 let row = self.audit.as_ref().and_then(|rows| rows.get(id));
                 if self.pending_only && row.is_some_and(|r| !r.pending()) {
@@ -952,18 +986,11 @@ impl State {
                 if self.chosen_only && !self.selected.contains(id) {
                     return false;
                 }
-                if !search.is_empty() {
-                    let title = field(item, "title");
-                    let desc = field(item, "description");
-                    let cat_name = field(item, "category");
-                    if !fold(&format!("{id} {title} {desc} {cat_name}")).contains(&search) {
-                        return false;
-                    }
-                }
                 true
             })
+            .map(|(_, item)| item)
             .collect();
-        let filtered = !search.is_empty() || self.pending_only || self.chosen_only;
+        let filtered = !self.query.is_empty() || self.pending_only || self.chosen_only;
         if let Some(rows) = &self.audit {
             let complete = rows
                 .values()
@@ -1380,6 +1407,37 @@ fn pick_filtered(folder: bool, exe: bool) -> Option<String> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_cache_preserves_turkish_matches_and_invalidates_replaced_rows() {
+        let mut state = State::new(4);
+        let mut cat = catalog(4).unwrap();
+        let list = cat["tweaks"].as_array().unwrap();
+        for needle in ["İ", "I", "ı", "i", "oyun", "gaming", "xyzzy"] {
+            state.search.update(needle, list);
+            let expected: Vec<_> = list
+                .iter()
+                .map(|v| {
+                    fold(&format!(
+                        "{} {} {} {}",
+                        field(v, "id"),
+                        field(v, "title"),
+                        field(v, "description"),
+                        field(v, "category")
+                    ))
+                    .contains(&fold(needle))
+                })
+                .collect();
+            assert_eq!(state.search.hits, expected);
+        }
+        state.select_game(&mut cat, Some(r"C:\App.exe".into()));
+        assert!(state.search.hits.is_empty());
+        state
+            .search
+            .update("gpu", cat["tweaks"].as_array().unwrap());
+        assert!(state.search.hits[0]);
+        state.search.update("", &[]);
+        assert!(state.search.hits.is_empty());
+    }
     use super::*;
     #[test]
     fn changing_game_drops_only_the_old_gpu_choice() {
