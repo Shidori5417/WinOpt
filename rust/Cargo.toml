@@ -33,7 +33,7 @@ image = ["winopt-ui/capture"]
 [dependencies]
 winopt-ui = { path = "winopt-ui" }
 windows = {version="0.62.2",default-features=false,features=[
- "std","Win32_System_Com_StructuredStorage","Win32_System_Ole","Win32_System_Variant","Win32_UI_Shell",
+ "std","Win32_System_Com_StructuredStorage","Win32_System_Ole","Win32_System_Variant","Win32_UI_Shell","Win32_Storage_FileSystem",
  "Win32_System_Wmi","Win32_System_Rpc","Win32_System_TaskScheduler","Win32_Security",
  "Win32_System_WinRT","Management_Deployment","ApplicationModel","Win32_System_UpdateAgent"
 ]}

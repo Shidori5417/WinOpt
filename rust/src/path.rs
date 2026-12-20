@@ -136,10 +136,15 @@ fn shortcut(exe: &Path, file: &Path) -> windows::core::Result<()> {
     }
 }
 
-fn programs() -> io::Result<std::path::PathBuf> {
+fn programs(create: bool) -> io::Result<std::path::PathBuf> {
     use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
     unsafe {
-        let raw = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_CREATE, None)?;
+        let flags = if create {
+            KF_FLAG_CREATE
+        } else {
+            KF_FLAG_DEFAULT
+        };
+        let raw = SHGetKnownFolderPath(&FOLDERID_Programs, flags, None)?;
         use std::os::windows::ffi::OsStringExt;
         let name = std::ffi::OsString::from_wide(raw.as_wide());
         CoTaskMemFree(Some(raw.as_ptr().cast()));
@@ -203,19 +208,109 @@ pub(crate) fn activate(target: &Path, from: Option<&Path>) -> Result<bool, Strin
     {
         return Ok(false);
     }
-    programs()
+    programs(true)
         .and_then(|menu| activate_at(&hkcu, &menu, target, from))
         .map_err(|e| format!("Başlat ve komut kaydı güncellenemedi • {e}"))
+}
+
+fn shortcut_target(file: &Path) -> io::Result<String> {
+    use windows::{
+        Win32::{
+            System::Com::*,
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+        core::{HSTRING, Interface},
+    };
+    // Read the stored path without invoking Resolve or starting the target.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = (|| {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let persist: IPersistFile = link.cast()?;
+            persist.Load(&HSTRING::from(file), STGM_READ)?;
+            let mut buf = vec![0u16; 32768];
+            link.GetPath(&mut buf, std::ptr::null_mut(), 0)?;
+            let end = buf.iter().position(|&x| x == 0).unwrap_or(buf.len());
+            if end == 0 {
+                return Err(io::Error::other("Kısayol hedefi boş"));
+            }
+            Ok(String::from_utf16_lossy(&buf[..end]))
+        })();
+        CoUninitialize();
+        result
+    }
+}
+
+fn path_target(raw: &std::ffi::OsStr) -> Option<String> {
+    std::env::split_paths(raw)
+        .filter(|dir| dir.is_absolute() && !dir.as_os_str().to_string_lossy().starts_with(r"\\"))
+        .map(|dir| dir.join("winopt.exe"))
+        .find(|exe| exe.is_file())
+        .map(|exe| exe.display().to_string())
+}
+
+fn status(
+    hkcu: &RegKey,
+    current: &Path,
+    menu: io::Result<std::path::PathBuf>,
+    raw: &std::ffi::OsStr,
+) -> String {
+    let read = |key, name| {
+        hkcu.open_subkey(key)
+            .and_then(|k| k.get_value::<String, _>(name))
+    };
+    let install = read(SETTINGS, "RustInstallDir")
+        .map(|dir| Path::new(&dir).join("winopt.exe").display().to_string());
+    let start = menu.and_then(|m| {
+        let file = m.join("WinOpt Rust.lnk");
+        std::fs::metadata(&file)?;
+        shortcut_target(&file)
+    });
+    let current = current.display().to_string();
+    let mut report = format!("WinOpt {}\nBu kopya • {current}", env!("CARGO_PKG_VERSION"));
+    let mut differs = false;
+    for (label, target) in [
+        ("Kurulum", install),
+        ("Başlat", start),
+        ("Komut kaydı", read(KEY, "")),
+        (
+            "Bu oturumun PATH hedefi (yerel)",
+            path_target(raw).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)),
+        ),
+    ] {
+        let text = match target {
+            Ok(path) if same(&path, &current) => "Bu kopya".to_owned(),
+            Ok(path) => {
+                differs = true;
+                path
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => "Kayıt yok".into(),
+            Err(_) => "Okunamadı".into(),
+        };
+        report.push_str(&format!("\n{label} • {text}"));
+    }
+    if differs {
+        report.push_str("\nFarklı bir kopya kayıtlı olabilir. PATH değiştiyse yeni terminal açın. Başlat hedefini güncellemek için istediğiniz sürümün kurulumunu çalıştırın.");
+    }
+    report
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
         [] => {
-            let path = RegKey::predef(HKEY_CURRENT_USER)
-                .open_subkey(KEY)
-                .and_then(|k| k.get_value::<String, _>(""))
-                .unwrap_or_else(|_| "Kayıt yok".into());
-            println!("WinOpt {}\nKomut kaydı • {path}", env!("CARGO_PKG_VERSION"));
+            let exe = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name("winopt.exe");
+            let raw = std::env::var_os("PATH").unwrap_or_default();
+            println!(
+                "{}",
+                status(
+                    &RegKey::predef(HKEY_CURRENT_USER),
+                    &exe,
+                    programs(false),
+                    &raw
+                )
+            );
             Ok(())
         }
         [op, yes] if matches!(op.as_str(), "enable" | "disable") && yes == "--yes" => {
@@ -267,6 +362,15 @@ mod tests {
             b.join("winopt.exe").to_str().unwrap()
         );
         assert!(menu.join("WinOpt Rust.lnk").metadata().unwrap().len() > 0);
+        let exe = b.join("winopt.exe");
+        let paths = std::env::join_paths([&a, &b]).unwrap();
+        let stale = status(&base, &exe, Ok(menu.clone()), &paths);
+        assert!(stale.contains("Başlat • Bu kopya"), "{stale}");
+        assert!(stale.contains("Kurulum • Bu kopya"));
+        assert!(stale.contains("Farklı bir kopya"));
+        assert!(stale.contains(&a.join("winopt.exe").display().to_string()));
+        let active = status(&base, &exe, Ok(menu.clone()), b.as_os_str());
+        assert!(!active.contains("Farklı bir kopya"), "{active}");
         register(&base, &b.join("winopt.exe"), false).unwrap();
         assert!(activate_at(&base, &menu, &a, Some(&b)).unwrap());
         assert_eq!(env.get_value::<String, _>("Path").unwrap(), "C:\\tools");

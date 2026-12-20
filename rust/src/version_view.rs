@@ -118,7 +118,7 @@ impl Versions {
         p.card().show(ui,|ui|{
  ui.set_width(ui.available_width());
  ui.label(bold("Terminal ve Çalıştır",18.));
- ui.colored_label(p.muted,"winopt komutunun hangi klasörü açtığını kontrol edin. Kurulumla eklenen komut ve Başlat kısayolu güncellemeleri izler.");
+ ui.colored_label(p.muted,"Bu kopyayı kurulum, Başlat kısayolu ve PATH hedefleriyle karşılaştırın. Komutu eklemek Başlat kısayolunu değiştirmez.");
  ui.horizontal_wrapped(|ui|{
  for (label,cmd) in [("Durumu göster","path"),("Komutu ekle","path enable --yes"),("Komutu kaldır","path disable --yes")]{
  if ui.add_enabled(!busy&&(!admin||cmd=="path"),Button::new(label)).clicked(){action=Some(Action::Path(label,cmd));}
