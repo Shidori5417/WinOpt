@@ -4458,6 +4458,7 @@ impl App {
             ctx,
             self.files.ready(),
             self.overview.ready(),
+            self.page == 22 && self.scans[1].ready(),
             self.states[self.page].audit.as_ref().map(|_| self.page),
         ) {
             if page == 2
@@ -4499,6 +4500,14 @@ impl App {
                     && let Ok(path) = std::env::current_exe()
                 {
                     self.states[4].select_game(cat, Some(path.to_string_lossy().into_owned()));
+                }
+                if page == 22 && std::env::var_os("WINOPT_TEST_PROFILE_RESULT").is_some() {
+                    self.start(
+                        ctx,
+                        22,
+                        vec!["analysis".into(), "auto".into(), "--json".into()],
+                        false,
+                    );
                 }
                 if page == 26 && std::env::var_os("WINOPT_TEST_ADVICE").is_some() {
                     self.start(

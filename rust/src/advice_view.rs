@@ -21,6 +21,10 @@ pub enum Action {
     Inspect(String),
 }
 impl Scan {
+    #[cfg(feature = "image")]
+    pub fn ready(&self) -> bool {
+        self.report.is_some()
+    }
     fn reset(&mut self) {
         self.selected.clear();
         self.report = None;

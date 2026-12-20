@@ -576,6 +576,60 @@ mod tests {
         assert!(out.len() < 4_200_000 && out.contains("sınırlandı"));
     }
     #[test]
+    #[ignore = "requires WINOPT_STRESS_CLI pointing to a packaged WinOpt CLI"]
+    fn packaged_analysis_cancellation_cycles() {
+        let cli = std::env::var_os("WINOPT_STRESS_CLI")
+            .expect("Set WINOPT_STRESS_CLI to the packaged CLI");
+        let mut stopped = 0;
+        for i in 0..50 {
+            let purpose = ["auto", "oyun", "gelistirici", "gizlilik"][i % 4];
+            for cancel in [true, false] {
+                let mut cmd = Command::new(&cli);
+                cmd.args(["analysis", purpose]);
+                if cancel || i % 9 == 0 {
+                    cmd.arg("--json");
+                } else {
+                    cmd.args(["--brief", "--json"]);
+                }
+                let result = run_child(
+                    cmd,
+                    &AtomicBool::new(cancel),
+                    &Arc::new(AtomicU8::new(255)),
+                    ChildSpec {
+                        write: false,
+                        queue: false,
+                        dns: false,
+                        scan: false,
+                        input: None,
+                        limit: Duration::from_secs(30),
+                        nonce: None,
+                    },
+                );
+                if cancel && matches!(&result,Err(e) if e=="Tarama durduruldu.") {
+                    stopped += 1;
+                    continue;
+                }
+                let report: crate::advice::Advice = serde_json::from_str(&result.unwrap()).unwrap();
+                assert_eq!(report.purpose, purpose);
+                assert!(!report.reason.is_empty());
+                assert_eq!(report.skipped, report.skipped_admin + report.skipped_risk);
+                let preset = crate::presets::PRESETS
+                    .iter()
+                    .find(|p| p.key == report.key)
+                    .unwrap();
+                assert_eq!(
+                    report.active
+                        + report.pending.len()
+                        + report.failed
+                        + report.skipped
+                        + report.unsupported,
+                    preset.ids.len()
+                );
+            }
+        }
+        assert_eq!(stopped, 50);
+    }
+    #[test]
     fn empty_args_and_timeouts_fail_cleanly_without_panicking() {
         let cancel = AtomicBool::new(false);
         let progress = Arc::new(AtomicU8::new(255));

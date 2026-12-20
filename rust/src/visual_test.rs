@@ -46,6 +46,7 @@ pub fn step(
     ctx: &Context,
     files_ready: bool,
     overview_ready: bool,
+    profile_ready: bool,
     audited: Option<usize>,
 ) -> Option<(usize, bool)> {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -222,7 +223,11 @@ pub fn step(
         ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::new(("capture", page)), || elapsed));
     // Let the first completed frame reach the swap chain before capturing it.
     // Early-close tests intentionally exercise an unfinished overview scan.
-    let ready = !all || ready_for_capture(page, overview_ready, audited);
+    let ready = if page == 22 && std::env::var_os("WINOPT_TEST_PROFILE_RESULT").is_some() {
+        profile_ready
+    } else {
+        !all || ready_for_capture(page, overview_ready, audited)
+    };
     let was_ready = ctx.data_mut(|d| {
         let flag = d.get_temp_mut_or_insert_with(Id::new(("ready", page)), || false);
         std::mem::replace(flag, ready)
