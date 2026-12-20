@@ -128,7 +128,7 @@ impl Drop for ExportCleanup {
 fn timeout_seconds(command: &str) -> u64 {
     match command {
         "sensor-data" => 20,
-        "overview" => 90,
+        "overview" | "analysis" => 90,
         _ => 900,
     }
 }
@@ -438,12 +438,16 @@ impl Job {
             .first()
             .is_some_and(|s| s == "overview")
             .then(OverviewGuard::register);
-        thread::spawn(move || {
-            let result = op(&token, &meter);
-            drop(overview);
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
+        // On resource exhaustion, a disconnected channel reports the failure
+        // to poll() instead of thread::spawn panicking on the UI thread.
+        let _ = thread::Builder::new()
+            .name("winopt-worker".into())
+            .spawn(move || {
+                let result = op(&token, &meter);
+                drop(overview);
+                let _ = tx.send(result);
+                ctx.request_repaint();
+            });
         Self {
             args,
             write,
@@ -455,6 +459,14 @@ impl Job {
     }
     pub fn poll(&self) -> Option<Report> {
         match self.rx.try_recv() {
+            // Stop can arrive after the CLI has exited but before the next UI frame.
+            Ok(_)
+                if !self.write
+                    && self.stopping()
+                    && self.args.first().is_some_and(|s| s == "analysis") =>
+            {
+                Some(Err("Tarama durduruldu.".into()))
+            }
             Ok(r) => Some(r),
             Err(TryRecvError::Empty) => None,
             Err(_) => Some(Err("Çalışan işlem sonlandı.".into())),
@@ -480,6 +492,22 @@ impl Drop for Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stop_discards_an_already_queued_analysis_result() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok("old profile".to_string())).unwrap();
+        let job = Job {
+            args: vec!["analysis".into(), "auto".into(), "--json".into()],
+            write: false,
+            start: Instant::now(),
+            progress: Arc::new(AtomicU8::new(255)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            rx,
+        };
+        job.stop();
+        assert_eq!(job.poll(), Some(Err("Tarama durduruldu.".into())));
+        assert!(job.poll().is_none());
+    }
     #[test]
     fn progress_does_not_swallow_diagnostics_or_enable_killing_writes() {
         let progress = AtomicU8::new(255);
@@ -557,7 +585,7 @@ mod tests {
         );
         assert_eq!(timeout_seconds("sensor-data"), 20);
         assert_eq!(timeout_seconds("overview"), 90);
-        assert_eq!(timeout_seconds("analysis"), 900);
+        assert_eq!(timeout_seconds("analysis"), 90);
         assert_eq!(timeout_seconds("profiles"), 900);
 
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());

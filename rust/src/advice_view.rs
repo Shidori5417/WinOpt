@@ -36,21 +36,28 @@ impl Scan {
             self.reset();
         }
         if args.first().is_some_and(|s| s == "analysis") {
+            let expected = PURPOSES.get(self.purpose).map(|p| p.0);
+            // A late reply for another purpose must not clear the newer selection,
+            // even if the old worker returned a parse error or cancellation.
+            if expected.is_some() && args.get(1).map(String::as_str) != expected {
+                return;
+            }
             self.reset();
             let value = result.and_then(|s| {
                 serde_json::from_str::<Advice>(&s)
                     .map_err(|e| format!("Analiz sonucu okunamadı • {e}"))
             });
-            let expected = PURPOSES.get(self.purpose).map(|p| p.0);
             match value {
                 Ok(report)
                     if Some(report.purpose.as_str()) == expected
                         && crate::presets::PRESETS.iter().any(|p| {
+                            let mut seen = BTreeSet::new();
                             p.key == report.key
+                                && report.pending.len() <= p.ids.len()
                                 && report
                                     .pending
                                     .iter()
-                                    .all(|r| p.ids.contains(&r.id.as_str()))
+                                    .all(|r| seen.insert(&r.id) && p.ids.contains(&r.id.as_str()))
                         }) =>
                 {
                     self.report = Some(report)
@@ -250,6 +257,29 @@ mod tests {
             ..Default::default()
         };
         serde_json::to_string(&report).unwrap()
+    }
+    #[test]
+    fn late_analysis_cannot_replace_the_current_selection() {
+        let mut scan = Scan::default();
+        let Action::Read(old) = scan.analyze() else {
+            panic!()
+        };
+        scan.purpose = 1;
+        let Action::Read(current) = scan.analyze() else {
+            panic!()
+        };
+        scan.receive(&current, false, Ok(fixture()));
+        scan.selected
+            .insert(crate::presets::PRESETS[1].ids[0].into());
+        for result in [Err("Tarama durduruldu.".into()), Ok("invalid".into())] {
+            scan.receive(&old, false, result);
+            assert!(scan.review().is_some() && scan.message.is_none());
+        }
+        let mut report: serde_json::Value = serde_json::from_str(&fixture()).unwrap();
+        let rows = report["pending"].as_array_mut().unwrap();
+        rows.push(rows[0].clone());
+        scan.receive(&current, false, Ok(report.to_string()));
+        assert!(scan.report.is_none() && scan.message.is_some_and(|m| m.is_err()));
     }
     #[test]
     fn scans_never_preselect_or_reuse_a_stale_selection() {
