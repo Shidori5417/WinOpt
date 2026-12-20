@@ -5,13 +5,13 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.9.2
+## WinOpt UI · 1.9.3
 
 Bu dalda **winopt.exe** doğrudan WinOpt’un Direct3D 11 motoruyla açılır. 34 ekranın tamamında aynı pencereyi kullanın. **Ctrl+K** ile ekran veya ayar arayın. Grafik sürücüsü kullanılamadığında yazılımsal çizim (WARP) devreye girer.
 
 **Ayarlar ve sürüm → Durumu göster** ile çalışan kopyayı, kurulumu, Başlat kısayolunu ve terminalin PATH hedefini karşılaştırın. Aynı bilgiyi terminalde winopt path ile görebilirsiniz. Güncellemeden sonra eski yolu görüyorsanız yeni bir terminal açın.
 
-**1.9.2** koordinat dönüşümünü Direct3D 11 üzerinde yapar. Hızlı görünüm, pencere boyutu değiştiğinde grafik aygıtını yeniden kullanır.
+**1.9.3** ayar kataloglarını ilk kullanımda yükler. Profiller listesi ve Ctrl+K arama dizini gerekince hazırlanır. Katalogda arama yaparken aynı sorgunun sonuçları yeniden kullanılır.
 
 ### Hızlı görünüm
 
