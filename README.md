@@ -5,13 +5,15 @@ Windows x64 için Türkçe, taşınabilir sistem izleme ve ayar aracı. Performa
 [![Windows derlemesi](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml/badge.svg?branch=ui-engine)](https://github.com/Shidori5417/WinOpt/actions/workflows/ci.yml?query=branch%3Aui-engine)
 [**Kullanım rehberi**](rust/MAP.md) · [Arayüz kararları](rust/ARAYUZ.md) · [Kararlı C# sürümü](https://github.com/Shidori5417/WinOpt/tree/main)
 
-## WinOpt UI · 1.9.0
+## WinOpt UI · 1.9.1
 
 Bu dalda **winopt.exe** doğrudan WinOpt’un Direct3D 11 motoruyla açılır. 34 ekranın tamamında aynı pencereyi kullanın. **Ctrl+K** ile ekran veya ayar arayın. Grafik sürücüsü kullanılamadığında yazılımsal çizim (WARP) devreye girer.
 
+**Ayarlar ve sürüm → Durumu göster** ile çalışan kopyayı, kurulumu, Başlat kısayolunu ve terminalin PATH hedefini karşılaştırın. Aynı bilgiyi terminalde winopt path ile görebilirsiniz. Güncellemeden sonra eski yolu görüyorsanız yeni bir terminal açın.
+
 ### Hızlı görünüm
 
-**F12** ile tam arayüz ve hızlı görünüm arasında geçin. **Genel bakış** veya **Ayarlar ve sürüm** ekranındaki **Hızlı görünüm** düğmesini de kullanabilirsiniz. İşlem veya onay beklerken geçiş kapalıdır. Hızlı görünümde başlamak için `winopt.exe --ui` veya `winopt.exe --ui-preview` kullanın.
+**Esc** ile hızlı görünümden çıkın. **F12** ile tam arayüz ve hızlı görünüm arasında geçin. **Genel bakış** veya **Ayarlar ve sürüm** ekranındaki **Hızlı görünüm** düğmesini de kullanabilirsiniz. İşlem veya onay beklerken geçiş kapalıdır. Hızlı görünümde başlamak için `winopt.exe --ui` veya `winopt.exe --ui-preview` kullanın.
 
 F4 ile aynı hızlı öneriyi almak için `winopt analysis oyun --brief --json` kullanın. Sistem özeti için `--brief` seçeneğini kaldırın. Tam arayüzdeki analizlerin başlangıç, iptal ve yanıt durumları yerel `%LOCALAPPDATA%\WinOpt\Rust\session.log` dosyasına kaydedilir. Profil adı ve rapor içeriği kayda girmez.
 
