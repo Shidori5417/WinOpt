@@ -428,7 +428,7 @@ impl State {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(p.muted, "Hazır profil");
+                    ui.colored_label(p.muted, "Seçim için hazır profil");
                     ComboBox::from_id_salt("profiles")
                         .width(210.)
                         .selected_text(

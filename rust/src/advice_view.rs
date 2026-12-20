@@ -203,7 +203,7 @@ impl Scan {
                 ui.label(&report.description);
                 if ui
                     .button(if manual {
-                        "Profili seç"
+                        "Önerilen profili seç"
                     } else {
                         "Tam profili incele"
                     })
@@ -219,6 +219,7 @@ impl Scan {
                 );
             }
             if manual {
+                ui.colored_label(p.muted,"Analiz seçiminizi değiştirmez. Önerilen profili seçerseniz aşağıdaki liste yenilenir.");
                 ui.label(format!(
                     "{} öneri  ·  {} etkin  ·  {} uyumsuz  ·  {} okunamadı",
                     report.pending.len(),
